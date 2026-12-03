@@ -107,6 +107,14 @@ nginx) and deleting old installs for yourself.
 | `LINK_LOOKUP_MINUTES` | `5` | Time per build for Wayback Machine lookups; `0` for no limit. The next build continues the rest. |
 | `NGINX_DIR` | `/etc/nginx` | Where nginx blocks are written |
 
+## Tests
+
+```sh
+python3 -m unittest discover -s tests -t .
+```
+
+Offline, standard library only. They run on every push and pull request.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).

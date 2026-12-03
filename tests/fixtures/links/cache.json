@@ -1,0 +1,19 @@
+{
+  "_comment": "What the network would say. The test copies these into the cache with a fresh time, so links.py makes no requests.",
+  "live": {
+    "http://www.college.example/programmes/": {"code": 200, "final": "https://www.university.example/", "title": "University"},
+    "http://game.college.example/blog/2010/05/winners/?x=1#top": {"code": 200, "final": "https://games.university.example/blog/2010/05/winners/", "title": "Winners"},
+    "http://game.college.example/": {"code": 200, "final": "https://games.university.example/", "title": "Game Design"},
+    "http://studio.example/": {"code": 200, "final": "http://studio.example/", "title": "Studio", "parked": false},
+    "http://gone.example/games/": {"error": "dns"},
+    "http://late.example/": {"code": 200, "final": "http://late.example/", "title": "Late", "parked": false},
+    "http://moved.example/": {"code": 200, "final": "https://other.example/", "title": "Other", "parked": false}
+  },
+  "wayback": {
+    "http://www.college.example/programmes/ 201005": {"ts": "20100612083000"},
+    "http://studio.example/ 201005": {"ts": "20100420101010"},
+    "http://gone.example/games/ 201005": {"ts": "20100301000000"},
+    "http://late.example/ 201005": {"ts": "20150101000000"},
+    "http://moved.example/ 201005": {"ts": "20100505000000"}
+  }
+}

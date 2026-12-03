@@ -1,0 +1,29 @@
+    # A site's own rules, before the archive block
+    location / { try_files $uri $uri/ /index.php?$args; }
+
+# BEGIN static-archive /2010/
+# Static archive made by wp-static-archive on 2026-12-03 from /srv/site.example/public_html/2010.
+# Lines between BEGIN and END survive rebuilds, so hand edits here are kept.
+location ^~ /2010/ {
+    root @STATIC@;
+    index index.html;
+    try_files $uri $uri/ =404;
+
+    location ~ /\.    { deny all; }      # .archive/ holds the build logs
+    location ~ \.php$ { return 404; }    # nothing executes in an archive
+
+    location ~* \.(flv|f4v)$ {                # Flash video became .mp4
+        if (!-f $request_filename) { rewrite ^(.*)\.[^./]+$ $1.mp4 permanent; }
+    }
+    location ^~ /2010/jury/ {                       # behind the archive login
+        auth_basic "Archive";
+        auth_basic_user_file /etc/nginx/htpasswd-site.example;
+    }
+
+    # To put a page behind a password: sudo htpasswd -c /etc/nginx/htpasswd-site.example <user>
+    # location ^~ /2010/news/ {
+    #     auth_basic "Archive";
+    #     auth_basic_user_file /etc/nginx/htpasswd-site.example;
+    # }
+}
+# END static-archive /2010/

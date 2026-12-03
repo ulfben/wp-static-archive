@@ -1,0 +1,187 @@
+"""lib/links.py on a small site, with the network answers taken from a fixture.
+
+The live checks and Wayback lookups are pre-seeded in the cache, so the run
+makes no requests. The archived pages are compared with tests/expected/links/;
+after a deliberate change to the output, regenerate them with
+UPDATE_EXPECTED=1 python3 -m unittest tests.test_links
+and review the diff.
+"""
+import json, os, re, shutil, subprocess, sys, tempfile, time, unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FIX = os.path.join(ROOT, 'tests', 'fixtures', 'links')
+EXPECTED = os.path.join(ROOT, 'tests', 'expected', 'links')
+LINKS = os.path.join(ROOT, 'lib', 'links.py')
+
+
+def slurp(f):
+    with open(f, encoding='utf-8') as fh:
+        return fh.read()
+
+
+class Run:
+    """A copy of the fixture site, a seeded cache and a links.py run on them."""
+
+    def __init__(self, mode, hosts=True):
+        self.tmp = tempfile.mkdtemp(prefix='wsa-links-')
+        self.site = os.path.join(self.tmp, 'site')
+        shutil.copytree(os.path.join(FIX, 'site'), self.site)
+        self.cache = os.path.join(self.tmp, 'cache')
+        os.makedirs(self.cache)
+        seed = json.loads(slurp(os.path.join(FIX, 'cache.json')))
+        now = time.time()
+        for name, key in (('live.json', 'live'), ('wayback.json', 'wayback')):
+            data = {k: dict(v, t=now) for k, v in seed[key].items()}
+            with open(os.path.join(self.cache, name), 'w', encoding='utf-8') as fh:
+                json.dump(data, fh)
+        self.reports = os.path.join(self.tmp, 'reports')
+        os.makedirs(self.reports)
+        self.mode, self.hosts = mode, hosts
+
+    def run(self, *extra):
+        cmd = [sys.executable, LINKS, '--site', self.site, '--sub', '/2010', '--url', 'https://site.example/2010/',
+               '--reports', self.reports, '--dates', os.path.join(FIX, 'dates.csv'), '--mode', self.mode,
+               '--cache', self.cache, '--budget', '0', *extra]
+        if self.hosts:
+            cmd += ['--hosts', os.path.join(FIX, 'link-hosts.txt')]
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8')
+        if p.returncode:
+            raise AssertionError(f'links.py failed:\n{p.stderr}')
+        if re.search(r'^(checking|looking up) ', p.stderr, re.M):
+            raise AssertionError(f'links.py went to the network; the fixture cache is incomplete:\n{p.stderr}')
+        return dict(l.split('=', 1) for l in p.stdout.split())
+
+    def page(self, rel):
+        return slurp(os.path.join(self.site, rel))
+
+    def report(self):
+        return slurp(os.path.join(self.reports, 'external.txt'))
+
+    def close(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+class Annotate(unittest.TestCase):
+    """EXTERNAL_LINKS=annotate with this project's own host rules."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.r = Run('annotate')
+        cls.out = cls.r.run()
+        cls.index = cls.r.page('index.html')
+        cls.news = cls.r.page('news/index.html')
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.r.close()
+
+    def test_matches_expected(self):
+        for rel in ('index.html', 'news/index.html'):
+            want = os.path.join(EXPECTED, rel)
+            got = self.r.page(rel)
+            if os.environ.get('UPDATE_EXPECTED'):
+                os.makedirs(os.path.dirname(want), exist_ok=True)
+                with open(want, 'w', encoding='utf-8', newline='\n') as fh:
+                    fh.write(got)
+            self.assertEqual(slurp(want), got, rel)
+
+    def test_exact_rule_beats_wildcard_and_keeps_path(self):
+        # game.college.example has its own rule, so *.college.example (wayback) does not apply
+        self.assertIn('href="https://games.university.example/blog/2010/05/winners/?x=1#top"', self.index)
+        self.assertIn("href='https://games.university.example/'", self.news)
+
+    def test_rewritten_link_keeps_original(self):
+        self.assertIn('data-archive-was="http://game.college.example/blog/2010/05/winners/?x=1#top"', self.index)
+
+    def test_wildcard_rule_points_at_snapshot(self):
+        self.assertIn('href="https://web.archive.org/web/20100612083000/http://www.college.example/programmes/"', self.index)
+
+    def test_live_link_gets_archived_copy(self):
+        self.assertRegex(self.index, r'<a href="http://studio\.example/">Studio</a> <a class="archive-snapshot" '
+                                     r'href="https://web\.archive\.org/web/20100420101010/http://studio\.example/"'
+                                     r' title="Archived copy from April 2010, in the Internet Archive">\(archived\)</a>')
+        self.assertIn('<style id="archive-links">', self.index)
+
+    def test_dead_link_points_at_snapshot(self):
+        # the host no longer exists: annotate replaces the link instead
+        self.assertIn('href="https://web.archive.org/web/20100301000000/http://gone.example/games/"', self.index)
+        self.assertIn('data-archive-was="http://gone.example/games/"', self.index)
+
+    def test_late_snapshot_not_used(self):
+        self.assertIn('<a href="http://late.example/">Late Ltd</a>,', self.index)
+        self.assertNotIn('20150101000000', self.index)
+
+    def test_image_link_not_annotated(self):
+        self.assertIn('<img src="logo.png" alt=""></a>,', self.index)
+
+    def test_script_and_comment_untouched(self):
+        self.assertIn("""document.write('<a href="http://studio.example/">in a script</a>');""", self.index)
+        self.assertIn('<!-- <a href="http://studio.example/">in a comment</a> -->', self.index)
+
+    def test_own_site_untouched(self):
+        self.assertIn('<a href="https://site.example/2010/news/">News</a> <a href="news/">News again</a>', self.index)
+
+    def test_counts(self):
+        self.assertEqual(self.out['EXT_REWRITTEN'], '2')
+        self.assertEqual(self.out['EXT_WAYBACK'], '2')       # www.college.example by rule, gone.example as dead
+        self.assertEqual(self.out['EXT_PENDING'], '0')
+
+    def test_report_asks_about_moved_host(self):
+        rep = self.r.report()
+        self.assertRegex(rep, r'(?m)^moved\.example .*DECIDE')
+        self.assertNotRegex(rep, r'(?m)^(studio|late)\.example .*DECIDE')
+        self.assertIn('only a later snapshot', rep)
+
+
+class Rerun(unittest.TestCase):
+    def test_second_build_changes_nothing(self):
+        r = Run('annotate')
+        try:
+            r.run()
+            first = (r.page('index.html'), r.page('news/index.html'))
+            r.run()
+            self.assertEqual(first, (r.page('index.html'), r.page('news/index.html')))
+        finally:
+            r.close()
+
+
+class HardLinks(unittest.TestCase):
+    def test_install_copy_untouched(self):
+        # archives are hard-linked to the WordPress install: a write must not reach it
+        r = Run('annotate')
+        try:
+            install = os.path.join(r.tmp, 'install.html')
+            os.link(os.path.join(r.site, 'index.html'), install)
+            before = slurp(install)
+            r.run()
+            self.assertEqual(before, slurp(install))
+            self.assertNotEqual(before, r.page('index.html'))
+        finally:
+            r.close()
+
+
+class OtherModes(unittest.TestCase):
+    def test_keep_changes_no_page_but_applies_rules(self):
+        r = Run('keep', hosts=False)
+        try:
+            out = r.run()
+            for rel in ('index.html', 'news/index.html'):
+                self.assertEqual(slurp(os.path.join(FIX, 'site', rel)), r.page(rel))
+            self.assertEqual(out['EXT_ANNOTATED'], '0')
+            self.assertRegex(r.report(), r'(?m)^gone\.example .*DECIDE')    # dead links need a decision in keep
+        finally:
+            r.close()
+
+    def test_report_only_changes_no_page(self):
+        r = Run('annotate')
+        try:
+            r.run('--report-only')
+            for rel in ('index.html', 'news/index.html'):
+                self.assertEqual(slurp(os.path.join(FIX, 'site', rel)), r.page(rel))
+            self.assertIn('DECIDE', r.report())
+        finally:
+            r.close()
+
+
+if __name__ == '__main__':
+    unittest.main()

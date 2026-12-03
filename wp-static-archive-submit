@@ -79,7 +79,7 @@ def archives():
             locked = [f'https://{host}{p}' for p, inner in
                       re.findall(r'location\s+(?:\^~\s+)?(\S+)\s*\{([^{}]*)\}', body)
                       if re.search(r'^\s*auth_basic\s+(?!off)', inner, re.M)]
-            yield host, path, os.path.join(root.group(1), path.strip('/')), locked
+            yield host, path, os.path.normpath(os.path.join(root.group(1), path.strip('/'))), locked
 
 
 def page_url(base, rel):

@@ -76,7 +76,14 @@ in `~/.config/wp-static-archive/`, caches in `~/.cache/wp-static-archive/`.
 
 ## Testing a change
 
-There is no test suite; test on real archives, safely:
+First the test suite: `python3 -m unittest discover -s tests -t .` (offline,
+standard library only, a few seconds; GitHub Actions runs it on every push
+and pull request). It covers small fixture sites in `tests/fixtures/`, not
+whole builds. A bug fix comes with a test or fixture that fails without it.
+When a change alters the output on purpose, regenerate the expected pages
+(`UPDATE_EXPECTED=1`, see the test's docstring) and check the diff.
+
+Then on real archives, safely:
 
 1. Make a throwaway copy of a built archive with hard links (`cp -al archive
    /tmp/test`). The guarded writes keep the original intact.

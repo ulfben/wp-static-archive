@@ -1,0 +1,3 @@
+# host               action                            # why
+*.college.example    wayback                           # merged into a university in 2013
+game.college.example https://games.university.example  # the same blog, new address
