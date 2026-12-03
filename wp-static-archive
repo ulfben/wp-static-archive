@@ -9,15 +9,19 @@
 #
 # Default mode. Run it yourself in an SSH session; it asks for your sudo password once.
 #   1. Pre-flight: refuses if the site config has rules that would override the archive.
-#   2. Rebuild: if the path is already served from a static archive, takes its nginx
-#      block out and reloads, so the mirror sees WordPress again. The block's text is
-#      kept and put back afterwards, so hand edits (e.g. basic auth) survive.
+#   2. Rebuild: if the path is already served from a static archive, swaps its nginx
+#      block for a temporary one that routes the path to WordPress (with the site's
+#      own PHP backend), so the mirror sees WordPress again even after the site
+#      config's WordPress rules for the path were removed. The static block's text
+#      is kept and put back afterwards, so hand edits (e.g. basic auth) survive.
+#      Before mirroring, checks that WordPress really answers the path.
 #   3. Builds the copy: mirrors every published post and page, copies uploads, strips
 #      WordPress-only tags, marks every page as a static archive, checks local links.
 #   4. Adds the block to /etc/nginx/snippets/static-archive-<host>.conf, includes that
 #      snippet in the site config if it isn't yet, runs nginx -t, reloads.
 #   5. Checks the live URL serves the marked copy.
-#   Any failure in steps 2-5 puts the previous nginx files back and reloads.
+#   Any failure in steps 2-5 puts the previous nginx files and the previous archive
+#   folder back and reloads; a failed build is kept as <output-dir>.failed-<time>.
 #   The WordPress install is never touched, so rollback is removing the block.
 #
 # --build-only: step 3 only, no sudo. Prints the nginx block instead of installing it.
@@ -88,9 +92,19 @@ SNIP="$NGINX_DIR/snippets/$SNIPNAME"
 BEGIN="# BEGIN static-archive $URLPATH"
 END="# END static-archive $URLPATH"
 
-WORK=""; BK=""; DIRTY=0
+WORK=""; BK=""; DIRTY=0; SWAPPED=0; PREV=""
 cleanup() {
   local rc=$?
+  # A failure after step 3h: the new build is in $OUT and the archive that was
+  # live is in $PREV. Swap them back before nginx serves $OUT again.
+  if [[ $SWAPPED -eq 1 ]]; then
+    local failed="$OUT.failed-$(date +%Y%m%d-%H%M%S)"
+    if mv "$OUT" "$failed" && mv "$PREV" "$OUT"; then
+      echo "!! put the previous archive back in $OUT; the failed build is in $failed" >&2
+    else
+      echo "!! could not put $PREV back in $OUT: do it by hand" >&2
+    fi
+  fi
   if [[ $DIRTY -eq 1 ]]; then
     echo "!! restoring previous nginx files" >&2
     restore_nginx || echo "!! restore failed: check $BK and run nginx -t by hand" >&2
@@ -153,6 +167,30 @@ $END
 EOF
 }
 
+# While a path that is already static is rebuilt, WordPress must answer it again.
+# The site config may no longer route the path to WordPress (its rules had to go
+# when the archive took over), so this block does it, using the site's own PHP
+# backend. It lives only until step 4 or a rollback replaces it.
+wp_block() {
+  cat <<EOF
+$BEGIN
+# Temporary: WordPress answers $URLPATH while wp-static-archive rebuilds it.
+location ^~ $URLPATH {
+    root $DOCROOT;
+    index index.php index.html;
+    try_files \$uri \$uri/ ${URLPATH}index.php?\$args;
+
+    location ~ \\.php\$ {
+        try_files \$uri =404;
+        include fastcgi_params;
+        fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;
+        fastcgi_pass $PHP_PASS;
+    }
+}
+$END
+EOF
+}
+
 # A rebuild reuses the old block (hand edits survive); add the EXTRA_RULES it
 # lacks (basic auth for protected pages, redirects, pagination) before its
 # closing brace.
@@ -186,6 +224,8 @@ for c in "${CONFS[@]}"; do
   fi
 done
 WAS_STATIC=0; block_present && WAS_STATIC=1
+# The site's PHP backend (a socket or host:port), for the rebuild block above.
+PHP_PASS=$(grep -hoE '^\s*fastcgi_pass\s+[^;]+' "${CONFS[@]}" | awk '{print $2}' | head -n1 || true)
 
 # Plain permalinks (/path/?page_id=5) are the site's real page addresses, so they
 # must be mirrored, and nginx must map the query back to the saved file. With
@@ -237,10 +277,15 @@ SITE="$WORK$SUB"                                     # where wget puts the pages
 # ---------------------------------------------------------------- 2. rebuild: take block out
 KEPT_BLOCK=""
 if [[ $WAS_STATIC -eq 1 ]]; then
-  log "already static: taking $URLPATH out of $SNIPNAME so WordPress answers again"
   KEPT_BLOCK=$(extract_block)
   backup "$SNIP"; DIRTY=1
-  without_block | write_root "$SNIP"
+  if [[ -n $PHP_PASS ]]; then
+    log "already static: routing $URLPATH to WordPress while it is rebuilt"
+    { without_block; wp_block; } | write_root "$SNIP"
+  else
+    log "already static: taking $URLPATH out of $SNIPNAME so WordPress answers again"
+    without_block | write_root "$SNIP"
+  fi
   apply_nginx
 fi
 
@@ -262,6 +307,36 @@ log "listing published content"
   done
 } | sort -u > "$WORK/urls.txt"
 log "$(wc -l < "$WORK/urls.txt") start URLs"
+
+# 3a2. WordPress must answer for this path itself. If nginx hands the path to
+#      something else (another site's index.php, a redirect, an old static
+#      copy), wget would save that under every address. Check the front page
+#      and a few pages before mirroring. Retry while nginx's old workers finish
+#      after a reload.
+answers() {                                    # prints "CODE REDIRECT-URL"
+  local r
+  r=$(curl -s -o "$WORK/probe.html" -w '%{http_code} %{redirect_url}' --max-time 60 \
+           --user-agent "$USER_AGENT" "$1") || r="000 "
+  echo "$r"
+}
+for i in 1 2 3 4 5; do
+  read -r code where < <(answers "$URL")
+  [[ $code == 200 ]] && ! grep -q 'Static archive of' "$WORK/probe.html" && break
+  sleep 1
+done
+[[ $code == 200 ]] || die "$URL answers $code${where:+ (redirect to $where)}, not a WordPress page.
+       nginx does not route $URLPATH to this WordPress install. Check the site config."
+grep -q 'Static archive of' "$WORK/probe.html" &&
+  die "$URL serves a static archive, not WordPress. Something other than
+       $SNIPNAME serves $URLPATH statically."
+while read -r u; do
+  read -r code where < <(answers "$u")
+  if [[ $code == 3* && $where != "$URL"* ]]; then
+    die "$u redirects to $where, outside $URL.
+       WordPress does not answer this path; check how nginx routes $URLPATH."
+  fi
+done < <(grep -vxF "$URL" "$WORK/urls.txt" | head -n 5)
+rm -f "$WORK/probe.html"
 # Post ID -> URL, so leftover ?p=N / ?page_id=N links can point at the real page.
 (cd "$WP" && wp post list --post_type=any --post_status=publish --fields=ID,url     --format=csv --skip-themes 2>/dev/null) | tail -n +2 | sed 's/,/	/' > "$WORK/idmap.tsv"
 
@@ -590,8 +665,7 @@ SOFT404=$(grep -c . "$WORK/soft404.txt" 2>/dev/null || true)
 NOTFOUND=$(grep -c ' ERROR 404' "$WORK/wget.log" || true)
 
 # 3h. Move into place, keeping the previous copy until the new one is live.
-PREV=""
-if [[ -e $OUT ]]; then PREV="$OUT.prev-$(date +%Y%m%d-%H%M%S)"; mv "$OUT" "$PREV"; fi
+if [[ -e $OUT ]]; then PREV="$OUT.prev-$(date +%Y%m%d-%H%M%S)"; mv "$OUT" "$PREV"; SWAPPED=1; fi
 mkdir -p "$SITE/.archive"
 cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected.txt,redirects.tsv,videos.txt,restored.txt,fixes.txt,sitefixes.txt,modernize.txt,unpublished.txt,urls.txt} "$SITE/.archive/" 2>/dev/null || true
 [[ -f $FIXES_FILE ]] && cp "$FIXES_FILE" "$SITE/.archive/fix-list.txt"
@@ -633,7 +707,7 @@ if [[ $BUILD_ONLY -eq 1 ]]; then
   echo
   new_block
   # Nothing is served from a build-only copy, so the previous one isn't needed.
-  [[ -n $PREV ]] && rm -rf "$PREV"
+  SWAPPED=0; [[ -n $PREV ]] && rm -rf "$PREV"
   exit 0
 fi
 
@@ -689,7 +763,7 @@ if [[ -z ${SKIP_LIVE_CHECK:-} ]]; then
   done
   [[ -n $live ]] || die "$URL does not serve the static copy after reload"
 fi
-DIRTY=0
+DIRTY=0; SWAPPED=0
 [[ -n $PREV ]] && rm -rf "$PREV"
 report
 echo "  live:                 yes (nginx block in $SNIP)"
