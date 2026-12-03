@@ -29,3 +29,8 @@
 .archive-filter .arrowup,.archive-filter[open] .filter-arrow{display:none}
 .archive-filter[open] .arrowup,.archive-filter[open] .filter-content{display:block}
 .archive-filter>summary:focus-visible>span{outline:2px solid #dfe6e9}
+
+/* Footer colour switcher: a demo feature that kept the choice in a cookie.
+   An archive saves each page in the site's own colours, and the link now
+   points back at the same page, so it would only reload it. */
+.footer-box-r a{visibility:hidden}
