@@ -224,8 +224,15 @@ if grep -Fq '/contact@example.org/contact@example.org' /var/log/nginx/access.log
   fail 'wget followed the bare e-mail into nested paths'
 fi
 (( plain_status == 0 )) || fail "plain-permalink build exited with status $plain_status"
-grep -Fq '"GET /2015/contact@example.org HTTP/' /var/log/nginx/access.log ||
-  fail 'wget did not reach the bare e-mail fixture'
+# Not even the first step: the address without a slash is rejected too, so
+# WordPress's redirect to the slashed form never happens.
+if grep -Fq '"GET /2015/contact@example.org' /var/log/nginx/access.log; then
+  fail 'wget requested the bare e-mail address'
+fi
+# The fixture was crawled: the post with the address is in the archive, and
+# fixup.py made the address a mailto: link.
+grep -rlqF 'href="mailto:contact@example.org"' "$plain" --include='*.html' ||
+  fail 'the bare e-mail fixture did not end up as a mailto: link'
 await_page "$url" 'Static archive of'
 curl -fsS --max-time 5 "${url}?page_id=5" -o /tmp/plain-about.html
 cmp "$plain/index.html@page_id=5.html" /tmp/plain-about.html ||
