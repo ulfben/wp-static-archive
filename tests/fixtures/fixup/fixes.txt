@@ -1,0 +1,21 @@
+why: Replace the label on the rules page
+files: rules.html
+find: Old label
+replace: New label
+
+why: Normalize the edition
+files: rules.html
+regex: yes
+find: Edition 0(\d)
+replace: Edition \1
+
+why: Update the copied stylesheet too
+files: styles/copied.css
+find: Old label
+replace: New label
+
+why: Remove an unused file
+remove: unused.txt
+
+why: Count the protected page
+protect: post/

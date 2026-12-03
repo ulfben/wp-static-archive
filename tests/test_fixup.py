@@ -1,0 +1,132 @@
+"""Offline fixup fixtures. Regenerate expected files after a deliberate change
+with UPDATE_EXPECTED=1 python3 -m unittest tests.test_fixup, then review the diff.
+"""
+from collections import Counter
+import inspect
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+from unittest.mock import patch
+
+from tests.archive_fixture import ArchiveFixture
+from tests.test_links import ROOT, slurp
+
+
+class Fixup(ArchiveFixture):
+    tool = 'fixup'
+
+    def setUp(self):
+        super().setUp()
+        self.install = self.work / 'install'
+        shutil.copytree(self.fixture / 'install', self.install)
+        self.fixes = self.work / 'fixes.txt'
+        shutil.copyfile(self.fixture / 'fixes.txt', self.fixes)
+
+    def fixup(self, *args, **stubs):
+        return self.run_tool('--wp', self.install, '--idmap', self.fixture / 'idmap.tsv',
+                             '--fixes', self.fixes, *args, **stubs)
+
+    def test_link_repairs(self):
+        out = self.fixup()
+        self.assert_expected('links/index.html', 'styles/main.css', 'styles/copied.css')
+        self.assertEqual('0', out['MISSING'])
+
+    def test_fix_list_rerun(self):
+        first = self.fixup()
+        self.assertEqual('0', first['SITE_UNUSED'])
+        self.assertFalse((self.site / 'unused.txt').exists())
+        self.assert_expected('rules.html', 'styles/copied.css')
+        self.assertEqual('0', self.fixup()['FIXES'])
+        self.assert_expected('rules.html', 'styles/copied.css')
+        # Simulate fresh content arriving between runs. The new occurrence
+        # should be fixed while the already-fixed text stays as it was.
+        rules_page = self.site / 'rules.html'
+        prior = slurp(rules_page)
+        with rules_page.open('a', encoding='utf-8') as stream:
+            stream.write('<p>Old label</p>\n')
+        self.fixup()
+        self.assertEqual(prior + '<p>New label</p>\n', slurp(rules_page))
+
+    def test_flash_players(self):
+        # The shell pipeline runs ffmpeg before fixup. These bytes stand in for
+        # its output, and run_tool rejects any subprocess, including ffmpeg.
+        self.assertEqual('7', self.fixup()['FLASH'])
+        self.assert_expected('flash/index.html', 'archive-video.js', 'video-hook.html')
+        self.assertEqual((self.fixture / 'site/flash/clip.mp4').read_bytes(),
+                         (self.site / 'flash/clip.mp4').read_bytes())
+
+    def test_archive_text_writes_use_put_and_leave_hard_links_intact(self):
+        changes = {
+            'rules.html': 1,
+            'flash/index.html': 3,  # Flash rewrite, viewer script tag, link repair
+            'lowsrc.html': 1,
+            'styles/variable.css': 1,
+            'variable.html': 1,
+            'archive-video.js': 1,
+            'video-hook.html': 1,
+            'links/index.html': 1,
+            'styles/main.css': 1,
+            'styles/copied.css': 2,  # fix-list application, then link repair
+            'restore/post/index.html': 1,
+            'restore/category/index.html': 1,
+        }
+        originals = {}
+        original_dir = self.work / 'originals'
+        for name in changes.keys() - {'styles/copied.css'}:
+            original = original_dir / name
+            original.parent.mkdir(parents=True, exist_ok=True)
+            os.link(self.site / name, original)
+            originals[name] = original.read_bytes()
+
+        writes = Counter()
+        real_open = open
+
+        def guarded_open(file, mode='r', *args, **kwargs):
+            path = Path(file)
+            if set(mode) & set('wax+') and path.is_relative_to(self.site):
+                name = path.relative_to(self.site).as_posix()
+                caller = inspect.currentframe().f_back
+                # Copying a missing file from the install creates a new file.
+                if caller.f_globals['__name__'] != 'shutil' or path.exists():
+                    self.assertEqual('put', caller.f_code.co_name, name)
+                    self.assertEqual(str(Path(ROOT) / 'lib/fixup.py'), caller.f_code.co_filename)
+                    if path.exists():
+                        self.assertEqual(1, path.stat().st_nlink, name)
+                    writes[name] += 1
+            return real_open(file, mode, *args, **kwargs)
+
+        urls = {
+            f'https://example.org/2010/restore/{page}/': self.fixture / 'raw' / (page + '.html')
+            for page in ('post', 'category')
+        }
+        item = {'url': next(iter(urls)),
+                'without': '<div class="ngg-navigation">Paged gallery</div>',
+                'with': '<div class="gallery">All photos</div>',
+                'what': 'all images in the gallery'}
+
+        def fake_wp(cmd, *, cwd, capture_output, text):
+            self.assertEqual(['wp', 'eval-file', str(Path(ROOT) / 'lib/wp-helper.php'),
+                              'legacy-shortcodes'], cmd)
+            self.assertEqual(self.install, Path(cwd))
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(item) + '\n', '')
+
+        def fake_fetch(request, *, timeout):
+            return io.BytesIO(urls[request.full_url].read_bytes())
+
+        with patch('builtins.open', new=guarded_open):
+            restored = self.fixup('--stage', 'restore', wp=fake_wp, fetch=fake_fetch)
+            self.assertEqual({'RESTORED': '2', 'RESTORE_FAILED': '0'}, restored)
+            self.fixup()
+
+        self.assertEqual(changes, writes)
+        self.assert_expected('restore/post/index.html', 'restore/category/index.html',
+                             'lowsrc.html', 'styles/variable.css', 'variable.html')
+        for name, before in originals.items():
+            with self.subTest(path=name):
+                self.assertEqual(before, (original_dir / name).read_bytes())
+                self.assertNotEqual(before, (self.site / name).read_bytes())
+        self.assertEqual((self.fixture / 'install/styles/copied.css').read_bytes(),
+                         (self.install / 'styles/copied.css').read_bytes())

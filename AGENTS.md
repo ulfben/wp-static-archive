@@ -83,6 +83,18 @@ whole builds. A bug fix comes with a test or fixture that fails without it.
 When a change alters the output on purpose, regenerate the expected pages
 (`UPDATE_EXPECTED=1`, see the test's docstring) and check the diff.
 
+`tests.test_modernize` covers the viewer, script cleanup, CSS, fonts and
+widgets using a pre-seeded font cache. `tests.test_fixup` covers link repair,
+fix-list reruns, Flash markup and guarded archive writes, including shortcode
+restore with stubbed WordPress output. The Flash fixture supplies the MP4 that
+the shell pipeline would have converted.
+
+Regenerate both sets of expected files and review the diff:
+
+```sh
+UPDATE_EXPECTED=1 python3 -m unittest tests.test_fixup tests.test_modernize
+```
+
 For changes to the full pipeline, run `tests/e2e/run.sh` with Docker Compose.
 The separate end-to-end workflow runs the same command on pull requests. It
 runs WordPress at `http://example.org/2015/` with PHP-FPM, MariaDB and nginx

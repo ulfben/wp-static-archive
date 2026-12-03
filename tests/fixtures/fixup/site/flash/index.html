@@ -1,0 +1,26 @@
+<!doctype html>
+<html><head><title>Flash fixture</title>
+</head><body>
+<script>
+var player = new SWFObject('player.swf', 'player', 320, 240);
+player.addVariable('file', 'clip.flv');
+player.addVariable('image', '../assets/Photo.jpg');
+</script>
+<script>
+var player = new SWFObject('player.swf', 'player', w, h);
+player.addVariable('file', 'clip.f4v');
+player.addVariable('width', '160');
+player.addVariable('height', '120');
+</script>
+<script>
+var player = new SWFObject('player.swf', 'player', w, h);
+player.addVariable('file', 'clip.mp4');
+</script>
+<script>var player = new SWFObject('player.swf', 'player', 320, 240);</script>
+<p><a href="/macromedia.com/go/getflashplayer">Get Flash</a></p>
+<noscript>Flash is required</noscript>
+<a href="player.php@file_name=clip%252Eflv" rel="shadowbox">Play</a>
+<a href="player.swf?file=clip.f4v" rel="thickbox" class="clip">Play again</a>
+<object width="320" height="240"><param name="movie" value="https://example.net/youtube.com/v/abcdefghijk"></object>
+<object><embed src="https://example.net/youtube-nocookie.com/v/lmnopqrstuv"></object>
+</body></html>
