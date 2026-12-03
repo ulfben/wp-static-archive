@@ -13,7 +13,7 @@ wp() { command wp --path="$install" "$@"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 status() { curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$1"; }
 await_page() {
-  local page
+  local page attempt
   for (( attempt=0; attempt<30; attempt++ )); do
     page=$(curl -fsS --max-time 5 "$1" 2>/dev/null) || page=
     [[ $page == *"$2"* ]] && return
@@ -65,7 +65,7 @@ cp "$fixture/nginx.conf" "$config"
 php-fpm --daemonize
 nginx
 await_page "${url}about/" 'Original page content.'
-[[ $(status "${url}protected/") == 200 ]]
+[[ $(status "${url}protected/") == 200 ]] || fail 'WordPress fixture did not serve the protected page'
 locked_page=$(curl -fsS "${url}protected/")
 if [[ $locked_page == *'Protected archive text.'* ]]; then
   fail 'WordPress fixture served protected text without a password'
@@ -86,13 +86,15 @@ for color in red blue; do
   [[ -n $(find "$out/wp-content/uploads" -name "$color.png" -print -quit) ]] ||
     fail "archive did not retain the $color image"
 done
-grep -Fq 'Protected archive text.' "$out/protected/index.html"
+grep -Fq 'Protected archive text.' "$out/protected/index.html" ||
+  fail 'archive did not keep the protected page text'
 [[ $(status "${url}protected/") == 401 ]] || fail 'archive did not require authentication'
 ./wp-static-archive-verify example.org/2015 | tee /tmp/verify.log || {
   cat "${XDG_STATE_HOME:-$HOME/.local/state}/wp-static-archive/verify/example.org_2015.txt" || true
   fail 'verify found problems'
 }
-awk '$1 == "example.org/2015" && $NF == 0 { found=1 } END { exit !found }' /tmp/verify.log
+awk '$1 == "example.org/2015" && $NF == 0 { found=1 } END { exit !found }' /tmp/verify.log ||
+  fail 'verify did not report zero problems for example.org/2015'
 
 echo '=== Stop before mirroring when WordPress routing is absent ==='
 cp "$config" /tmp/live.conf
@@ -117,7 +119,7 @@ grep -Fq 'not a WordPress page' /tmp/probe.log || fail 'missing the pre-mirror W
 if grep -Fq 'mirroring' /tmp/probe.log; then
   fail 'wget started despite the wrong route'
 fi
-cmp /tmp/live-snippet.conf "$snippet"
+cmp /tmp/live-snippet.conf "$snippet" || fail 'routing probe changed the nginx snippet'
 await_page "${url}about/" 'Original page content.'
 
 echo '=== Restore the previous archive after a post-swap failure ==='
@@ -129,12 +131,14 @@ if NGINX_TEST="$fixture/fail-after-swap.sh" SNIPPET="$snippet" OUT="$out" \
   fail 'build succeeded despite the injected nginx failure'
 fi
 cat /tmp/rollback.log
-grep -Fq 'Injected nginx test failure after the swap.' /tmp/rollback.log
+grep -Fq 'Injected nginx test failure after the swap.' /tmp/rollback.log ||
+  fail 'build failed, but not at the injected nginx test'
 grep -Fq 'Original page content.' "$out/about/index.html" || fail 'previous archive was not restored'
 failed=("$out".failed-????????-??????)
 [[ ${#failed[@]} == 1 ]] || fail 'expected one retained failed build'
-grep -Fq 'Rebuilt page content.' "${failed[0]}/about/index.html"
-cmp /tmp/live-snippet.conf "$snippet"
+grep -Fq 'Rebuilt page content.' "${failed[0]}/about/index.html" ||
+  fail 'retained failed build lacks the rebuilt content'
+cmp /tmp/live-snippet.conf "$snippet" || fail 'rollback did not restore the nginx snippet'
 await_page "${url}about/" 'Original page content.'
 
 echo '=== Bound the bare e-mail crawl on plain permalinks ==='
