@@ -18,8 +18,9 @@ built around, with as little JavaScript as possible:
     quotes they fall back to; dead embeds (a closed poll, a radio player that
     refuses framing) become links; a Google map (JS API with a key) becomes an
     OpenStreetMap embed and a link.
-  * jQuery-driven slideshows become a CSS crossfade, a jQuery video background
-    a native <video>, jQuery drop-down menus CSS ones.
+  * jQuery-driven slideshows and carousels become a CSS crossfade, a jQuery
+    video background a native <video>, jQuery drop-down menus and tooltips CSS
+    ones, a jQuery toggle a <details>, script-drawn scrollbars native scrolling.
   * Google Fonts are copied into the archive (archive-fonts/), so pages do not
     depend on Google and old http:// links are not blocked as mixed content.
   * Small theme fixes for what modern WordPress styles did to old themes
@@ -123,6 +124,12 @@ DROP_SRC = [
      'theme menu/slideshow scripts (CSS now)'),
     (r'video-background/js/vidbg', 'jQuery video background (native <video> now)'),
     (r'eventum/js/queryloader2', 'page preloader (hid the page until every image had loaded)'),
+    # web_studio: its own jQuery 1.4 (loaded after WordPress's, so it took over
+    # $), jQuery UI and plugins for a fake scrollbar, a custom scrollbar, a
+    # carousel, tooltips and an AJAX contact form posting to PHP.
+    (r'themes/web_studio[\w.-]*/(js/(jquery-1\.4|jquery-ui-[\d.]+\.custom|jquery\.mousewheel|jScrollPane'
+     r'|tagTooltip|slider|loopedslider|custom)(\.min)?\.js|library/tfuse_framework/js/sendmail\.js)',
+     'theme scripts: jQuery 1.4, scrollers, carousel, tooltips, contact form (native scrolling and CSS now)'),
 ]
 # The WordPress media editor (upload, Backbone views) that some themes loaded on
 # every public page. Only when a page has it: these names mean nothing elsewhere.
@@ -147,10 +154,14 @@ DROP_INLINE = [
     (r"\$\('#nav ul'\)\.css\(\{display: 'none'\}\)|doubleTapToGo\(", 'jQuery menu animation (CSS menu)'),
     (r"\.slideshow'\)\.cycle\(", 'jQuery Cycle slideshow (CSS crossfade now)'),
     (r'new QueryLoader2', 'page preloader set-up'),
+    (r"\.jScrollPane\(", 'custom scrollbar set-up (native scrolling now)'),
+    (r"\.loopedSlider\(", 'carousel set-up (CSS crossfade now)'),
+    (r"\('\.filter-arrow'\)\.click\(", 'filter toggle (<details> now)'),
 ]
 DROP_CSS = [
     (r'/wp-jquery-lightbox/', 'WP jQuery Lightbox styles'),
     (r'nextgen-gallery/static/Lightbox/', 'NextGEN lightbox styles'),
+    (r'themes/web_studio[\w.-]*/css/jScrollPane\.css', 'custom scrollbar styles (native scrolling now)'),
 ]
 NOT_JS = re.compile(r'\btype\s*=\s*["\']?(application/(ld\+)?json|importmap|speculationrules|module|text/(template|html|x-))', re.I)
 SCRIPT = re.compile(r'[ \t]*<script\b([^>]*)>(.*?)</script>[ \t]*\n?', re.I | re.S)
@@ -356,7 +367,61 @@ def slideshows(page, t, done):
                                   f'class="ngg-galleryoverview ngg-slideshow archive-fade archive-fade-{n}"')
         return opening + m.group(2) + '</div>'
     t = re.sub(r'(<div class="ngg-galleryoverview ngg-slideshow"[^>]*>)((?:(?!<div\b).)*?)</div>', ngg, t, flags=re.S)
+    # web_studio: loopedSlider carousel, slides hidden until its script showed them
+    if '.loopedSlider(' in t:
+        def looped(m):
+            n = len(re.findall(r'<div class="slide-image\b', m.group(1)))
+            if n < 2:
+                return m.group(0)
+            done.add('jQuery carousel -> CSS crossfade')
+            return f'<div class="slides archive-fade archive-fade-{n}">' + m.group(1)
+        t = re.sub(r'<div class="slides">((?:\s*<div class="slide-image\b[^>]*>(?:(?!<div\b).)*?</div>)+)',
+                   looped, t, flags=re.S)
     return t
+
+
+def theme_widgets(page, t, done):
+    """web_studio: jQuery tooltips and a jQuery filter toggle, as HTML and CSS
+    (themes/web_studio_3.1.css)."""
+    # Tooltips: the script added the top and bottom of the bubble around each
+    # one and positioned it on hover. The markup now has them; CSS shows it.
+    if '/tagTooltip.js' in t and 'class="tipTop"' not in t:
+        new = re.sub(r'(<div class="tipCont">)(\s*<div class="tipMiddle">.*?</div>)(\s*</div>)',
+                     r'\1<div class="tipTop"></div>\2<div class="tipBot"></div>\3', t, flags=re.S)
+        new = re.sub(r'(<div class="tooltip">\s*<span)>', r'\1 tabindex="0">', new)
+        if new != t:
+            done.add('jQuery tooltip -> CSS tooltip')
+            t = new
+    # Filter: an arrow link whose click slid the filter bar open. A <details>
+    # opens and closes it without script, from the keyboard too.
+    if "('.filter-arrow').click(" in t:
+        def filt(m):
+            done.add('jQuery filter toggle -> <details>')
+            title = m.group(1) or ''
+            return (f'<details class="archive-filter"><summary class="slider-filter-wrapper"{title}>'
+                    f'<span class="filter-arrow"></span><span class="arrowup"></span></summary>'
+                    f'{m.group(2)}</details>')
+        t = re.sub(r'<div class="slider-filter-wrapper">\s*<a href="javascript:void\(0\)" class="filter-arrow"'
+                   r'( title="[^"]*")?>(?:&nbsp;|\s)*</a>\s*</div>\s*(<div class="filter-content">.*?</div>)',
+                   filt, t, flags=re.S)
+    # The strip of posts scrolls natively now (touch, trackpad, scrollbar), but
+    # the site is built around the mouse wheel moving it sideways, which the
+    # browser does not do by itself. A few lines, no jQuery.
+    if 'themes/web_studio' in t and 'id="content-scroll"' in t and 'id="archive-wheel"' not in t \
+            and '</body>' in t:
+        done.add('mouse wheel scrolls the post strip sideways (small script)')
+        t = t.replace('</body>', WHEEL_SCRIPT + '\n</body>', 1)
+    return t
+
+
+WHEEL_SCRIPT = ('<script id="archive-wheel">'
+                "document.querySelectorAll('#content-scroll').forEach(function(s){"
+                "s.addEventListener('wheel',function(e){"
+                'if(e.ctrlKey||Math.abs(e.deltaX)>=Math.abs(e.deltaY)||s.scrollWidth<=s.clientWidth)return;'
+                'var d=e.deltaY*(e.deltaMode===1?40:e.deltaMode===2?s.clientWidth:1);'
+                'e.preventDefault();'
+                "s.scrollBy({left:d*2,behavior:Math.abs(d)>=50?'smooth':'auto'});"
+                '},{passive:false});});</script>')
 
 
 def video_background(page, t, done):
@@ -520,7 +585,8 @@ def drop_unused_jquery(page, t, done):
         attrs, body = m.group(1), m.group(2)
         src = attr(SRC, attrs)
         if src:
-            if JQUERY_CORE.search(src):
+            # the photo viewer needs no jQuery (its comments name the plugins it replaced)
+            if JQUERY_CORE.search(src) or posixpath.basename(src.split('?')[0]) == 'archive-lightbox.js':
                 continue
             path = local_path(page, src)
             if (path and file_uses_jquery(path)) or (not path and 'jquery' in src.lower()):
@@ -550,6 +616,7 @@ for f in sorted(pages()):
     t = old = read(f)
     done = set()
     t = slideshows(f, t, done)
+    t = theme_widgets(f, t, done)
     t = video_background(f, t, done)
     t = widgets(f, t, done)
     t = strip_scripts(f, t, done)

@@ -3,6 +3,7 @@ with UPDATE_EXPECTED=1 python3 -m unittest tests.test_modernize, then review the
 """
 import hashlib
 from pathlib import Path
+import re
 import shutil
 
 from tests.archive_fixture import ArchiveFixture
@@ -42,6 +43,17 @@ class Modernize(ArchiveFixture):
     def test_slideshow_and_menu(self):
         self.modernize(Path(ROOT) / 'themes')
         self.assert_expected('slideshow-menu.html')
+
+    def test_web_studio_theme(self):
+        self.modernize(Path(ROOT) / 'themes')
+        self.assert_expected('web-studio.html')
+        page = slurp(self.site / 'web-studio.html')
+        # only the photo viewer is left, and jQuery goes even though the viewer
+        # (written by an earlier page here) mentions jQuery in a comment
+        self.assertTrue((self.site / 'archive-lightbox.js').is_file())
+        self.assertEqual(['archive-lightbox.js'], re.findall(r'<script src="([^"]*)"', page))
+        self.assertNotIn('jquery', page.lower())
+        self.assertEqual(1, page.count('<script id="archive-wheel">'))
 
     def test_fonts(self):
         self.modernize()
