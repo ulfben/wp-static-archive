@@ -259,18 +259,20 @@ def widgets(page, t, done):
         def get(k):
             m2 = re.search(r'"' + k + r'":(?:"((?:[^"\\]|\\.)*)"|([^,}]*))', cfg.group(0))
             return None if not m2 else (m2.group(1) if m2.group(1) is not None else m2.group(2))
-        lat, lon, place, zoom = get('latitude'), get('longitude'), get('location') or 'Map', int(get('zoom') or 15)
+        lat, lon, place, zoom = get('latitude'), get('longitude'), get('location') or '', int(get('zoom') or 15)
         if not (lat and lon):
             return m.group(0)
         lat, lon = float(lat), float(lon)
         d = 360 / 2 ** zoom * 1.2
         bbox = f'{lon - d:.5f},{lat - d / 2:.5f},{lon + d:.5f},{lat + d / 2:.5f}'
         done.add('Google map (API key, JS) -> OpenStreetMap embed and link')
-        place = html.escape(html.unescape(place))
-        return (f'<figure class="archive-map"><iframe title="Map: {place}" loading="lazy" style="height:{height}" '
+        place = html.escape(html.unescape(place).strip())
+        title = f'Map: {place}' if place else 'Map'
+        caption = place or 'Open the map in OpenStreetMap'
+        return (f'<figure class="archive-map"><iframe title="{title}" loading="lazy" style="height:{height}" '
                 f'src="https://www.openstreetmap.org/export/embed.html?bbox={bbox}&amp;layer=mapnik&amp;marker={lat},{lon}">'
                 f'</iframe><figcaption><a href="https://www.openstreetmap.org/?mlat={lat}&amp;mlon={lon}#map={zoom}/{lat}/{lon}">'
-                f'{place}</a></figcaption></figure>')
+                f'{caption}</a></figcaption></figure>')
     t = OTTER_MAP.sub(osm, t)
     return t
 
