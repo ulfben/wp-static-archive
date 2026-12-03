@@ -1,0 +1,22 @@
+<!doctype html>
+<html><head><title>Fixture</title>
+<script src="https://example.org/platform.twitter.com/widgets.js"></script>
+<script>var twitterLoader = 'twitter-wjs';</script>
+<script src="https://example.org/connect.facebook.net/sdk.js"></script>
+<script>var facebookLoader = 'facebook-jssdk';</script>
+<script src="https://example.org/instagram.com/embed.js"></script>
+<script src="https://example.org/maps.googleapis.com/maps/api/js"></script>
+<script src="/otter-blocks/build/blocks/maps.js"></script>
+</head><body>
+<blockquote class="twitter-tweet"><p>Fixture tweet</p><a href="https://example.net/status/1">Read it</a></blockquote>
+<div id="fb-root"></div>
+<div class="fb-follow" data-href="https://example.net/follow"></div>
+<div class="fb-like" data-href="https://example.net/like"></div>
+<div class="fb-page" data-href="https://example.net/page"></div>
+<div class="fb-like-box" data-href="https://example.net/box"></div>
+<blockquote class="instagram-media" data-instgrm-permalink="https://example.net/p/1/?ref=embed"><p>A <b>caption</b> &amp; a photo</p><p>View this post on Instagram</p></blockquote>
+<div style="height:240px" class="wp-block-themeisle-blocks-google-map" id="map-full"></div>
+<div style="height:180px" class="wp-block-themeisle-blocks-google-map" id="map-default"></div>
+<script>themeisleGoogleMaps({container: "map-full", "latitude":1.25,"longitude":"2.5","location":"Park &amp; Pond","zoom":12});</script>
+<script>themeisleGoogleMaps({container: "map-default", "latitude":3,"longitude":4});</script>
+</body></html>
