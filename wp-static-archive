@@ -35,6 +35,8 @@
 #   EXTERNAL_LINKS  links to other sites: keep (report only, default), annotate,
 #                 wayback or off (docs/external-links.md)
 #   LINK_HOSTS    per-host decisions for those links (default CONFIG_DIR/link-hosts.txt)
+#   LINK_LOOKUP_MINUTES  time per build for Wayback Machine lookups (default 5,
+#                 0 for no limit); the next build continues where this one stopped
 #   NGINX_DIR, SUDO, NGINX_TEST, NGINX_RELOAD, SKIP_LIVE_CHECK (tests)
 set -euo pipefail
 
@@ -45,7 +47,7 @@ VERSION=2026.12.03.1
 CONFIG_DIR=${WP_STATIC_ARCHIVE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/wp-static-archive}
 if [[ -f $CONFIG_DIR/config ]]; then
   # shellcheck disable=SC1091
-  ENV_BEFORE=$(declare -p ARCHIVED_BY TOOL_URL FIXES_DIR CACHE_DIR NGINX_DIR SUDO EXTERNAL_LINKS LINK_HOSTS 2>/dev/null || true)
+  ENV_BEFORE=$(declare -p ARCHIVED_BY TOOL_URL FIXES_DIR CACHE_DIR NGINX_DIR SUDO EXTERNAL_LINKS LINK_HOSTS LINK_LOOKUP_MINUTES 2>/dev/null || true)
   . "$CONFIG_DIR/config"
   eval "$ENV_BEFORE"                                   # the environment wins
 fi
@@ -55,6 +57,7 @@ FIXES_DIR=${FIXES_DIR:-$CONFIG_DIR/fixes}
 CACHE_DIR=${CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/wp-static-archive}
 EXTERNAL_LINKS=${EXTERNAL_LINKS:-keep}
 LINK_HOSTS=${LINK_HOSTS:-$CONFIG_DIR/link-hosts.txt}
+LINK_LOOKUP_MINUTES=${LINK_LOOKUP_MINUTES:-5}
 export USER_AGENT="wp-static-archive/$VERSION"   # also used by lib/fixup.py
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -71,6 +74,8 @@ SUB=${URLPATH%/}                                          # /2015
 [[ -f $WP/wp-config.php ]] || die "no wp-config.php in $WP"
 [[ $EXTERNAL_LINKS =~ ^(keep|annotate|wayback|off)$ ]] ||
   die "EXTERNAL_LINKS must be keep, annotate, wayback or off (is: $EXTERNAL_LINKS)"
+[[ $LINK_LOOKUP_MINUTES =~ ^[0-9]+([.][0-9]+)?$ ]] ||
+  die "LINK_LOOKUP_MINUTES must be a number of minutes, 0 for no limit (is: $LINK_LOOKUP_MINUTES)"
 NEEDS=(wp wget rsync curl perl python3)
 [[ $BUILD_ONLY -eq 1 || -n ${NGINX_TEST:-} ]] || NEEDS+=(nginx)
 MISSING_TOOLS=()
@@ -655,10 +660,12 @@ if [[ $EXTERNAL_LINKS != off ]]; then
   log "checking links to other sites ($EXTERNAL_LINKS)"
   LINKOUT=$(python3 -I "$LINKS" --site "$SITE" --sub "$SUB" --url "$URL" --reports "$WORK" \
               --dates "$WORK/dates.csv" --mode "$EXTERNAL_LINKS" --hosts "$LINK_HOSTS" \
-              --cache "$CACHE_DIR/links") || die "lib/links.py failed (see above)"
+              --cache "$CACHE_DIR/links" --budget "$LINK_LOOKUP_MINUTES") || die "lib/links.py failed (see above)"
   eval "$(grep -E '^EXT_[A-Z_]+=[0-9]+$' <<< "$LINKOUT")"
   (( ${EXT_UNDECIDED:-0} )) &&
     echo "warning: $EXT_UNDECIDED hosts have dead, parked or moved links and no decision (see .archive/external.txt)" >&2
+  (( ${EXT_PENDING:-0} )) &&
+    echo "note: $EXT_PENDING Wayback lookups did not fit in $LINK_LOOKUP_MINUTES minutes; the next build continues them" >&2
 fi
 # 3f. Mark every page: an HTML comment plus a generator meta tag that replaces
 #     WordPress's own. Check with: curl -s <url> | grep generator
@@ -725,7 +732,7 @@ report() {
   echo "  links repaired:       $FIXES   (.archive/fixes.txt)"
   echo "  scripts modernized:   ${MODERNIZED:-0} files   (.archive/modernize.txt)"
   [[ $EXTERNAL_LINKS == off ]] ||
-  echo "  links to other sites: ${EXT_LINKS:-0} to ${EXT_HOSTS:-0} hosts, ${EXT_BAD:-0} dead/parked/moved, ${EXT_UNDECIDED:-0} hosts undecided; ${EXT_ANNOTATED:-0} archived copies added, ${EXT_WAYBACK:-0} pointed at the Wayback Machine, ${EXT_REWRITTEN:-0} moved to a new address   (.archive/external.txt)"
+  echo "  links to other sites: ${EXT_LINKS:-0} to ${EXT_HOSTS:-0} hosts, ${EXT_BAD:-0} dead/parked/moved, ${EXT_UNDECIDED:-0} hosts undecided; ${EXT_ANNOTATED:-0} archived copies added, ${EXT_WAYBACK:-0} pointed at the Wayback Machine, ${EXT_REWRITTEN:-0} moved to a new address, ${EXT_PENDING:-0} snapshot lookups pending   (.archive/external.txt)"
   echo "  query-variant copies dropped: $VARIANTS   (Query Loop pages kept: $PAGED)"
   echo "  pages moved to their real address: $MOVED_REDIRECTS needing an nginx redirect   (.archive/redirects.tsv)"
   echo "  site fix rules:       $SITE_RULES ($SITE_UNUSED matched nothing)   (from ${FIXES_FILE/#$HOME/\~}; .archive/sitefixes.txt)"

@@ -100,6 +100,7 @@ nginx) and deleting old installs for yourself.
 | `CACHE_DIR` | `~/.cache/wp-static-archive` | Converted videos, fonts and link checks |
 | `EXTERNAL_LINKS` | `keep` | Links to other sites: `keep` (report only), `annotate`, `wayback` or `off`; see [docs/external-links.md](docs/external-links.md) |
 | `LINK_HOSTS` | `~/.config/wp-static-archive/link-hosts.txt` | Per-host decisions for those links |
+| `LINK_LOOKUP_MINUTES` | `5` | Time per build for Wayback Machine lookups; `0` for no limit. The next build continues the rest. |
 | `NGINX_DIR` | `/etc/nginx` | Where nginx blocks are written |
 
 ## License

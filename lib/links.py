@@ -7,16 +7,17 @@ Run by wp-static-archive after link repair, or by hand on an existing archive:
 
   lib/links.py --site ARCHIVE_ROOT --sub /2015 --url https://example.org/2015/ \\
                --reports DIR [--dates FILE] [--mode keep|annotate|wayback|off] \\
-               [--hosts FILE] [--cache DIR]
+               [--hosts FILE] [--cache DIR] [--budget MINUTES] [--report-only]
 
 Every link to another site (<a href="http...">) is checked: does it still
-answer, did it move to another site, does it look like a parked domain, and is
-there a Wayback Machine snapshot from around when the page was published. The
-results go to REPORTS/external.txt, grouped by host, so a person can decide
-per host what should happen to its links. See docs/external-links.md.
+answer, did it move to another site, does it look like a parked domain. Where
+a link will use one, the Wayback Machine snapshot from around when the page
+was published is looked up. The results go to REPORTS/external.txt, grouped by
+host, so a person can decide per host what should happen to its links. See
+docs/external-links.md.
 
 What happens to the links (--mode, EXTERNAL_LINKS in the config):
-  keep      nothing; only the report (the default)
+  keep      nothing; only the report, and no snapshot lookups (the default)
   annotate  a small "(archived)" link after each text link, to the snapshot
             closest to the page's publication date; links that are dead
             beyond doubt (no such host, 404/410) point at the snapshot instead
@@ -33,9 +34,14 @@ Per-host decisions in the hosts file override the mode, one per line:
 The most specific host wins. A URL as the action replaces the scheme and host
 and keeps the path and query.
 
+The Wayback Machine answers slowly (seconds per lookup), so one run spends at
+most --budget minutes (default 5; 0 for no limit) on lookups, dead links
+first. Links still waiting are left as they were and the next run continues.
 Live checks are cached for a week and snapshots for good (--cache), so
-rebuilds are fast and polite to other sites. Running it twice changes nothing
-the second time.
+rebuilds are fast and polite to other sites. --report-only fills the cache and
+writes the report without changing any page: run it on a hard-link copy of a
+live archive, with no budget, to prepare a rebuild of many sites. Running it
+twice changes nothing the second time.
 """
 import argparse, concurrent.futures, datetime, html, json, os, re, socket, ssl, sys, time
 import urllib.error, urllib.parse, urllib.request
@@ -48,6 +54,10 @@ ap.add_argument('--reports', required=True)
 ap.add_argument('--dates', help='CSV of post_date,url (wp post list), for snapshot dates')
 ap.add_argument('--mode', default='keep', choices=['keep', 'annotate', 'wayback', 'off'])
 ap.add_argument('--hosts', help='per-host decisions (see above)')
+ap.add_argument('--budget', type=float, default=5,
+                help='minutes to spend on Wayback lookups this run (0: no limit); the rest wait for the next run')
+ap.add_argument('--report-only', action='store_true',
+                help='write the report and fill the cache, but change no page')
 ap.add_argument('--cache', default=os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'),
                                                 'wp-static-archive', 'links'))
 a = ap.parse_args()
@@ -307,11 +317,18 @@ def snap_key(url, ts):
     return url + ' ' + ts[:6]
 
 
+DEADLINE = time.time() + a.budget * 60 if a.budget > 0 else None
+PENDING = set()                         # lookups the time budget left for the next build
+
+
 def lookup(url, ts):
     """Closest Wayback capture of url to ts that answered 200: {'ts': ...} or {}."""
     q = urllib.parse.urlencode({'url': url, 'closest': ts, 'sort': 'closest', 'limit': '1',
                                 'filter': 'statuscode:200', 'fl': 'timestamp'})
     for wait in (0, 5, 15, 45):
+        if DEADLINE and time.time() + wait > DEADLINE:
+            PENDING.add(snap_key(url, ts))
+            return snap_key(url, ts), None
         time.sleep(wait)
         try:
             req = urllib.request.Request('https://web.archive.org/cdx/search/cdx?' + q, headers={'User-Agent': UA})
@@ -333,16 +350,24 @@ def action_for(url):
     return pat, act or a.mode
 
 
+# Snapshots are looked up only for links whose action uses them (annotate or
+# wayback, from the mode or a host rule): keep mode stays fast. Dead links
+# first, since annotate replaces those; then by how often a link appears.
 need = set()
 for f, u, _ in links:
     _, act = action_for(u)
-    if act in ('annotate', 'wayback') or state(u)[0] != 'ok':
+    if act in ('annotate', 'wayback'):
         need.add((u, date_of(f)))
-todo = [(u, ts) for u, ts in need
-        if snap_key(u, ts) not in SNAPS or ('ts' not in SNAPS[snap_key(u, ts)]
-                                            and stale(SNAPS[snap_key(u, ts)], MISS_TTL))]
+uses = {}
+for _, u, _ in links:
+    uses[u] = uses.get(u, 0) + 1
+todo = sorted(((u, ts) for u, ts in need
+               if snap_key(u, ts) not in SNAPS or ('ts' not in SNAPS[snap_key(u, ts)]
+                                                   and stale(SNAPS[snap_key(u, ts)], MISS_TTL))),
+              key=lambda x: (not gone_for_good(x[0]), -uses[x[0]], x))
 if todo:
-    print(f'looking up {len(todo)} Wayback Machine snapshots', file=sys.stderr)
+    budget = f', at most {a.budget:g} minutes' if DEADLINE else ''
+    print(f'looking up {len(todo)} Wayback Machine snapshots{budget}', file=sys.stderr)
     done = 0
     with concurrent.futures.ThreadPoolExecutor(2) as pool:     # archive.org limits the rate
         for k, res in pool.map(lambda x: lookup(*x), todo):
@@ -358,7 +383,7 @@ def snapshot(url, ts):
     """(wayback URL, capture ts, why not) for url as of ts."""
     s = SNAPS.get(snap_key(url, ts))
     if s is None:
-        return None, None, 'lookup failed'
+        return None, None, 'lookup pending' if snap_key(url, ts) in PENDING else 'lookup failed'
     if 'ts' not in s:
         return None, None, 'no snapshot'
     if epoch(s['ts']) - epoch(ts) > LATE:
@@ -433,7 +458,7 @@ for f in sorted({f for f, _, _ in links}):
     t = STYLE.sub('', t)
     if SNAP_CLASS in t and '</head>' in t:
         t = t.replace('</head>', f'<style id="archive-links">{CSS}</style>\n</head>', 1)
-    if t != old:
+    if t != old and not a.report_only:
         put(f, t)
 
 
@@ -471,6 +496,12 @@ rel = lambda f: os.path.relpath(f, SITE).replace(os.sep, '/')
 out = [f'# Links to other sites: {len(links)} links to {len(by_host)} hosts on '
        f'{len({f for f, _, _ in links})} pages. Mode: {a.mode}.',
        f'# Per-host decisions: {a.hosts or "(none)"} ({len(RULES)} rules). See docs/external-links.md.',
+       *([f'# Report only: no page was changed; "done" below is what a build would do.'] if a.report_only else []),
+       *([f'# {len(PENDING)} snapshot lookups did not fit in the {a.budget:g}-minute budget; links that need'
+          f' them were left as they were. The next build continues (cached lookups are free).']
+         if PENDING else []),
+       *(['# keep mode: links are checked but no Wayback snapshots are looked up. Set EXTERNAL_LINKS=annotate'
+          ' or wayback (or add host rules) to use them.'] if a.mode == 'keep' else []),
        f'# {undecided} hosts need a decision (marked DECIDE, listed first): links that moved to another site,'
        f' look parked, fail{", or are dead" if a.mode == "keep" else ""}, and no rule for the host yet.',
        '']
@@ -491,8 +522,10 @@ for flag, bad, n, host, items, states, pat, act in rows:
         snap, sts, why = snapshot(u, date_of(f)) if looked else (None, None, '')
         then = (f'snapshot {sts[:8]}' if sts and snap else
                 (why + (f' ({sts[:8]})' if sts else '')) if looked else
+                'snapshot lookup pending (time budget; next build continues)'
+                if snap_key(u, date_of(f)) in PENDING else
                 'snapshot lookup failed (tried again next build)' if (u, date_of(f)) in need else
-                'snapshot not needed')
+                'no snapshot looked up (keep)')
         title = f' "{r["title"]}"' if r.get('title') and st in ('ok', 'moved', 'parked') else ''
         did = done_by_link.get((f, u), '')
         if did.startswith('left as it was (') and looked and not snap:
@@ -510,3 +543,4 @@ print(f'EXT_UNDECIDED={undecided}')
 print(f'EXT_ANNOTATED={counts["annotated"]}')
 print(f'EXT_WAYBACK={counts["wayback"]}')
 print(f'EXT_REWRITTEN={counts["rewritten"]}')
+print(f'EXT_PENDING={len(PENDING)}')

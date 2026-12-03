@@ -37,7 +37,7 @@ look parked or fail (dead links too in `keep` mode).
 
 | Value | What happens |
 |---|---|
-| `keep` | Nothing. Only the report. The default. |
+| `keep` | Nothing. Only the report, and no Wayback lookups, so it costs about a minute. The default. |
 | `annotate` | A small "(archived)" link after each text link, to the snapshot from when the page was written. Links that are dead beyond doubt (the host no longer exists, 404, 410) point at the snapshot instead. Image links are left alone. |
 | `wayback` | Every link points at its snapshot. Faithful to what the page meant, but every outbound link then depends on the Wayback Machine. |
 | `off` | No checks, no report, no network. |
@@ -76,10 +76,35 @@ across them.
 - A link that was changed keeps its original address in `data-archive-was`,
   so nothing is lost and a later build or a person can undo it.
 
-## Cost
+## Time
 
-Live checks and snapshot lookups are cached in
-`~/.cache/wp-static-archive/links` (live checks for a week, snapshots for
-good). The Wayback Machine limits how fast it answers, so the first build of a
-site with a few hundred outbound links can take several minutes; rebuilds
-take seconds. A lookup that fails is retried on the next build.
+Checking whether links still work is quick: many at once, about a minute for
+a site with a few hundred outbound links. Wayback Machine lookups are slow (a
+few seconds each, and archive.org limits how many run at once), so:
+
+- `keep` mode does no lookups at all. Trying the tool out stays fast.
+- `annotate`, `wayback` and host rules that use them look up snapshots, but a
+  build spends at most `LINK_LOOKUP_MINUTES` on it (default 5; `0` for no
+  limit). Dead links go first. Links still waiting are left as they were and
+  counted in the report; the next build continues where this one stopped.
+- Everything is cached in `~/.cache/wp-static-archive/links` (live checks for
+  a week, snapshots for good), so a rebuild only looks up what is new. A
+  lookup that fails is retried on the next build.
+
+### Preparing many sites at once
+
+Before switching a batch of live archives to `annotate`, you can fill the
+cache in the background, without sudo and without touching the live sites:
+run `lib/links.py` with `--report-only` and no budget on a hard-link copy of
+each archive. It writes the report and changes no page, so you can make your
+host decisions before the real rebuilds, which then take minutes.
+
+```sh
+cp -al /srv/example.org/static/2015 /tmp/links-2015
+(cd /srv/example.org/public_html/2015 && wp post list --post_type=any --post_status=publish \
+   --fields=post_date,url --format=csv) | tail -n +2 > /tmp/dates-2015.csv
+lib/links.py --site /tmp/links-2015 --sub /2015 --url https://example.org/2015/ \
+   --reports /tmp/report-2015 --dates /tmp/dates-2015.csv --mode annotate \
+   --hosts ~/.config/wp-static-archive/link-hosts.txt --budget 0 --report-only
+rm -rf /tmp/links-2015
+```
