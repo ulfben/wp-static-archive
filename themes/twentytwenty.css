@@ -1,0 +1,4 @@
+/* Twenty Twenty. WordPress 6's gallery styles zero the margins of gallery
+   blocks saved before WordPress 5.9, which pushed them to the left of the
+   column. */
+.entry-content>.wp-block-gallery:not(.has-nested-images){margin-left:auto;margin-right:auto}

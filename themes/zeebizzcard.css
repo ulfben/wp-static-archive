@@ -1,0 +1,12 @@
+/* zeebizzcard. WordPress 6's block styles give .aligncenter clear:both, so a
+   centred image in the sidebar dropped below the floated main column and left
+   a blank sidebar pages long. */
+#sidebar .aligncenter{clear:none}
+
+/* The theme's menus opened with a jQuery hover animation, which is removed.
+   CSS drop-downs instead, which also open for keyboard users. */
+#nav li:focus-within>ul{display:block}
+#navi ul li{position:relative}
+#navi ul li ul{top:100%;left:0}
+#navi ul li ul li ul{top:0;left:100%}
+#navi ul li:hover>ul,#navi ul li:focus-within>ul{visibility:visible}

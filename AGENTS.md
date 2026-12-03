@@ -1,0 +1,83 @@
+# Notes for AI agents
+
+This file is for agents (and people) working **on** this tool or **with** it.
+To archive a site, follow [docs/workflow.md](docs/workflow.md). It covers the
+build, the reports, how to inspect pages and where each kind of fix belongs.
+This file adds the rules for changing the tool itself.
+
+## Safety rules
+
+- **Build-only unless told otherwise.** `wp-static-archive --build-only ... <output-dir>`
+  needs no sudo and changes nothing outside the output folder. Going live
+  rewrites nginx config and changes what the public sees: leave it to the
+  person, or ask first.
+- **Never delete or modify the WordPress install or its database.** The tool
+  only reads them. The install is the rollback.
+- **Never write through a hard link.** The archive hard-links most files to the
+  install (rsync `--link-dest`, step 3c), so writing to an archive file in
+  place changes WordPress's copy too. Python code writes archive files only
+  through `put()` (lib/fixup.py) or `save()` (lib/modernize.py), which unlink
+  a linked file first. Shell steps use tools that replace the file (`sed -i`,
+  `perl -pi`, `mv`), never `>` onto an existing archive file.
+- **Never edit the output by hand.** The next build throws it away. A fix goes
+  in a fix list, a theme CSS file or the code (see below).
+- **Keep secrets out.** Password-protected pages are archived behind basic
+  auth; never put a password in a fix list, a report or a commit.
+
+## Layout
+
+| Path | Role |
+|---|---|
+| `wp-static-archive` | Main script (bash): settings, pre-flight, mirror, copy, cleanup, calls the Python steps, stamps pages, writes nginx, live check. The numbered comments (3a, 3b, ...) are the pipeline. |
+| `lib/fixup.py` | `--stage restore`: re-renders content whose plugin is gone (via `lib/wp-helper.php`). Default stage: the fix list, then general link repair and the link check; writes most reports. |
+| `lib/modernize.py` | Removes scripts that need WordPress or outside services and replaces them with native HTML/CSS; copies Google Fonts in; adds the photo viewer; adds theme CSS. Runs before link repair. |
+| `lib/viewer.js` | The `<dialog>` photo viewer, saved in each archive as `archive-lightbox.js`. No dependencies. |
+| `lib/wp-helper.php` | Run with `wp eval-file`: public URLs, legacy shortcode renders, data for verify. Read-only. |
+| `themes/<slug>.css` | CSS added to every page that loads `themes/<slug>/`. For what modern WordPress styles break in old themes. |
+| `wp-static-archive-verify` | Compares each live archive with its install: pages, text, files, disk. Read-only. |
+| `docs/` | `workflow.md` (how to archive a site), `fix-lists.md` (fix list format). |
+
+Site-specific data never goes in this repository: settings and fix lists live
+in `~/.config/wp-static-archive/`, caches in `~/.cache/wp-static-archive/`.
+
+## Where a fix belongs
+
+1. **One site's content** (a wrong link, a stray file, a page to protect): a
+   fix list rule with a `why:`. See docs/fix-lists.md.
+2. **One theme's styling**: `themes/<slug>.css`, with a comment saying what
+   broke and why.
+3. **Anything any site could have** (a plugin's dead script, a kind of broken
+   link, a WordPress quirk): the code. Prefer a general rule over a special
+   case, and describe the case in a comment in general terms. Never name a
+   real site, person or server in code, comments or docs; use example.org.
+
+## Rules for code changes
+
+- **Idempotent.** Running modernize or fixup twice on the same archive must
+  change nothing the second time. Test it: run the step again and check that
+  it reports 0 changes.
+- **Report every change.** Each change to a page is listed in a report in
+  `.archive/` (`fixes.txt`, `modernize.txt`, ...), so a person can review it.
+- **No new dependencies.** Python uses the standard library only (3.9+). The
+  viewer is plain JavaScript. Archived pages must not load anything from other
+  sites that the original did not need for its content.
+- **Fail loudly, roll back.** The main script stops on any error (`set -euo
+  pipefail`, `die`) and puts the previous nginx files back. Keep it that way.
+- **Bump `VERSION`** (top of `wp-static-archive`, date-based `YYYY.MM.DD`)
+  whenever the output changes. Every archived page names the version that
+  built it.
+
+## Testing a change
+
+There is no test suite; test on real archives, safely:
+
+1. Make a throwaway copy of a built archive with hard links (`cp -al archive
+   /tmp/test`). The guarded writes keep the original intact.
+2. Run the changed step on the copy, e.g.
+   `lib/modernize.py --site /tmp/test/2015 --sub /2015 --url https://example.org/2015/ --reports /tmp/test-reports`.
+3. Diff against the original, serve the copy
+   (`python3 -m http.server --bind 127.0.0.1`) and check the pages in a
+   browser, console included.
+4. Run the step again: it must report no changes.
+5. For changes to the main script: `bash -n wp-static-archive`, then a full
+   `--build-only` run into a new folder and a read of the summary.

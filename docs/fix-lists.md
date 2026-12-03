@@ -1,0 +1,41 @@
+# Per-site fix lists
+
+One file per archived site: `<host>/<path>.txt` in `FIXES_DIR` (default `~/.config/wp-static-archive/fixes/`), e.g. `example.org/2015.txt` for `https://example.org/2015/`. A path with several parts uses dashes: `example.org/events-2015.txt` for `https://example.org/events/2015/`. `wp-static-archive` applies the list on every build, before its general link repair. A rebuild therefore never loses a fix, and the file records what was changed in the archive and why.
+
+These lists are for one-off content mistakes that need a person's judgement. Mechanical problems that recur (missing `http://`, wrong letter case, absolute self links, short links, theme query switches) are fixed automatically by `lib/fixup.py`.
+
+## Format
+
+Rules are separated by blank lines. Lines starting with `#` are comments.
+
+```
+why: the registration page was never published, and registration is long over
+find: <p>Want to take part? <a href="https://example.org/2015/registration/">Register now!</a></p>
+replace:
+
+why: old copy of the theme, not used by any page
+remove: theme-backup-old
+
+why: the voting page was only hidden by its address
+protect: secret-voting-page/
+```
+
+| Key | Meaning |
+|---|---|
+| `why:` | Required. Shown in the build report. |
+| `find:` / `replace:` | Literal text, one line each. An empty `replace:` deletes the text. Match against the HTML as wget saved it, before the general repair, so links are still absolute `https://…` URLs. |
+| `regex: yes` | Treat `find:` as a Python regular expression (and `replace:` may use `\1`). |
+| `files:` | Glob of files to apply to, relative to the archive root. Default `**/*.html`. |
+| `remove:` | Glob of files or folders to leave out of the archive. |
+| `protect:` | A page folder (e.g. `secret-voting-page/`) to put behind the archive's basic-auth login, like pages that were password-protected in WordPress. The script adds the nginx rule. |
+| `restore:` / `from:` | Put a file the site links to but the server lost back into the archive. `restore:` is the path the page links to, relative to the archive root. `from:` is an absolute path on the server where a copy survives (another site's install or uploads). The file is hard-linked, so it costs no disk. An `.flv`/`.f4v` is converted to `.mp4` like the rest. |
+
+Example:
+
+```
+why: trailer on the Winners page; the file survives in the blog's uploads
+restore: wp-content/movies/trailer[720p].MP4
+from: /srv/blog/public_html/wp-content/uploads/2010/trailer720p.MP4
+```
+
+The build report lists how often each rule matched. A rule that matches nothing is flagged, because it usually means the page changed or the rule has a typo.

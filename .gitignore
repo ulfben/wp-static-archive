@@ -1,0 +1,7 @@
+# Site-specific settings and fix lists live in ~/.config/wp-static-archive,
+# never in this repository.
+config
+fixes/
+*.local
+__pycache__/
+*.pyc

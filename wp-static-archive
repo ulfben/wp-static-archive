@@ -1,0 +1,695 @@
+#!/usr/bin/env bash
+# wp-static-archive: turn one WordPress install into a static HTML copy and serve it
+# with nginx in WordPress's place.
+#
+# usage: wp-static-archive [--build-only] <site-url/> <wp-install-dir> [output-dir]
+#   e.g. wp-static-archive https://example.org/2015/ /srv/example.org/public_html/2015
+#   output-dir defaults to <site-dir>/static/<path>, here /srv/example.org/static/2015
+#   WordPress must live in a sub-path of the site (/2015/), next to its siblings.
+#
+# Default mode. Run it yourself in an SSH session; it asks for your sudo password once.
+#   1. Pre-flight: refuses if the site config has rules that would override the archive.
+#   2. Rebuild: if the path is already served from a static archive, takes its nginx
+#      block out and reloads, so the mirror sees WordPress again. The block's text is
+#      kept and put back afterwards, so hand edits (e.g. basic auth) survive.
+#   3. Builds the copy: mirrors every published post and page, copies uploads, strips
+#      WordPress-only tags, marks every page as a static archive, checks local links.
+#   4. Adds the block to /etc/nginx/snippets/static-archive-<host>.conf, includes that
+#      snippet in the site config if it isn't yet, runs nginx -t, reloads.
+#   5. Checks the live URL serves the marked copy.
+#   Any failure in steps 2-5 puts the previous nginx files back and reloads.
+#   The WordPress install is never touched, so rollback is removing the block.
+#
+# --build-only: step 3 only, no sudo. Prints the nginx block instead of installing it.
+#
+# Settings, from the environment or from ~/.config/wp-static-archive/config (a
+# shell file of NAME=value lines; the environment wins):
+#   ARCHIVED_BY   name in each page's archive note (left out while empty)
+#   TOOL_URL      link to this tool in the note (left out while empty)
+#   FIXES_DIR     per-site fix lists, <dir>/<host>/<path>.txt (docs/fix-lists.md)
+#   CACHE_DIR     converted videos and copied web fonts, kept between rebuilds
+#   NGINX_DIR, SUDO, NGINX_TEST, NGINX_RELOAD, SKIP_LIVE_CHECK (tests)
+set -euo pipefail
+
+# Version of this tool (everything in this repository). Bump it when the output
+# changes; every archived page names the version that built it.
+VERSION=2026.12.03
+
+CONFIG_DIR=${WP_STATIC_ARCHIVE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/wp-static-archive}
+if [[ -f $CONFIG_DIR/config ]]; then
+  # shellcheck disable=SC1091
+  ENV_BEFORE=$(declare -p ARCHIVED_BY TOOL_URL FIXES_DIR CACHE_DIR NGINX_DIR SUDO 2>/dev/null || true)
+  . "$CONFIG_DIR/config"
+  eval "$ENV_BEFORE"                                   # the environment wins
+fi
+ARCHIVED_BY=${ARCHIVED_BY:-}
+TOOL_URL=${TOOL_URL:-}
+FIXES_DIR=${FIXES_DIR:-$CONFIG_DIR/fixes}
+CACHE_DIR=${CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/wp-static-archive}
+export USER_AGENT="wp-static-archive/$VERSION"   # also used by lib/fixup.py
+
+die() { echo "error: $*" >&2; exit 1; }
+log() { echo "[$(date +%H:%M:%S)] $*"; }
+usage="usage: $0 [--build-only] <site-url/> <wp-install-dir> [output-dir]"
+
+BUILD_ONLY=0
+[[ ${1:-} == --build-only ]] && { BUILD_ONLY=1; shift; }
+[[ $# -eq 2 || $# -eq 3 ]] || die "$usage"
+URL=$1; WP=${2%/}
+[[ $URL =~ ^https?://([^/]+)(/.*/)$ ]] || die "site URL must end in /"
+HOST=${BASH_REMATCH[1]}; URLPATH=${BASH_REMATCH[2]}      # example.org, /2015/
+SUB=${URLPATH%/}                                          # /2015
+[[ -f $WP/wp-config.php ]] || die "no wp-config.php in $WP"
+command -v wp >/dev/null || die "wp-cli not found"
+
+# Document root (what nginx has as `root`) and output dir.
+[[ $WP == *"$SUB" ]] || die "$WP does not end in $SUB, so the document root is unclear"
+DOCROOT=${WP%"$SUB"}
+OUT=${3:-$(dirname "$DOCROOT")/static$SUB}; OUT=${OUT%/}
+[[ $OUT == *"$SUB" ]] || die "output dir must end in $SUB so nginx can serve it"
+STATIC_ROOT=${OUT%"$SUB"}
+
+# Helpers (lib/ next to this script) and the site's fix list.
+HERE=$(dirname "$(readlink -f "$0")")
+LIB="$HERE/lib"
+FIXUP="$LIB/fixup.py"; MODERNIZE="$LIB/modernize.py"; HELPER="$LIB/wp-helper.php"
+for f in "$FIXUP" "$MODERNIZE" "$HELPER" "$LIB/viewer.js"; do
+  [[ -f $f ]] || die "$f not found (keep lib/ next to $0)"
+done
+FIXES_FILE="$FIXES_DIR/$HOST/$(echo "${SUB#/}" | tr / -).txt"
+
+# nginx locations and helpers.
+SUDO=${SUDO-sudo}
+NGINX_DIR=${NGINX_DIR:-/etc/nginx}
+NGINX_TEST=${NGINX_TEST:-"$SUDO nginx -t -q"}
+NGINX_RELOAD=${NGINX_RELOAD:-"$SUDO systemctl reload nginx"}
+SNIPNAME="static-archive-$HOST.conf"
+SNIP="$NGINX_DIR/snippets/$SNIPNAME"
+BEGIN="# BEGIN static-archive $URLPATH"
+END="# END static-archive $URLPATH"
+
+WORK=""; BK=""; DIRTY=0
+cleanup() {
+  local rc=$?
+  if [[ $DIRTY -eq 1 ]]; then
+    echo "!! restoring previous nginx files" >&2
+    restore_nginx || echo "!! restore failed: check $BK and run nginx -t by hand" >&2
+  fi
+  [[ -n $WORK ]] && rm -rf "$WORK"
+  exit $rc
+}
+trap cleanup EXIT
+
+write_root() { $SUDO tee "$1" >/dev/null; }             # stdin -> root-owned file
+backup() {                                               # remember a file's current state
+  local f=$1 key; key=$(echo "$f" | tr / _)
+  [[ -e $BK/$key || -e $BK/$key.absent ]] && return 0
+  if [[ -e $f ]]; then cp -p "$f" "$BK/$key"; else touch "$BK/$key.absent"; fi
+  echo "$f" >> "$BK/files"
+}
+restore_nginx() {
+  local f key
+  [[ -f $BK/files ]] || return 0
+  while read -r f; do
+    key=$(echo "$f" | tr / _)
+    if [[ -e $BK/$key.absent ]]; then $SUDO rm -f "$f"; else write_root "$f" < "$BK/$key"; fi
+  done < "$BK/files"
+  DIRTY=0
+  if $NGINX_TEST; then $NGINX_RELOAD
+  else echo "!! restored files fail nginx -t, so nginx was NOT reloaded; check by hand" >&2; fi
+}
+apply_nginx() { $NGINX_TEST || die "nginx -t failed"; $NGINX_RELOAD; }
+block_present() { [[ -f $SNIP ]] && grep -qxF "$BEGIN" "$SNIP"; }
+extract_block() { awk -v b="$BEGIN" -v e="$END" '$0==b{on=1} on{print} $0==e{on=0}' "$SNIP"; }
+without_block() { awk -v b="$BEGIN" -v e="$END" '$0==b{on=1;next} $0==e{on=0;next} !on' "$SNIP"; }
+# Site configs (real paths) whose server blocks serve DOCROOT.
+site_confs() {
+  local c
+  for c in "$NGINX_DIR"/sites-enabled/*; do
+    grep -qE "^\s*root\s+${DOCROOT//./\\.}/?\s*;" "$c" && readlink -f "$c"
+  done | sort -u
+}
+new_block() {
+  cat <<EOF
+$BEGIN
+# Static archive made by wp-static-archive on $(date +%Y-%m-%d) from $WP.
+# Lines between BEGIN and END survive rebuilds, so hand edits here are kept.
+location ^~ $URLPATH {
+    root $STATIC_ROOT;
+    index index.html;
+    try_files \$uri \$uri/ =404;
+
+    location ~ /\\.    { deny all; }      # .archive/ holds the build logs
+    location ~ \\.php\$ { return 404; }    # nothing executes in an archive
+$QUERY_RULE$REDIRECT_RULES$( (( ${#EXTRA_RULES[@]} )) && printf '\n%s' "${EXTRA_RULES[@]}")
+
+    # To put a page behind a password: sudo htpasswd -c $NGINX_DIR/htpasswd-$HOST <user>
+    # location ^~ ${URLPATH}some-page/ {
+    #     auth_basic "Archive";
+    #     auth_basic_user_file $NGINX_DIR/htpasswd-$HOST;
+    # }
+}
+$END
+EOF
+}
+
+# A rebuild reuses the old block (hand edits survive); add the EXTRA_RULES it
+# lacks (basic auth for protected pages, redirects, pagination) before its
+# closing brace.
+kept_block_merged() {
+  local r key rules=""
+  for r in "${EXTRA_RULES[@]}"; do
+    # Compare the first real line without its comment, so rewording a comment
+    # never makes the same location appear twice (nginx -t would fail).
+    key=$(grep -v '^[[:space:]]*#' <<< "$r" | head -n1 | sed 's/[[:space:]]*#[^"]*$//; s/^[[:space:]]*//')
+    grep -v '^[[:space:]]*#' <<< "$KEPT_BLOCK" | grep -qF -- "$key" && continue
+    rules+="$r"$'
+'
+  done
+  RULES=$rules python3 -c 'import os, sys
+lines = sys.stdin.read().split(chr(10))
+i = max(n for n, l in enumerate(lines) if l.strip() == "}")
+sys.stdout.write(chr(10).join(lines[:i]) + chr(10) + os.environ["RULES"] + chr(10).join(lines[i:]))' <<< "$KEPT_BLOCK"
+}
+
+# ---------------------------------------------------------------- 1. pre-flight
+mapfile -t CONFS < <(site_confs)
+[[ ${#CONFS[@]} -gt 0 ]] || die "no enabled nginx site has 'root $DOCROOT;'"
+for c in "${CONFS[@]}"; do
+  # 'location = /x/' wins over the archive's block; 'location /x/' or '^~ /x/'
+  # is a duplicate of it and fails nginx -t.
+  if grep -nE "^\s*location\s*(=|\^~)?\s*${URLPATH}\s*\{" "$c"; then
+    msg="$c has its own 'location' for $URLPATH (above). It would override or
+       clash with the archive's block. Remove the rules for $URLPATH first."
+    [[ $BUILD_ONLY -eq 1 ]] || die "$msg"
+    echo "warning: $msg" >&2
+  fi
+done
+WAS_STATIC=0; block_present && WAS_STATIC=1
+
+# Plain permalinks (/path/?page_id=5) are the site's real page addresses, so they
+# must be mirrored, and nginx must map the query back to the saved file. With
+# pretty permalinks the same query forms are only short links and are skipped.
+PERMA=$(cd "$WP" && wp option get permalink_structure --skip-plugins --skip-themes 2>/dev/null || true)
+if [[ -z $PERMA ]]; then
+  REJECT_QUERY='[?&](replytocom|share)='
+  QUERY_RULE="
+    # Plain permalinks: /path/?page_id=5 was saved as index.html@page_id=5.html
+    location = $URLPATH {
+        try_files ${URLPATH}index.html@\$args.html ${URLPATH}index.html =404;
+    }"
+else
+  REJECT_QUERY='[?&](p|page_id|attachment_id|replytocom|share)='
+  QUERY_RULE=""
+fi
+
+# Redirects from the Redirection plugin stop working without WordPress, so plain
+# (non-regex) URL redirects under this path become nginx rules in the block.
+REDIRECTS=0; REDIRECT_RULES=""
+PFX=$(cd "$WP" && wp db prefix --skip-plugins --skip-themes 2>/dev/null || true)
+if [[ -n $PFX ]] && (cd "$WP" && wp db query "SELECT 1 FROM ${PFX}redirection_items LIMIT 1" \
+      --skip-plugins --skip-themes >/dev/null 2>&1); then
+  while IFS=$'\t' read -r from to code; do
+    [[ -z $from ]] && continue                      # blank line from wp db query
+    [[ $from == "$URLPATH"* && $from != *[[:space:]\;\{\}]* && $to != *[[:space:]\;\{\}]* ]] || {
+      echo "warning: skipped redirect '$from' -> '$to' (outside $URLPATH or odd characters)" >&2; continue; }
+    [[ $code =~ ^30[1278]$ ]] || code=301
+    REDIRECT_RULES+="
+    location = $from { return $code $to; }"
+    REDIRECTS=$((REDIRECTS + 1))
+  done < <(cd "$WP" && wp db query "SELECT url, action_data, action_code FROM ${PFX}redirection_items
+             WHERE status='enabled' AND regex=0 AND action_type='url' AND match_type='url'" \
+             --skip-column-names --skip-plugins --skip-themes 2>/dev/null)
+  [[ -n $REDIRECT_RULES ]] && REDIRECT_RULES="
+    # Redirects carried over from the Redirection plugin$REDIRECT_RULES"
+fi
+if [[ $BUILD_ONLY -eq 1 ]]; then
+  [[ $WAS_STATIC -eq 1 ]] && die "$URLPATH is served from a static archive already;
+       a rebuild needs the nginx step, so run without --build-only"
+else
+  $SUDO true || die "needs sudo for the nginx step (or use --build-only)"
+fi
+BK=$(mktemp -d)
+mkdir -p "$(dirname "$OUT")"
+WORK=$(mktemp -d "$OUT.work.XXXX")
+SITE="$WORK$SUB"                                     # where wget puts the pages
+
+# ---------------------------------------------------------------- 2. rebuild: take block out
+KEPT_BLOCK=""
+if [[ $WAS_STATIC -eq 1 ]]; then
+  log "already static: taking $URLPATH out of $SNIPNAME so WordPress answers again"
+  KEPT_BLOCK=$(extract_block)
+  backup "$SNIP"; DIRTY=1
+  without_block | write_root "$SNIP"
+  apply_nginx
+fi
+
+# ---------------------------------------------------------------- 3. build the copy
+# 3a. Every published post and page, linked or not (catches hidden pages).
+log "listing published content"
+#     Category and tag pages too: wget only finds them if some page links to them.
+{ echo "$URL"
+  # every public post type, not just posts and pages (a plugin's event pages that
+  # no menu links to). Themes can register post types, so try with the theme
+  # first; some old themes crash wp-cli, so fall back to --skip-themes. Never
+  # fatal: wget still crawls.
+  { (cd "$WP" && wp eval-file "$HELPER" public-urls 2>/dev/null) ||
+    (cd "$WP" && wp eval-file "$HELPER" public-urls --skip-themes 2>/dev/null); } |
+    grep -E '^https?://' || true
+  for tax in category post_tag; do
+    (cd "$WP" && wp term list "$tax" --fields=count,url --format=csv --skip-themes 2>/dev/null) |
+      tail -n +2 | awk -F, '$1 > 0 { print $2 }'
+  done
+} | sort -u > "$WORK/urls.txt"
+log "$(wc -l < "$WORK/urls.txt") start URLs"
+# Post ID -> URL, so leftover ?p=N / ?page_id=N links can point at the real page.
+(cd "$WP" && wp post list --post_type=any --post_status=publish --fields=ID,url     --format=csv --skip-themes 2>/dev/null) | tail -n +2 | sed 's/,/	/' > "$WORK/idmap.tsv"
+
+# 3b. Mirror. wget exits 8 when some URL 404s; that is fine, we report later.
+#     Short links (?p=11) are rejected: if fetched, --convert-links points the
+#     menus at those copies instead of the real pages. So are JavaScript
+#     template placeholders ({{ data.url }}, ``) that wget mistakes for links:
+#     one theme's pages asked WordPress for ~450 of them, one slow 404 each.
+log "mirroring"
+rc=0
+(cd "$WORK" && wget --mirror --no-parent --page-requisites --convert-links \
+    --adjust-extension --restrict-file-names=windows -e robots=off -nH \
+    --no-verbose --user-agent="$USER_AGENT" \
+    --reject-regex "(/wp-json|xmlrpc\.php|/feed/|/feed\$|wp-login\.php|/wp-admin|$REJECT_QUERY|/trackback/?\$|/embed/?\$|\{\{|%7[Bb]%7[Bb]|%60%60)" \
+    -o wget.log -i urls.txt) || rc=$?
+[[ $rc -eq 0 || $rc -eq 8 ]] || die "wget failed with exit $rc (see $WORK/wget.log)"
+[[ -f $SITE/index.html ]] || die "mirror has no index.html"
+if grep -q 'Static archive of' "$SITE/index.html"; then
+  die "the mirror fetched a static archive, not WordPress. Something other than
+       $SNIPNAME serves $URLPATH statically."
+fi
+
+# 3b2. Password-protected pages. The mirror only got WordPress's password box,
+#      which can't work statically. Unlock each page with its own WordPress
+#      password and save the real content; nginx then guards the path with basic
+#      auth instead (step 4). The password goes through a private file, never argv.
+(cd "$WP" && wp post list --post_type=any --post_status=publish --has_password=1 \
+    --fields=url,post_password --format=json --skip-themes 2>/dev/null) |
+  python3 -c 'import json, sys, urllib.parse
+for p in json.load(sys.stdin) or []:
+    print(p["url"] + "\t" + urllib.parse.urlencode({"post_password": p["post_password"]}))' \
+  > "$WORK/protected.tsv" 2>/dev/null || : > "$WORK/protected.tsv"
+PROTECTED=0; PROTECT_FAILED=0; PROTECT_PATHS=()
+while IFS=$'\t' read -r purl pdata; do
+  [[ -z $purl ]] && continue
+  PROTECTED=$((PROTECTED + 1))
+  ppath=/${purl#*://*/}                               # /2015/members-only/
+  (umask 077; printf '%s' "$pdata" > "$WORK/postpass")
+  rm -f "$WORK/pp.cookies"
+  (cd "$WORK" && wget -q --save-cookies pp.cookies --keep-session-cookies --max-redirect=0 \
+      --user-agent="$USER_AGENT" --post-file=postpass -O /dev/null \
+      "${URL}wp-login.php?action=postpass") || true
+  rm -f "$WORK/postpass"
+  (cd "$WORK" && wget -N --load-cookies pp.cookies --page-requisites --adjust-extension \
+      --restrict-file-names=windows -e robots=off -nH -x --no-verbose \
+      --user-agent="$USER_AGENT" -a wget.log "$purl") || true
+  rm -f "$WORK/pp.cookies"
+  pfile="$WORK${ppath}index.html"
+  if [[ -f $pfile ]] && ! grep -q 'action=postpass' "$pfile"; then
+    PROTECT_PATHS+=("$ppath")
+  else
+    PROTECT_FAILED=$((PROTECT_FAILED + 1))
+    echo "warning: could not unlock $purl; it stays a password box" >&2
+  fi
+done < "$WORK/protected.tsv"
+cut -f1 "$WORK/protected.tsv" > "$WORK/protected.txt"; rm -f "$WORK/protected.tsv"
+# Pages the fix list puts behind the same login (public in WordPress, but not
+# meant to be), e.g. "protect: supersecretvotingpage/".
+if [[ -f $FIXES_FILE ]]; then
+  while read -r rel; do
+    rel=${rel#/}; rel=${rel%/}
+    [[ -z $rel || $rel == *..* ]] && continue
+    if [[ -f $SITE/$rel/index.html ]]; then
+      PROTECT_PATHS+=("$URLPATH$rel/"); echo "${URL}$rel/ (fix list)" >> "$WORK/protected.txt"
+    else
+      echo "warning: fix list protects $rel/, which is not in the archive" >&2
+    fi
+  done < <(sed -n 's/^protect:[[:space:]]*//p' "$FIXES_FILE")
+fi
+
+# 3b3. Put back what the live site lost: content of shortcodes whose plugin is
+#      gone (re-rendered with lib/wp-helper.php) and files the fix list
+#      restores ("restore:"/"from:"). Before the clean-up steps, so restored pages
+#      get the same treatment as the rest.
+RESTOUT=$(python3 -I "$FIXUP" --stage restore --site "$SITE" --sub "$SUB" --url "$URL" --wp "$WP" --fixes "$FIXES_FILE" --reports "$WORK") || die "lib/fixup.py --stage restore failed"
+eval "$(grep -E '^RESTORE[A-Z_]*=[0-9]+$' <<< "$RESTOUT")"
+(( ${RESTORED:-0} )) && log "restored lost shortcode content on $RESTORED pages"
+
+# 3c. Every non-code file of the install: uploads, but also NextGEN galleries,
+#     video folders, press kits and other files people dropped in by hand that
+#     pages reach only through Flash, JavaScript or direct links. Hard links, so
+#     gigabytes of video cost no extra disk and survive deleting the install.
+#     Code, backups, logs, dotfiles and WordPress internals stay out.
+log "copying site files (hard links)"
+printf '%s
+' /wp-admin/ /wp-includes/ /wp-content/plugins/ /wp-content/themes/   /wp-content/mu-plugins/ /wp-content/languages/ '/wp-content/upgrade*/' /wp-content/cache/   '/wp-content/backup*/' /wp-content/ngg/ /wp-content/uploads/redux/   /readme.html /license.txt /wp-config-sample.php   '*.php' '*.phtml' '*.phar' '.*' '*.sql' '*.sql.*' '*.log' '*.bak' > "$WORK/exclude.txt"
+rsync -a --link-dest="$WP" --exclude-from="$WORK/exclude.txt" "$WP/" "$SITE/" 2> "$WORK/rsync.err" || true
+# Hard links to files owned by someone else (www-data uploads) are refused by
+# the kernel; rsync then reports them, so copy those few for real.
+if [[ -s $WORK/rsync.err ]]; then
+  log "$(grep -c . "$WORK/rsync.err") files could not be hard-linked, copying them"
+  rsync -a --exclude-from="$WORK/exclude.txt" --ignore-existing "$WP/" "$SITE/"
+fi
+# 3c2. Soft 404s: a missing image that the live site answered with an HTML page
+#      (status 200) was saved as photo.jpg.html. Drop those pages and point the
+#      links back at the real (missing) file name, so they show up as missing.
+IMG='jpe?g|png|gif|bmp|webp|svg|ico|mp4|mov|flv|swf|pdf|zip'
+find "$SITE" -type f -regextype posix-extended -iregex ".*\.($IMG)\.html" > "$WORK/soft404.txt"
+if [[ -s $WORK/soft404.txt ]]; then
+  log "$(grep -c . "$WORK/soft404.txt") soft-404 pages (missing files the live site answered with HTML)"
+  tr '\n' '\0' < "$WORK/soft404.txt" | xargs -0 rm -f
+  sed -i "s#^$SITE/##" "$WORK/soft404.txt"
+  find "$SITE" -type f -name '*.html' -print0 |
+    xargs -0 -r perl -pi -e "s/\.($IMG)\.html([#\"'])/.\$1\$2/gi"
+fi
+# 3c3. Pages from other sites. wget follows redirects anywhere, so a broken link
+#      that the live server redirects (an e-mail address without mailto:, a dead
+#      gallery page) was saved under this site's name with another site's page in
+#      it. Drop them; their links then show up as broken and get repaired or listed.
+HOSTRE=$(sed 's/^www\.//; s/\./\\./g' <<< "$HOST")
+perl -ne 'print "$2\n" if m{ URL:(\S+) \[[^\]]*\] -> "(.*)" \[\d+\]$} &&
+          $1 !~ m{^https?://(www\.)?'"$HOSTRE"'\Q'"$URLPATH"'\E}' "$WORK/wget.log" |
+  # only files inside this archive that are still there: soft 404s are already
+  # gone, and requisites from other paths on the host never move into the archive
+  (cd "$WORK" && while IFS= read -r f; do [[ $f == "${SUB#/}/"* && -f $f ]] && echo "$f"; done) \
+  > "$WORK/offsite.txt" || true
+OFFSITE=$(grep -c . "$WORK/offsite.txt" || true)
+if (( OFFSITE )); then
+  log "$OFFSITE pages that redirected to another site"
+  (cd "$WORK" && tr '\n' '\0' < offsite.txt | xargs -0 rm -f)
+fi
+
+# 3c4. Flash video (.flv, .f4v) -> .mp4 that browsers play natively. lib/fixup.py
+#      then points links at the .mp4 and replaces the Flash players.
+#      - .f4v that is already H.264/AAC with its index first is just renamed (it is
+#        an MP4 inside; the archive's hard link gets the new name, no extra disk);
+#      - other H.264 is remuxed, anything else (VP6 in old .flv) re-encoded.
+#      Remuxed and encoded files are kept in a cache (CACHE_DIR/video) and hard-
+#      linked in, so a rebuild doesn't encode again. The .flv/.f4v leave the archive.
+VIDEOS=0; VIDEO_FAILED=0; : > "$WORK/videos.txt"
+mapfile -d '' FLASHVIDS < <(find "$SITE" -type f \( -iname '*.flv' -o -iname '*.f4v' \) -print0)
+if (( ${#FLASHVIDS[@]} )) && ! command -v ffmpeg >/dev/null; then
+  echo "warning: ${#FLASHVIDS[@]} Flash videos (.flv/.f4v) but no ffmpeg; they stay unplayable (sudo apt install ffmpeg)" >&2
+  FLASHVIDS=()
+fi
+CACHE_ROOT="$CACHE_DIR/video/$HOST$SUB"
+moov_first() {   # true if the MP4/F4V index (moov) comes before the data (mdat)
+  python3 - "$1" <<'PY'
+import struct, sys
+with open(sys.argv[1], 'rb') as f:
+    while True:
+        h = f.read(8)
+        if len(h) < 8: sys.exit(1)
+        size, kind = struct.unpack('>I4s', h)
+        if kind == b'moov': sys.exit(0)
+        if kind == b'mdat': sys.exit(1)
+        if size == 1: size = struct.unpack('>Q', f.read(8))[0] - 8
+        if size < 8: sys.exit(1)
+        f.seek(size - 8, 1)
+PY
+}
+(( ${#FLASHVIDS[@]} )) && log "converting ${#FLASHVIDS[@]} Flash videos (.flv/.f4v) to .mp4"
+for src in "${FLASHVIDS[@]}"; do
+  rel=${src#"$SITE"/}; out="${src%.*}.mp4"
+  if [[ -e $out ]]; then
+    rm -f "$src"; echo "$rel: an .mp4 of it exists already" >> "$WORK/videos.txt"; continue
+  fi
+  codecs=$(ffprobe -v error -show_entries stream=codec_type,codec_name -of csv=p=0 "$src" 2>/dev/null || true)
+  v=$(sed -n 's/^\([^,]*\),video$/\1/p' <<< "$codecs" | head -n1)
+  au=$(sed -n 's/^\([^,]*\),audio$/\1/p' <<< "$codecs" | head -n1)
+  if [[ ${src,,} == *.f4v && $v == h264 && ( -z $au || $au == aac ) ]] && moov_first "$src"; then
+    mv "$src" "$out"; echo "$rel: renamed (already H.264/AAC)" >> "$WORK/videos.txt"; VIDEOS=$((VIDEOS + 1)); continue
+  fi
+  if [[ $v == h264 ]]; then
+    how="remuxed"; venc=(-c:v copy)
+  else
+    how="re-encoded from ${v:-unknown}"; venc=(-c:v libx264 -preset medium -crf 23 -pix_fmt yuv420p -vf "scale=trunc(iw/2)*2:trunc(ih/2)*2")
+  fi
+  if [[ $au == aac ]]; then aenc=(-c:a copy); else aenc=(-c:a aac -b:a 128k); fi
+  cached="$CACHE_ROOT/${rel%.*}.mp4"; stamp="$(stat -c '%s %Y' "$src")"
+  if [[ ! -f $cached || $(cat "$cached.src" 2>/dev/null) != "$stamp" ]]; then
+    mkdir -p "$(dirname "$cached")"
+    log "  $how: $rel"
+    if ! nice -n 10 ffmpeg -nostdin -loglevel error -y -i "$src" -map 0:v:0 -map '0:a:0?' \
+         "${venc[@]}" "${aenc[@]}" -movflags +faststart "$cached.tmp.mp4"; then
+      rm -f "$cached.tmp.mp4"; VIDEO_FAILED=$((VIDEO_FAILED + 1))
+      echo "warning: could not convert $rel; it stays as it is" >&2
+      echo "$rel: FAILED" >> "$WORK/videos.txt"; continue
+    fi
+    mv "$cached.tmp.mp4" "$cached"; echo "$stamp" > "$cached.src"
+  else
+    how="$how (cached)"
+  fi
+  ln "$cached" "$out" 2>/dev/null || cp "$cached" "$out"
+  rm -f "$src"; echo "$rel: $how" >> "$WORK/videos.txt"; VIDEOS=$((VIDEOS + 1))
+done
+
+# 3d. Asset names like style.css@ver=6.9.12 -> style.css
+log "cleaning up"
+EXT='css|js|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot|otf|map'
+find "$SITE" -type f -regextype posix-extended -iregex ".*\.($EXT)@.*" -print0 |
+  while IFS= read -r -d '' f; do
+    t=${f%%@*}
+    if [[ -e $t ]]; then rm -f "$f"; else mv "$f" "$t"; fi
+  done
+find "$SITE" -type f \( -name '*.html' -o -name '*.css' \) -print0 |
+  xargs -0 -r perl -pi -e "s/\.($EXT)\@[^\"'\s)>]*/.\$1/gi"
+# 3e. Head tags and scripts that only make sense with WordPress running.
+find "$SITE" -type f -name '*.html' -print0 | xargs -0 -r perl -0pi -e '
+  s{<link\b[^>]*\brel=["\x27](?:EditURI|https://api\.w\.org/|shortlink|pingback|wlwmanifest)["\x27][^>]*>\s*}{}gi;
+  s{<link\b[^>]*\brel=["\x27]alternate["\x27][^>]*\btype=["\x27](?:application|text)/(?:rss\+xml|atom\+xml|json|json\+oembed|xml\+oembed)["\x27][^>]*>\s*}{}gi;
+  s{<script\b(?:(?!</script>).)*?emoji(?:(?!</script>).)*</script>\s*}{}gis;
+  # Media-library templates (<script type="text/html" id="tmpl-…">) that themes
+  # pull onto public pages: 50 KB of admin UI per page, full of {{ data.url }}.
+  s{<script\b(?=[^>]*\bid=["\x27]tmpl-)[^>]*>.*?</script>\s*}{}gis;
+  # WordPress embeds of its own posts: a hidden iframe of /<post>/embed/ that
+  # wp-embed.js reveals. Without it the plain link beside it (the blockquote) shows.
+  s{<iframe\b(?=[^>]*\bclass=["\x27][^"\x27]*\bwp-embedded-content\b)[^>]*>\s*</iframe>\s*}{}gis;
+'
+# 3e1. Search needs WordPress (a static copy just reloads the page), so search
+#      forms go: any form with WordPress's search field (name="s"), the empty
+#      search widget around it, and Twenty Twenty's search buttons and dialog.
+SEARCH=$( (grep -rlE "name=[\"']s[\"']" --include='*.html' "$SITE" || true) | wc -l)
+find "$SITE" -type f -name '*.html' -print0 | xargs -0 -r perl -0pi -e '
+  s{<form\b(?:(?!</form>).)*?\bname=["\x27]s["\x27](?:(?!</form>).)*</form>\s*}{}gis;
+  s{<(div|aside|section)\b[^>]*\bwidget_search\b[^>]*>(?:(?!<(?:div|aside|section|form)\b).)*?</\1>\s*}{}gis;
+  s{<div class="toggle-wrapper search-toggle-wrapper">\s*<button\b(?:(?!</button>).)*</button><!-- \.search-toggle -->\s*</div>\s*}{}gis;
+  s{<button class="toggle search-toggle\b(?:(?!</button>).)*</button><!-- \.search-toggle -->\s*}{}gis;
+  s{<div class="search-modal\b(?:(?!<!-- \.search-modal-inner -->).)*<!-- \.search-modal-inner -->\s*</div><!-- \.menu-modal -->\s*}{}gis;
+'
+# 3e2. Links into the site's own feeds, API and login (a theme's RSS icon in every
+#      footer, a "Log in" widget) would 404: drop the href, so the element stays
+#      but stops being a link.
+export ARCH_HOST=$HOST ARCH_PATH=$URLPATH
+find "$SITE" -type f -name '*.html' -print0 | xargs -0 -r perl -0pi -e '
+  BEGIN { $h = quotemeta $ENV{ARCH_HOST}; $p = quotemeta $ENV{ARCH_PATH} }
+  s{\shref=(["\x27])(?:https?://$h)?$p(?:[^"\x27]*/)?(?:feed/?|wp-json/[^"\x27]*|xmlrpc\.php[^"\x27]*|wp-login\.php[^"\x27]*|wp-admin/[^"\x27]*)\1}{}gi;
+'
+# 3e2b. With pretty permalinks, page@query.html files are copies of a page made
+#       by theme switches like ?color=dark-green. Drop them; lib/fixup.py points
+#       their links at the page itself. (Plain-permalink sites keep them: there
+#       ?page_id=5 is the page.) Query Loop block pages (/news/?query-15-page=2)
+#       are real content and stay; nginx maps the query to the file (step 4).
+VARIANTS=0
+PAGED=$(find "$SITE" -type f -name '*.html@query-*-page=*' | wc -l)
+if [[ -n $PERMA ]]; then
+  VARIANTS=$(find "$SITE" -type f -name '*.html@*' ! -name '*.html@query-*-page=*' | wc -l)
+  find "$SITE" -type f -name '*.html@*' ! -name '*.html@query-*-page=*' -delete
+  [[ $VARIANTS -gt 0 ]] && log "$VARIANTS query-variant page copies dropped"
+fi
+# 3e2c. Scripts (lib/modernize.py): one native photo viewer instead of the
+#      jQuery lightboxes, no scripts that need WordPress or a dead service, social
+#      widgets as plain links, Google Fonts copied in, CSS for slideshows, menus
+#      and video backgrounds, jQuery dropped where nothing uses it. Before the
+#      link repair, so the new files are checked too. See .archive/modernize.txt.
+log "modernizing scripts"
+MODOUT=$(python3 -I "$MODERNIZE" --site "$SITE" --sub "$SUB" --url "$URL" --reports "$WORK" \
+          --cache "$CACHE_DIR/fonts" --themes "$HERE/themes") ||
+  die "lib/modernize.py failed (see above)"
+eval "$(grep -E '^MODERNIZED=[0-9]+$' <<< "$MODOUT")"
+
+# 3e3. Site fixes and general link repair (lib/fixup.py): the per-site fix
+#      list from FIXES_DIR/<host>/<path>.txt, then mailto/http:// mistakes,
+#      absolute and entity-encoded self links, short links, letter case and files
+#      that exist in the install but were never mirrored. Also checks every link.
+log "repairing and checking links"
+FIXOUT=$(python3 -I "$FIXUP" --site "$SITE" --sub "$SUB" --url "$URL" --wp "$WP" --idmap "$WORK/idmap.tsv" --fixes "$FIXES_FILE" --reports "$WORK") ||
+  die "lib/fixup.py failed (see above)"
+eval "$(grep -E '^[A-Z_]+=[0-9]+$' <<< "$FIXOUT")"
+# Rules that depend on what the mirror found, added to new blocks and merged into
+# a kept block on rebuilds (each is added only if its first line is missing).
+EXTRA_RULES=()
+if (( PAGED )); then
+  EXTRA_RULES+=("    # Query Loop pagination: /news/?query-15-page=2 was saved as news/index.html@query-15-page=2.html
+    if (\$args ~ \"^query-[0-9]+-page=[0-9]+\$\") { rewrite ^(.*/)\$ \$1index.html@\$args.html last; }")
+fi
+MOVED_REDIRECTS=0
+while IFS=$'	' read -r from to; do
+  [[ -z $from || $from == *[[:space:]\;\{\}\"]* || $to == *[[:space:]\;\{\}\"]* ]] && continue
+  EXTRA_RULES+=("    location = $from { return 301 $to; }    # WordPress redirected this old address")
+  MOVED_REDIRECTS=$((MOVED_REDIRECTS + 1))
+done < "$WORK/redirects.tsv"
+if (( VIDEOS )); then
+  # Old links from elsewhere (other sites, old posts) still name the Flash
+  # files; send them to the .mp4 the build made in their place.
+  EXTRA_RULES+=("    location ~* \\.(flv|f4v)\$ {                # Flash video became .mp4
+        if (!-f \$request_filename) { rewrite ^(.*)\\.[^./]+\$ \$1.mp4 permanent; }
+    }")
+fi
+for p in "${PROTECT_PATHS[@]}"; do
+  EXTRA_RULES+=("    location ^~ $p {                       # behind the archive login
+        auth_basic \"Archive\";
+        auth_basic_user_file $NGINX_DIR/htpasswd-$HOST;
+    }")
+done
+[[ $SITE_UNUSED -gt 0 ]] && echo "warning: $SITE_UNUSED site-fix rules matched nothing (see .archive/sitefixes.txt)" >&2
+# 3f. Mark every page: an HTML comment plus a generator meta tag that replaces
+#     WordPress's own. Check with: curl -s <url> | grep generator
+STAMP=$(date +%Y-%m-%d)
+WPVER=$(sed -n "s/^\$wp_version = '\(.*\)';/\1/p" "$WP/wp-includes/version.php")
+TOOL="wp-static-archive $VERSION${TOOL_URL:+ ($TOOL_URL)}"
+export MARK="<!-- Static archive of $URL
+     Archived${ARCHIVED_BY:+ by $ARCHIVED_BY} on $STAMP
+     from WordPress $WPVER using $TOOL.
+     Not served by WordPress. -->
+<meta name=\"generator\" content=\"static archive (wp-static-archive $VERSION, $STAMP; was WordPress $WPVER)\" />"
+find "$SITE" -type f -name '*.html' -print0 | xargs -0 -r perl -0pi -e '
+  s{<meta\s+name=["\x27]generator["\x27][^>]*>\s*}{}gi;
+  s{(<head\b[^>]*>)}{$1\n$ENV{MARK}}i;
+'
+
+# 3g. Verify: leftover WordPress endpoints, unmarked pages, broken local links.
+log "verifying"
+HTML=$(find "$SITE" -name '*.html' | wc -l)
+# Only links and sources count; inline JSON settings that mention rest_url are inert.
+LEFT=$(grep -rlE '(href|src|action)=["'"'"'][^"'"'"']*(wp-json|xmlrpc\.php|/feed/)' "$SITE" --include='*.html' | wc -l || true)
+UNMARKED=$(grep -rL 'Static archive of' "$SITE" --include='*.html' | wc -l || true)
+# Every post and page WordPress lists as published must exist in the copy,
+# whatever the theme's menus, pagination or archives happen to link to.
+python3 -I - "$WORK/urls.txt" "$WORK" > "$WORK/unpublished.txt" <<'PY'
+import os, sys, urllib.parse
+urls, work = sys.argv[1:3]
+for u in open(urls).read().split():
+    s = urllib.parse.urlsplit(u)
+    p = urllib.parse.unquote(s.path).lstrip('/')
+    base = p + 'index.html' if p == '' or p.endswith('/') else p
+    if s.query:
+        cands = [base + '@' + s.query + '.html', base + '@' + s.query]
+    else:
+        cands = [base, base + '.html', p.rstrip('/') + '/index.html']
+    if not any(os.path.isfile(os.path.join(work, c)) for c in cands):
+        print(u)
+PY
+UNPUBLISHED=$(grep -c . "$WORK/unpublished.txt" || true)
+SOFT404=$(grep -c . "$WORK/soft404.txt" 2>/dev/null || true)
+NOTFOUND=$(grep -c ' ERROR 404' "$WORK/wget.log" || true)
+
+# 3h. Move into place, keeping the previous copy until the new one is live.
+PREV=""
+if [[ -e $OUT ]]; then PREV="$OUT.prev-$(date +%Y%m%d-%H%M%S)"; mv "$OUT" "$PREV"; fi
+mkdir -p "$SITE/.archive"
+cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected.txt,redirects.tsv,videos.txt,restored.txt,fixes.txt,sitefixes.txt,modernize.txt,unpublished.txt,urls.txt} "$SITE/.archive/" 2>/dev/null || true
+[[ -f $FIXES_FILE ]] && cp "$FIXES_FILE" "$SITE/.archive/fix-list.txt"
+mv "$SITE" "$OUT"
+# Hard-linked files share permissions with the live install, so leave those alone.
+find "$OUT" -type d -exec chmod u=rwx,g=rx,o=rx {} +
+find "$OUT" -type f -links 1 -exec chmod u=rw,g=r,o=r {} +
+
+report() {
+  echo
+  echo "archived $URL -> $OUT"
+  echo "  pages:                $HTML"
+  echo "  published but missing: $UNPUBLISHED   (posts/pages WordPress lists that the copy lacks; .archive/unpublished.txt)"
+  echo "  size:                 $(du -sh "$OUT" | cut -f1)"
+  echo "  wget 404s:            $NOTFOUND"
+  echo "  broken local links:   $MISSING   (list: $OUT/.archive/missing.txt)"
+  echo "  links to PHP scripts: $PHPLINKS   (dead in a static copy; $OUT/.archive/php-links.txt)"
+  echo "  soft 404s dropped:    $SOFT404   (files missing on the live site; .archive/soft404.txt)"
+  echo "  off-site pages dropped: $OFFSITE   (broken links the live site redirected elsewhere; .archive/offsite.txt)"
+  echo "  links repaired:       $FIXES   (.archive/fixes.txt)"
+  echo "  scripts modernized:   ${MODERNIZED:-0} files   (.archive/modernize.txt)"
+  echo "  query-variant copies dropped: $VARIANTS   (Query Loop pages kept: $PAGED)"
+  echo "  pages moved to their real address: $MOVED_REDIRECTS needing an nginx redirect   (.archive/redirects.tsv)"
+  echo "  site fix rules:       $SITE_RULES ($SITE_UNUSED matched nothing)   (from ${FIXES_FILE/#$HOME/\~}; .archive/sitefixes.txt)"
+  echo "  redirects kept:       $REDIRECTS"
+  echo "  behind basic auth:    ${#PROTECT_PATHS[@]} pages ($PROTECTED password-protected in WordPress, $PROTECT_FAILED of them not unlocked)   (.archive/protected.txt)"
+  echo "  search forms removed: $SEARCH pages"
+  echo "  Flash videos -> .mp4: $VIDEOS ($VIDEO_FAILED failed)   (.archive/videos.txt)"
+  echo "  Flash players replaced: ${FLASH:-0}, lost shortcodes restored on ${RESTORED:-0} pages (${RESTORE_FAILED:-0} failed)"
+  echo "  pages still naming wp-json/xmlrpc/feed: $LEFT"
+  echo "  pages without the static-archive marker: $UNMARKED"
+}
+
+if [[ $BUILD_ONLY -eq 1 ]]; then
+  report
+  echo
+  echo "--build-only: nginx untouched. To serve it, run again without --build-only,"
+  echo "or add this to $SNIP and include that snippet in: ${CONFS[*]}"
+  echo
+  new_block
+  # Nothing is served from a build-only copy, so the previous one isn't needed.
+  [[ -n $PREV ]] && rm -rf "$PREV"
+  exit 0
+fi
+
+# Do not replace a live site with a copy that lacks published content.
+if [[ $UNPUBLISHED -gt 0 && -z ${ALLOW_MISSING:-} ]]; then
+  report
+  die "$UNPUBLISHED published posts/pages are missing from the copy (see $OUT/.archive/unpublished.txt).
+       nginx was not changed. Check them, or rerun with ALLOW_MISSING=1 to publish anyway."
+fi
+
+# Password-protected pages are served behind basic auth; without the password
+# file nginx would answer them with 500.
+if (( ${#PROTECT_PATHS[@]} )) && ! $SUDO test -s "$NGINX_DIR/htpasswd-$HOST"; then
+  report
+  die "${#PROTECT_PATHS[@]} pages were password-protected in WordPress and need
+       $NGINX_DIR/htpasswd-$HOST, which does not exist. Create it once with
+         sudo htpasswd -c $NGINX_DIR/htpasswd-$HOST <user>
+       then rerun. nginx was not changed."
+fi
+
+# ---------------------------------------------------------------- 4. serve it
+log "adding $URLPATH to $SNIPNAME"
+backup "$SNIP"; DIRTY=1
+{ [[ -f $SNIP ]] && without_block
+  if [[ -n $KEPT_BLOCK ]]; then kept_block_merged; else new_block; fi
+} > "$BK/snippet.new"
+if [[ ! -f $SNIP ]]; then
+  { echo "# Static archives for $HOST, managed by wp-static-archive."
+    echo "# Each block is one archived path; the WordPress install is kept for rollback."
+    echo; cat "$BK/snippet.new"; } > "$BK/snippet.tmp"
+  mv "$BK/snippet.tmp" "$BK/snippet.new"
+fi
+write_root "$SNIP" < "$BK/snippet.new"
+for c in "${CONFS[@]}"; do
+  grep -qF "include snippets/$SNIPNAME;" "$c" && continue
+  log "including $SNIPNAME in $c"
+  backup "$c"
+  sed -E "\#^\s*root\s+${DOCROOT//./\\.}/?\s*;#a\    include snippets/$SNIPNAME;" "$c" | write_root "$c"
+done
+apply_nginx
+
+# ---------------------------------------------------------------- 5. live check
+if [[ -z ${SKIP_LIVE_CHECK:-} ]]; then
+  log "checking $URL"
+  # Fetch into a variable first: `curl | grep -q` fails under pipefail when grep
+  # stops early and curl gets SIGPIPE on a large page. Retry while nginx's old
+  # workers finish after the reload.
+  live=""
+  for i in 1 2 3 4 5; do
+    sleep 1
+    page=$(curl -fsS "$URL" 2>&1) || page=""
+    [[ $page == *'Static archive of'* ]] && { live=1; break; }
+  done
+  [[ -n $live ]] || die "$URL does not serve the static copy after reload"
+fi
+DIRTY=0
+[[ -n $PREV ]] && rm -rf "$PREV"
+report
+echo "  live:                 yes (nginx block in $SNIP)"

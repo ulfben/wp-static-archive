@@ -1,0 +1,539 @@
+#!/usr/bin/env python3
+"""
+Run by wp-static-archive on a freshly mirrored archive (before link repair), or
+by hand on an existing one. It only edits the archive, never the install:
+
+  lib/modernize.py --site ARCHIVE_ROOT --sub /2014 --url https://host/2014/ --reports DIR
+
+Makes the archived pages work without the services and plugins they were
+built around, with as little JavaScript as possible:
+
+  * Photo links open in one small native viewer (lib/viewer.js, saved in the
+    archive as archive-lightbox.js; a <dialog>)
+    instead of WP jQuery Lightbox or NextGEN's SimpleLightbox.
+  * Scripts that cannot work or do nothing without WordPress are removed:
+    NextGEN's paging and helpers, Flash players, comment-reply, the WordPress
+    media editor that some themes loaded on every page, page preloaders.
+  * Social widgets (Twitter, Facebook, Instagram) become the plain links and
+    quotes they fall back to; dead embeds (a closed poll, a radio player that
+    refuses framing) become links; a Google map (JS API with a key) becomes an
+    OpenStreetMap embed and a link.
+  * jQuery-driven slideshows become a CSS crossfade, a jQuery video background
+    a native <video>, jQuery drop-down menus CSS ones.
+  * Google Fonts are copied into the archive (archive-fonts/), so pages do not
+    depend on Google and old http:// links are not blocked as mixed content.
+  * Small theme fixes for what modern WordPress styles did to old themes
+    (themes/<theme>.css, added to pages that use that theme).
+  * jQuery itself is dropped from every page where nothing left uses it.
+
+Every change is listed in REPORTS/modernize.txt. Running it twice changes
+nothing the second time.
+"""
+import argparse, hashlib, html, os, posixpath, re, shutil, sys, urllib.parse, urllib.request
+
+ap = argparse.ArgumentParser()
+ap.add_argument('--site', required=True, help='archive root for this path, e.g. WORK/2014')
+ap.add_argument('--sub', required=True, help='URL path without trailing slash, e.g. /2014')
+ap.add_argument('--url', required=True, help='site URL, e.g. https://host/2014/')
+ap.add_argument('--reports', required=True)
+ap.add_argument('--cache', help='folder for copied web fonts, kept between builds',
+                default=os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'),
+                                     'wp-static-archive', 'fonts'))
+ap.add_argument('--themes', help='folder of theme fixes, <theme-slug>.css',
+                default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'themes'))
+a = ap.parse_args()
+SITE = os.path.abspath(a.site)
+SUB = a.sub.rstrip('/')
+HOST = urllib.parse.urlsplit(a.url).netloc.lower().removeprefix('www.')
+VIEWER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'viewer.js')
+log = []
+
+
+def read(f):
+    return open(f, encoding='utf-8', errors='surrogateescape').read()
+
+
+def save(f, text):
+    if os.path.exists(f) and os.stat(f).st_nlink > 1:
+        os.unlink(f)                     # a hard link into the install: never write through it
+    with open(f, 'w', encoding='utf-8', errors='surrogateescape') as fh:
+        fh.write(text)
+
+
+def rel(f):
+    return os.path.relpath(f, SITE).replace(os.sep, '/')
+
+
+def pages():
+    for d, dirs, files in os.walk(SITE):
+        dirs[:] = [x for x in dirs if x != '.archive']
+        for f in files:
+            if f.endswith('.html'):
+                yield os.path.join(d, f)
+
+
+def ref_from(page, target):
+    """Relative address of file `target` as written in `page`."""
+    return os.path.relpath(target, os.path.dirname(page)).replace(os.sep, '/')
+
+
+def local_path(page, ref):
+    """The archive file an address in `page` points at, or None if it is elsewhere."""
+    ref = html.unescape(ref).split('#')[0]
+    u = urllib.parse.urlsplit(ref)
+    if u.scheme or ref.startswith('//'):
+        if u.netloc.lower().removeprefix('www.') != HOST or not (u.path + '/').startswith(SUB + '/'):
+            return None
+        path = os.path.join(SITE, u.path[len(SUB):].lstrip('/'))
+    elif ref.startswith('/'):
+        if not (u.path + '/').startswith(SUB + '/'):
+            return None
+        path = os.path.join(SITE, u.path[len(SUB):].lstrip('/'))
+    else:
+        path = os.path.join(os.path.dirname(page), urllib.parse.unquote(u.path))
+    path = os.path.normpath(path)
+    for p in (path, path + '@' + u.query if u.query else None):
+        if p and os.path.isfile(p):
+            return p
+    return None
+
+
+def root_relative(url):
+    """https://host/2021/x.mp4 -> /2021/x.mp4 (works on any copy of the archive)."""
+    u = urllib.parse.urlsplit(html.unescape(url))
+    if u.netloc.lower().removeprefix('www.') == HOST:
+        return u.path + ('?' + u.query if u.query else '')
+    return url
+
+
+# ------------------------------------------------------------------ what goes
+# Scripts by address. (pattern, why)
+DROP_SRC = [
+    (r'/wp-jquery-lightbox/', 'WP jQuery Lightbox (replaced by archive-lightbox.js)'),
+    (r'/nextgen-gallery/static/', 'NextGEN scripts (lightbox replaced; paging and helpers need WordPress)'),
+    (r'/simple-flash-video/|/flv-embed/', 'Flash video players (videos are native now)'),
+    (r'wp-includes/js/comment-reply', 'comment reply (the archive takes no comments)'),
+    (r'platform\.twitter\.com/widgets\.js', 'Twitter widgets (the plain links and quotes stay)'),
+    (r'instagram\.com/embed\.js', 'Instagram embed script'),
+    (r'connect\.facebook\.net', 'Facebook SDK'),
+    (r'iframeresizer', 'iframe resizer of a dead poll service'),
+    (r'cloud\.github\.com/', 'a script from cloud.github.com, which no longer exists'),
+    (r'maps\.googleapis\.com/maps/api/js|otter-blocks/build/blocks/maps\.js', 'Google Maps API (map replaced)'),
+    (r'zeebizzcard/includes/js/(doubletaptogo|jquery\.cycle\.all|jquery\.slidemenu|jquery\.easing|jquery-ui-[\d.]+\.custom)',
+     'theme menu/slideshow scripts (CSS now)'),
+    (r'video-background/js/vidbg', 'jQuery video background (native <video> now)'),
+    (r'eventum/js/queryloader2', 'page preloader (hid the page until every image had loaded)'),
+]
+# The WordPress media editor (upload, Backbone views) that some themes loaded on
+# every public page. Only when a page has it: these names mean nothing elsewhere.
+MEDIA_EDITOR_SIGN = 'wp-includes/js/media-views'
+MEDIA_EDITOR_SRC = (r'wp-includes/js/(utils|underscore|backbone|wp-util|wp-backbone|shortcode|clipboard|api-request'
+                    r'|media-[\w-]+|plupload/[\w.-]+|mediaelement/[\w.-]+|jquery/ui/(core|mouse|sortable)'
+                    r'|dist/(dom-ready|hooks|i18n|a11y))(\.min)?\.js')
+MEDIA_EDITOR_INLINE = (r'\b(_wpUtilSettings|_wpMediaModelsL10n|pluploadL10n|mejsL10n|_wpmejsSettings|wpApiSettings'
+                       r'|_wpMediaViewsL10n|userSettings)\b|wp\.i18n\.setLocaleData')
+MEDIA_EDITOR_CSS = r'wp-includes/(js/mediaelement/|css/media-views|js/imgareaselect/)'
+# Inline scripts by content.
+DROP_INLINE = [
+    (r'\bJQLBSettings\b', 'WP jQuery Lightbox settings'),
+    (r'\b(photocrati_ajax|nggLastTimeoutVal|ngg_tiktok_gallery_settings|ngg_video_gallery_settings)\b'
+     r'|var galleries = \{\}', 'NextGEN settings'),
+    (r'\bShadowbox\.', 'Shadowbox (Flash video pop-up) set-up'),
+    (r'twitter-wjs', 'Twitter widget loader'),
+    (r'facebook-jssdk', 'Facebook SDK loader'),
+    (r'\biFrameResize\(', 'iframe resizer call'),
+    (r'themeisleGoogleMaps', 'Google map set-up (map replaced)'),
+    (r'\.vidbg\(', 'video background set-up (native <video> now)'),
+    (r"\$\('#nav ul'\)\.css\(\{display: 'none'\}\)|doubleTapToGo\(", 'jQuery menu animation (CSS menu)'),
+    (r"\.slideshow'\)\.cycle\(", 'jQuery Cycle slideshow (CSS crossfade now)'),
+    (r'new QueryLoader2', 'page preloader set-up'),
+]
+DROP_CSS = [
+    (r'/wp-jquery-lightbox/', 'WP jQuery Lightbox styles'),
+    (r'nextgen-gallery/static/Lightbox/', 'NextGEN lightbox styles'),
+]
+NOT_JS = re.compile(r'\btype\s*=\s*["\']?(application/(ld\+)?json|importmap|speculationrules|module|text/(template|html|x-))', re.I)
+SCRIPT = re.compile(r'[ \t]*<script\b([^>]*)>(.*?)</script>[ \t]*\n?', re.I | re.S)
+LINK = re.compile(r'[ \t]*<link\b[^>]*>[ \t]*\n?', re.I)
+ATTR = lambda name: re.compile(r'\b' + name + r'''\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))''', re.I)
+SRC, HREF, REL_ = ATTR('src'), ATTR('href'), ATTR('rel')
+
+
+def attr(rx, tag):
+    m = rx.search(tag)
+    return html.unescape(next(g for g in m.groups() if g is not None)) if m else None
+
+
+def strip_scripts(page, t, done):
+    media = MEDIA_EDITOR_SIGN in t
+
+    def script(m):
+        attrs, body = m.group(1), m.group(2)
+        src = attr(SRC, attrs)
+        if src:
+            for rx, why in DROP_SRC:
+                if re.search(rx, src, re.I):
+                    done.add(why); return ''
+            if media and re.search(MEDIA_EDITOR_SRC, src, re.I):
+                done.add('WordPress media editor scripts (admin only, loaded on every page by the theme)'); return ''
+            return m.group(0)
+        if NOT_JS.search(attrs):
+            return m.group(0)
+        for rx, why in DROP_INLINE:
+            if re.search(rx, body):
+                done.add(why); return ''
+        if media and re.search(MEDIA_EDITOR_INLINE, body):
+            done.add('WordPress media editor settings'); return ''
+        return m.group(0)
+    t = SCRIPT.sub(script, t)
+
+    def link(m):
+        tag = m.group(0)
+        href = attr(HREF, tag) or ''
+        if 'stylesheet' in (attr(REL_, tag) or '').lower():
+            for rx, why in DROP_CSS:
+                if re.search(rx, href, re.I):
+                    done.add(why); return ''
+            if media and re.search(MEDIA_EDITOR_CSS, href, re.I):
+                done.add('WordPress media editor styles'); return ''
+        if re.search(r'preconnect|dns-prefetch', attr(REL_, tag) or '', re.I) and \
+                re.search(r'fonts\.(googleapis|gstatic)\.com|maps\.googleapis\.com', href):
+            return ''
+        return tag
+    t = LINK.sub(link, t)
+    # QueryLoader2's colour fields are only read by its set-up script
+    # and its white overlay is in the page itself; the loader used to remove it
+    if 'new QueryLoader2' not in t:
+        t = re.sub(r'[ \t]*<input type="hidden" id="hidden_(id|pre)"[^>]*>\s*\n?', '', t)
+        t = re.sub(r'[ \t]*<div id="qLoverlay"></div>[ \t]*\n?', '', t)
+    return t
+
+
+# ------------------------------------------------------------------ widgets
+FB_DIV = re.compile(r'<div class="fb-(follow|like|page|like-box)"([^>]*)>\s*</div>', re.I)
+FB_ROOT = re.compile(r'\s*<div id="fb-root"></div>', re.I)
+INSTAGRAM = re.compile(r'<blockquote class="instagram-media"(.*?)</blockquote>', re.I | re.S)
+SR_FRAME = re.compile(r'<iframe\b[^>]*\bsrc="https?://(?:www\.)?sverigesradio\.se/embed/publication/(\d+)[^"]*"[^>]*>\s*</iframe>', re.I)
+POLL_FRAME = re.compile(r'<iframe\b[^>]*\bsrc=[\'"]https?://poll\.fbapp\.io/[^>]*>\s*</iframe>', re.I)
+OTTER_MAP = re.compile(r'<div style="height:([^"]*)" class="wp-block-themeisle-blocks-google-map" id="([\w-]+)"></div>')
+
+
+def tags_text(s):
+    return re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', s))).strip()
+
+
+def widgets(page, t, done):
+    def fb(m):
+        url = attr(ATTR('data-href'), m.group(2))
+        if not url:
+            return m.group(0)
+        done.add('Facebook button -> link')
+        return f'<a class="archive-social" href="{html.escape(url)}">Follow us on Facebook</a>'
+    t = FB_DIV.sub(fb, t)
+    if 'class="fb-' not in t:
+        t = FB_ROOT.sub('', t)
+
+    def insta(m):
+        link = attr(ATTR('data-instgrm-permalink'), m.group(1)) or ''
+        paras = [tags_text(p) for p in re.findall(r'<p\b[^>]*>(.*?)</p>', m.group(1), re.S)]
+        paras = [p for p in paras if p and p.lower() not in ('view this post on instagram',)]
+        done.add('Instagram embed -> quote and link')
+        body = ''.join(f'<p>{html.escape(p)}</p>' for p in paras)
+        return (f'<blockquote class="archive-embed">{body}'
+                f'<p><a href="{html.escape(link.split("?")[0])}">View this post on Instagram</a></p></blockquote>')
+    t = INSTAGRAM.sub(insta, t)
+
+    def sr(m):
+        done.add('Sveriges Radio player (no longer allowed in other sites) -> link')
+        return f'<a href="https://sverigesradio.se/artikel/{m.group(1)}">Listen on Sveriges Radio</a>'
+    t = SR_FRAME.sub(sr, t)
+    if POLL_FRAME.search(t):
+        done.add('closed Facebook poll embed removed')
+        t = POLL_FRAME.sub('', t)
+
+    def osm(m):
+        height, cid = m.group(1), m.group(2)
+        cfg = re.search(r'container:\s*"' + re.escape(cid) + r'".*?\}\s*\)', t, re.S)
+        if not cfg:
+            return m.group(0)
+        def get(k):
+            m2 = re.search(r'"' + k + r'":(?:"((?:[^"\\]|\\.)*)"|([^,}]*))', cfg.group(0))
+            return None if not m2 else (m2.group(1) if m2.group(1) is not None else m2.group(2))
+        lat, lon, place, zoom = get('latitude'), get('longitude'), get('location') or 'Map', int(get('zoom') or 15)
+        if not (lat and lon):
+            return m.group(0)
+        lat, lon = float(lat), float(lon)
+        d = 360 / 2 ** zoom * 1.2
+        bbox = f'{lon - d:.5f},{lat - d / 2:.5f},{lon + d:.5f},{lat + d / 2:.5f}'
+        done.add('Google map (API key, JS) -> OpenStreetMap embed and link')
+        place = html.escape(html.unescape(place))
+        return (f'<figure class="archive-map"><iframe title="Map: {place}" loading="lazy" style="height:{height}" '
+                f'src="https://www.openstreetmap.org/export/embed.html?bbox={bbox}&amp;layer=mapnik&amp;marker={lat},{lon}">'
+                f'</iframe><figcaption><a href="https://www.openstreetmap.org/?mlat={lat}&amp;mlon={lon}#map={zoom}/{lat}/{lon}">'
+                f'{place}</a></figcaption></figure>')
+    t = OTTER_MAP.sub(osm, t)
+    return t
+
+
+# ------------------------------------------------------------------ slideshows, video
+def fade_css(n, slot=5, fade=1):
+    total = slot * n
+    p = lambda s: f'{100 * s / total:.3f}%'
+    c = f'archive-fade-{n}'
+    css = [f'@keyframes {c}{{0%{{opacity:0}}{p(fade)}{{opacity:1}}{p(slot)}{{opacity:1}}{p(slot + fade)}{{opacity:0}}100%{{opacity:0}}}}',
+           f'.{c}>*{{animation:{c} {total}s linear infinite}}']
+    css += [f'.{c}>:nth-child({k}){{animation-delay:{slot * (k - 1) - fade}s}}' for k in range(1, n + 1)]
+    return ''.join(css)
+
+
+FADE_BASE = ('.archive-fade{position:relative;overflow:hidden}.archive-fade>*{display:block!important;opacity:0}'
+             '.archive-fade>*+*{position:absolute;top:0;left:0}.archive-fade:hover>*{animation-play-state:paused}'
+             '@media (prefers-reduced-motion:reduce){.archive-fade>*{animation:none!important}'
+             '.archive-fade>:first-child{opacity:1}}')
+
+
+def slideshows(page, t, done):
+    # zeebizzcard: <div class="slideshow"> of <img>s, run by jQuery Cycle
+    if ".slideshow').cycle(" in t:
+        def cyc(m):
+            inner = re.sub(r'<br\s*/?>', '', m.group(2))
+            n = len(re.findall(r'<img\b', inner))
+            if n < 2:
+                return m.group(0)
+            done.add('jQuery Cycle slideshow -> CSS crossfade')
+            return m.group(1).replace('class="slideshow"', f'class="slideshow archive-fade archive-fade-{n}"') + inner + '</div>'
+        t = re.sub(r'(<div class="slideshow">)(.*?)</div>', cyc, t, flags=re.S)
+    # NextGEN slideshow: hidden until its script showed it
+    def ngg(m):
+        n = len(re.findall(r'<a\b', m.group(2)))
+        opening = re.sub(r'display:\s*none;?', '', m.group(1))
+        if n < 2:
+            return opening + m.group(2) + '</div>'
+        done.add('NextGEN slideshow -> CSS crossfade')
+        opening = opening.replace('class="ngg-galleryoverview ngg-slideshow"',
+                                  f'class="ngg-galleryoverview ngg-slideshow archive-fade archive-fade-{n}"')
+        return opening + m.group(2) + '</div>'
+    t = re.sub(r'(<div class="ngg-galleryoverview ngg-slideshow"[^>]*>)((?:(?!<div\b).)*?)</div>', ngg, t, flags=re.S)
+    return t
+
+
+def video_background(page, t, done):
+    m = re.search(r"\$\(\s*'([.#])([\w-]+)'\s*\)\.vidbg\(\s*\{(.*?)\}", t, re.S)
+    if not m or 'archive-vidbg' in t:
+        return t
+    kind, name, cfg = m.groups()
+    opt = dict(re.findall(r"(\w+)\s*:\s*'([^']*)'", cfg))
+    opt.update(re.findall(r'(\w+)\s*:\s*(true|false)\b', cfg))
+    attr_rx = (r'\bclass="(?=(?:[^"]*\s)?' + re.escape(name) + r'[\s"])[^"]*"') if kind == '.' \
+        else (r'\bid="' + re.escape(name) + '"')
+    host = re.search(r'<(\w+)\b[^>]*' + attr_rx + r'[^>]*>', t)
+    if not host:
+        return t
+    sources = ''.join(f'<source src="{html.escape(root_relative(opt[k]))}" type="video/{k}">'
+                      for k in ('webm', 'mp4') if opt.get(k))
+    poster = f' poster="{html.escape(root_relative(opt["poster"]))}"' if opt.get('poster') else ''
+    loop = ' loop' if opt.get('repeat') == 'true' else ''
+    video = f'<video class="archive-vidbg" autoplay muted playsinline{loop}{poster} aria-hidden="true">{sources}</video>'
+    tag = host.group(0)
+    new_tag = re.sub(r'\bclass="', 'class="archive-vidbg-host ', tag, count=1) if 'class="' in tag \
+        else tag[:-1] + ' class="archive-vidbg-host">'
+    done.add('jQuery video background -> native <video>')
+    return t[:host.start()] + new_tag + video + t[host.end():]
+
+
+# ------------------------------------------------------------------ fonts
+FONT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36'
+font_files = {}
+
+
+def fetch(url):
+    os.makedirs(a.cache, exist_ok=True)
+    key = os.path.join(a.cache, hashlib.sha1(url.encode()).hexdigest())
+    if not os.path.isfile(key):
+        req = urllib.request.Request(url, headers={'User-Agent': FONT_UA})
+        with urllib.request.urlopen(req, timeout=30) as r, open(key + '.tmp', 'wb') as fh:
+            shutil.copyfileobj(r, fh)
+        os.replace(key + '.tmp', key)
+    return key
+
+
+def local_font_file(url):
+    """Copy one fonts.gstatic.com file into archive-fonts/; return its path."""
+    url = 'https:' + url if url.startswith('//') else re.sub(r'^http:', 'https:', url)
+    if url not in font_files:
+        name = re.sub(r'[^\w.-]', '_', '/'.join(urllib.parse.urlsplit(url).path.split('/')[-3:]))
+        dest = os.path.join(SITE, 'archive-fonts', name)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        shutil.copyfile(fetch(url), dest)
+        font_files[url] = dest
+    return font_files[url]
+
+
+GSTATIC = re.compile(r'''url\(\s*(['"]?)((?:https?:)?//fonts\.gstatic\.com/[^)'"]+)\1\s*\)''')
+
+
+def local_font_css(url):
+    """A Google Fonts stylesheet, saved in archive-fonts/ with its font files."""
+    url = 'https:' + url if url.startswith('//') else re.sub(r'^http:', 'https:', url)
+    name = 'fonts-' + hashlib.sha1(url.encode()).hexdigest()[:10] + '.css'
+    dest = os.path.join(SITE, 'archive-fonts', name)
+    if not os.path.isfile(dest):
+        css = open(fetch(url), encoding='utf-8').read()
+        css = GSTATIC.sub(lambda m: f'url({os.path.basename(local_font_file(m.group(2)))})', css)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        save(dest, f'/* {url}\n   copied into the archive by wp-static-archive */\n' + css)
+    return dest
+
+
+def fonts(f, t, done, is_css=False):
+    def link(m):
+        tag = m.group(0)
+        href = attr(HREF, tag) or ''
+        if not re.match(r'(https?:)?//fonts\.googleapis\.com/css', href):
+            return tag
+        try:
+            dest = local_font_css(href)
+        except Exception as e:                       # offline: at least not blocked as mixed content
+            print(f'warning: could not copy {href}: {e}', file=sys.stderr)
+            return tag.replace('http://fonts.googleapis', 'https://fonts.googleapis')
+        done.add('Google Fonts copied into the archive')
+        return re.sub(r'''\bhref\s*=\s*(["'])[^"']*\1''', f'href="{ref_from(f, dest)}"', tag, count=1)
+    if not is_css:
+        t = LINK.sub(link, t)
+
+    def imp(m):
+        try:
+            dest = local_font_css(html.unescape(m.group(2)))
+        except Exception as e:
+            print(f'warning: could not copy {m.group(2)}: {e}', file=sys.stderr)
+            return m.group(0)
+        done.add('Google Fonts copied into the archive')
+        return f'@import url({ref_from(f, dest)})'
+    t = re.sub(r'''@import\s+(?:url\()?\s*(['"]?)((?:https?:)?//fonts\.googleapis\.com/css[^'")\s;]*)\1\s*\)?''', imp, t)
+
+    def direct(m):
+        try:
+            dest = local_font_file(html.unescape(m.group(2)))
+        except Exception as e:
+            print(f'warning: could not copy {m.group(2)}: {e}', file=sys.stderr)
+            return m.group(0)
+        done.add('Google Fonts copied into the archive')
+        return f'url({ref_from(f, dest)})'
+    return GSTATIC.sub(direct, t)
+
+
+# ------------------------------------------------------------------ theme fixes
+def load_theme_css(folder):
+    """themes/<slug>.css -> {'themes/<slug>/': css without comments}."""
+    out = {}
+    if os.path.isdir(folder):
+        for name in sorted(os.listdir(folder)):
+            if name.endswith('.css'):
+                css = re.sub(r'/\*.*?\*/', '', read(os.path.join(folder, name)), flags=re.S)
+                out[f'themes/{name[:-4]}/'] = re.sub(r'\s*\n\s*', '', css).strip()
+    return out
+
+
+THEME_CSS = load_theme_css(a.themes)
+ARCHIVE_CSS = {
+    'archive-vidbg': ('.archive-vidbg-host{position:relative}'
+                      '.archive-vidbg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}'
+                      '.archive-vidbg-host>:not(.archive-vidbg){position:relative}'
+                      '@media (prefers-reduced-motion:reduce){.archive-vidbg{display:none}}'),
+    'archive-map': '.archive-map{margin:20px 0}.archive-map iframe{display:block;width:100%;border:0}',
+    'archive-embed': ('.archive-embed{border-left:3px solid #ccc;margin:1em 0;padding:.2em 1em}'),
+}
+
+
+def styles(page, t, done):
+    css = ''.join(v for k, v in THEME_CSS.items() if k in t)
+    css += ''.join(v for k, v in ARCHIVE_CSS.items() if f'class="{k}' in t or f'class="{k} ' in t)
+    sizes = sorted(int(n) for n in set(re.findall(r'archive-fade-(\d+)', t)))
+    if sizes:
+        css += FADE_BASE + ''.join(fade_css(n) for n in sizes)
+    t = re.sub(r'<style id="archive-modernize">.*?</style>\n?', '', t, flags=re.S)
+    if any(k in t for k in THEME_CSS):
+        done.add('theme style fixes')
+    if css and '</head>' in t:
+        t = t.replace('</head>', f'<style id="archive-modernize">{css}</style>\n</head>', 1)
+    return t
+
+
+# ------------------------------------------------------------------ jQuery, lightbox
+JQUERY_CORE = re.compile(r'wp-includes/js/jquery/jquery(-migrate)?(\.min)?\.js', re.I)
+USES_JQ_INLINE = re.compile(r'\bjQuery\b|(?<![\w$])\$\s*[(.]')
+_uses_jq = {}
+
+
+def file_uses_jquery(path):
+    if path not in _uses_jq:
+        _uses_jq[path] = bool(re.search(r'\bjQuery\b', read(path)))
+    return _uses_jq[path]
+
+
+def drop_unused_jquery(page, t, done):
+    if not JQUERY_CORE.search(t):
+        return t
+    for m in SCRIPT.finditer(t):
+        attrs, body = m.group(1), m.group(2)
+        src = attr(SRC, attrs)
+        if src:
+            if JQUERY_CORE.search(src):
+                continue
+            path = local_path(page, src)
+            if (path and file_uses_jquery(path)) or (not path and 'jquery' in src.lower()):
+                return t
+        elif not NOT_JS.search(attrs) and USES_JQ_INLINE.search(body):
+            return t
+    done.add('jQuery (nothing on the page uses it any more)')
+    return SCRIPT.sub(lambda m: '' if JQUERY_CORE.search(attr(SRC, m.group(1)) or '') else m.group(0), t)
+
+
+PHOTO_LINK = re.compile(r'''<a\b[^>]*\bhref=["'][^"'#?]+\.(?:jpe?g|png|gif|webp)["'][^>]*>\s*<img\b|rel=["']lightbox|ngg-simplelightbox''', re.I)
+
+
+def lightbox(page, t, done):
+    if not PHOTO_LINK.search(t) or 'archive-lightbox.js' in t or '</head>' not in t:
+        return t
+    dest = os.path.join(SITE, 'archive-lightbox.js')
+    if not os.path.isfile(dest) or read(dest) != read(VIEWER):
+        save(dest, read(VIEWER))
+    done.add('photo viewer: archive-lightbox.js')
+    return t.replace('</head>', f'<script src="{ref_from(page, dest)}" defer></script>\n</head>', 1)
+
+
+# ------------------------------------------------------------------ run
+changed = 0
+for f in sorted(pages()):
+    t = old = read(f)
+    done = set()
+    t = slideshows(f, t, done)
+    t = video_background(f, t, done)
+    t = widgets(f, t, done)
+    t = strip_scripts(f, t, done)
+    t = fonts(f, t, done)
+    t = drop_unused_jquery(f, t, done)
+    t = lightbox(f, t, done)
+    t = styles(f, t, done)
+    if t != old:
+        save(f, t)
+        changed += 1
+        log.extend(f'{rel(f)}: {d}' for d in sorted(done))
+# Stylesheets that load Google Fonts themselves
+for d, dirs, files in os.walk(SITE):
+    dirs[:] = [x for x in dirs if x not in ('.archive', 'archive-fonts')]
+    for name in files:
+        if name.endswith('.css'):
+            f = os.path.join(d, name)
+            t = old = read(f)
+            done = set()
+            t = fonts(f, t, done, is_css=True)
+            if t != old:
+                save(f, t)
+                changed += 1
+                log.extend(f'{rel(f)}: {x}' for x in sorted(done))
+
+os.makedirs(a.reports, exist_ok=True)
+with open(os.path.join(a.reports, 'modernize.txt'), 'w', encoding='utf-8') as fh:
+    fh.write(''.join(l + '\n' for l in log))
+print(f'MODERNIZED={changed}')
