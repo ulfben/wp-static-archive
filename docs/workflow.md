@@ -63,13 +63,65 @@ cd /tmp/archive-test && python3 -m http.server 8800 --bind 127.0.0.1
 # then open http://127.0.0.1:8800/2015/
 ```
 
-Check at least the front page, a long post, a page with a gallery, the menus,
-and any page the reports mention. For each one:
+Until you go live, the real site is still served by WordPress, so you can
+compare each archived page with the original side by side. (On a rebuild, the
+live site is the previous archive; compare with that.)
 
-- Does it look like the live WordPress page? Compare side by side.
-- Is the browser console free of errors?
-- Do photos open in the viewer, and do slideshows, videos and menus work?
-- Does the page load anything from other sites that it should not need?
+### Which pages
+
+You cannot look at every page, and you do not need to: pages built from the
+same template break the same way. Pick a sample that covers:
+
+- **Every template.** One of each kind of page the site has: the front page,
+  a normal page, a post, a category or tag listing, a listing's second page,
+  and any custom types (events, speakers, products). The `class` of each
+  page's `<body>` names its template (`home`, `page-template-...`,
+  `single-post`, `category`, `paged`, ...); grouping the saved pages by it
+  is a quick way to find one of each.
+- **Every kind of content.** A page with a gallery, a slideshow, a video, an
+  embed (YouTube, a map, slides, a social post), a form, a download, a table,
+  and the longest post.
+- **Every page a report names** (`missing.txt`, `php-links.txt`, the pages
+  in `modernize.txt`), and the pages behind basic auth.
+- **Both widths.** Check the sample at desktop width and at phone width;
+  menus and sidebars often fail only at one of them.
+
+### What to check
+
+On each page:
+
+- **It looks like the original.** Same content, images, fonts and layout. Look
+  for blank or collapsed areas, huge empty gaps, missing images, text in a
+  fallback font, things pushed to the wrong side, and parts that moved when
+  scripts were removed. Small differences in the original's own bugs are fine.
+- **The console is clean.** No JavaScript errors, and no failed requests
+  (404s, blocked mixed content). Every failed request is a file the archive
+  lacks or a script that no longer has what it needs.
+- **Nothing it needs comes from elsewhere.** List every request to another
+  host. Embedded content the visitor came to see (a YouTube video, a map) is
+  fine. Anything the page needs to work or look right (scripts, fonts,
+  stylesheets, tracking that blocks rendering) should be in the archive or
+  gone.
+- **Everything that moved, still moves.** Menus and drop-downs (also with the
+  keyboard), the photo viewer (open, next, close), slideshows, video and audio
+  playback, tabs and accordions.
+- **Embeds embed.** Every iframe shows its content, or was replaced by a link
+  that says where the content went. A blank box, a "refused to connect" or an
+  "update your browser" message is a defect.
+- **No WordPress leftovers.** Shortcodes shown as text (`[gallery ids=...]`),
+  forms or search boxes that post to PHP, login links, "Leave a reply" forms,
+  admin bars, preloaders that never finish.
+- **The text survived.** Accented letters and symbols display correctly (no
+  `Ã¥` for `å`), and nothing is cut off.
+
+You do not need to validate the HTML or CSS. Old themes rarely pass a
+validator and never did; a validator warning is a defect only if it shows on
+the page.
+
+A script can do the dull part for every page, not just the sample: load each
+page in a headless browser (Playwright, Puppeteer) and list console errors,
+failed requests and requests to other hosts. Then look at the sample, and at
+every page the script flagged, with your own eyes.
 
 ## 4. Fix what you find
 
@@ -142,6 +194,10 @@ A prompt that works:
 
 > Archive https://example.org/2015/ (install: /srv/example.org/public_html/2015)
 > with wp-static-archive, following docs/workflow.md. Build-only into
-> /tmp/archive-test, read every report, check the main pages in a browser, and
-> fix what you find. Don't go live; tell me when it's ready and what you
-> changed.
+> /tmp/archive-test and read every report. Then check the pages as section 3
+> describes: pick a sample that covers every template and kind of content,
+> compare each with the live site at desktop and phone width, and sweep every
+> page for console errors, failed requests and requests to other hosts. Fix
+> each defect where section 4 says it belongs, rebuild, and check again. Don't
+> go live. When it's ready, tell me which pages you checked, what you found,
+> what you changed and where, and anything you left alone and why.
