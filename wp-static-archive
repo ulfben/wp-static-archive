@@ -361,12 +361,18 @@ rm -f "$WORK/probe.html"
 #     menus at those copies instead of the real pages. So are JavaScript
 #     template placeholders ({{ data.url }}, ``) that wget mistakes for links:
 #     one theme's pages asked WordPress for ~450 of them, one slow 404 each.
+#     And e-mail addresses linked without mailto: (href="name@example.edu"):
+#     wget takes them for relative paths, and a site that answers any path
+#     with a page (plain permalinks do) repeats the same link one level
+#     deeper each time, without end. A real file never has a folder under an
+#     "@" segment, so reject those (retina images like logo@2x.png still pass).
+#     fixup.py turns the addresses into mailto: links after the mirror.
 log "mirroring"
 rc=0
 (cd "$WORK" && wget --mirror --no-parent --page-requisites --convert-links \
     --adjust-extension --restrict-file-names=windows -e robots=off -nH \
     --no-verbose --user-agent="$USER_AGENT" \
-    --reject-regex "(/wp-json|xmlrpc\.php|/feed/|/feed\$|wp-login\.php|/wp-admin|$REJECT_QUERY|/trackback/?\$|/embed/?\$|\{\{|%7[Bb]%7[Bb]|%60%60)" \
+    --reject-regex "(/wp-json|xmlrpc\.php|/feed/|/feed\$|wp-login\.php|/wp-admin|$REJECT_QUERY|/trackback/?\$|/embed/?\$|\{\{|%7[Bb]%7[Bb]|%60%60|@[^/?]*/)" \
     -o wget.log -i urls.txt) || rc=$?
 [[ $rc -eq 0 || $rc -eq 8 ]] || die "wget failed with exit $rc (see $WORK/wget.log)"
 [[ -f $SITE/index.html ]] || die "mirror has no index.html"
