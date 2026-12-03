@@ -42,6 +42,12 @@ look parked or fail (dead links too in `keep` mode).
 | `wayback` | Every link points at its snapshot. Faithful to what the page meant, but every outbound link then depends on the Wayback Machine. |
 | `off` | No checks, no report, no network. |
 
+"When the page was written" is the post's or page's publication date. Pages
+without one use the end of the period a date listing covers (`2018/12/`,
+`?m=201812`), or else the newest blog post's date: when the site was last
+current. Pages such as galleries are left out of that, since they are often
+added years later.
+
 A link without a usable snapshot (none at all, or only one taken more than two
 years after the page) is always left as it was, and listed in the report.
 
@@ -102,7 +108,7 @@ host decisions before the real rebuilds, which then take minutes.
 ```sh
 cp -al /srv/example.org/static/2015 /tmp/links-2015
 (cd /srv/example.org/public_html/2015 && wp post list --post_type=any --post_status=publish \
-   --fields=post_date,url --format=csv) | tail -n +2 > /tmp/dates-2015.csv
+   --fields=post_date,post_type,url --format=csv) | tail -n +2 > /tmp/dates-2015.csv
 lib/links.py --site /tmp/links-2015 --sub /2015 --url https://example.org/2015/ \
    --reports /tmp/report-2015 --dates /tmp/dates-2015.csv --mode annotate \
    --hosts ~/.config/wp-static-archive/link-hosts.txt --budget 0 --report-only

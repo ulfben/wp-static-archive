@@ -187,6 +187,66 @@ if __name__ == '__main__':
     unittest.main()
 
 
+class PageDates(unittest.TestCase):
+    """Which date a page's snapshots come from: its own, its listing's, or the newest post's."""
+
+    def test_dates(self):
+        tmp = tempfile.mkdtemp(prefix='wsa-links-')
+        try:
+            site = os.path.join(tmp, 'site')
+            pages = {                          # page -> (linked host, the date its snapshot must be from)
+                'index.html': ('front.example', '201005'),          # newest post, not the 2025 gallery
+                'gallery/index.html': ('gallery.example', '202507'),  # its own date
+                'news/index.html': ('news.example', '201005'),
+                '2009/03/index.html': ('march.example', '200903'),   # a month listing
+                '2009/03/page/2/index.html': ('march2.example', '200903'),
+                '2008/index.html': ('year.example', '200812'),       # a year listing
+                'index.html@m=200711.html': ('plain.example', '200711'),  # ?m=200711, plain permalinks
+                'category/news/index.html': ('cat.example', '201005'),
+            }
+            snaps = {}
+            for rel, (host, month) in pages.items():
+                f = os.path.join(site, *rel.split('/'))
+                os.makedirs(os.path.dirname(f), exist_ok=True)
+                with open(f, 'w', encoding='utf-8') as fh:
+                    fh.write(f'<html><head></head><body><a href="http://{host}/">{host}</a></body></html>')
+                snaps[f'http://{host}/ {month}'] = {'ts': month + '15000000', 't': time.time()}
+            cache = os.path.join(tmp, 'cache')
+            os.makedirs(cache)
+            os.makedirs(os.path.join(tmp, 'r'))
+            with open(os.path.join(cache, 'live.json'), 'w', encoding='utf-8') as fh:
+                json.dump({f'http://{h}/': {'code': 200, 'final': f'http://{h}/', 't': time.time()}
+                           for h, _ in pages.values()}, fh)
+            with open(os.path.join(cache, 'wayback.json'), 'w', encoding='utf-8') as fh:
+                json.dump(snaps, fh)
+            dates = os.path.join(tmp, 'dates.csv')
+            with open(dates, 'w', encoding='utf-8') as fh:      # as wp post list writes it
+                fh.write('"2010-05-01 10:00:00",post,https://site.example/2010/news/\n'
+                         '"2009-03-02 12:00:00",post,https://site.example/2010/2009/03/old-post/\n'
+                         '"2025-07-01 23:02:04",page,https://site.example/2010/gallery/\n')
+            p = subprocess.run([sys.executable, LINKS, '--site', site, '--sub', '/2010',
+                                '--url', 'https://site.example/2010/', '--reports', os.path.join(tmp, 'r'),
+                                '--dates', dates, '--mode', 'wayback', '--cache', cache, '--budget', '0'],
+                               capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertNotIn('looking up', p.stderr)        # every snapshot was asked for at the right month
+            for rel, (host, month) in pages.items():
+                with self.subTest(page=rel):
+                    self.assertIn(f'https://web.archive.org/web/{month}15000000/http://{host}/',
+                                  slurp(os.path.join(site, *rel.split('/'))))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_old_dates_file_still_read(self):
+        # post_date,url without post_type, as earlier versions wrote it
+        r = Run('annotate')
+        try:
+            r.run()
+            self.assertIn('20100420101010', r.page('index.html'))
+        finally:
+            r.close()
+
+
 class Encoding(unittest.TestCase):
     """Addresses written with plain non-ASCII characters are checked, not taken for dead."""
 

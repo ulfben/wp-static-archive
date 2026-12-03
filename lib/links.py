@@ -43,7 +43,7 @@ writes the report without changing any page: run it on a hard-link copy of a
 live archive, with no budget, to prepare a rebuild of many sites. Running it
 twice changes nothing the second time.
 """
-import argparse, concurrent.futures, datetime, html, json, os, re, socket, ssl, sys, time
+import argparse, calendar, concurrent.futures, csv, datetime, html, json, os, re, socket, ssl, sys, time
 import urllib.error, urllib.parse, urllib.request
 
 ap = argparse.ArgumentParser()
@@ -51,7 +51,7 @@ ap.add_argument('--site', required=True, help='archive root for this path, e.g. 
 ap.add_argument('--sub', required=True, help='URL path without trailing slash, e.g. /2015')
 ap.add_argument('--url', required=True, help='site URL, e.g. https://example.org/2015/')
 ap.add_argument('--reports', required=True)
-ap.add_argument('--dates', help='CSV of post_date,url (wp post list), for snapshot dates')
+ap.add_argument('--dates', help='CSV of post_date,post_type,url (wp post list), for snapshot dates')
 ap.add_argument('--mode', default='keep', choices=['keep', 'annotate', 'wayback', 'off'])
 ap.add_argument('--hosts', help='per-host decisions (see above)')
 ap.add_argument('--budget', type=float, default=5,
@@ -144,22 +144,40 @@ def page_key(f):
 
 
 DATES = {}
+POST_DATES = []                         # blog posts only: pages (galleries, archives) are often added years later
 if a.dates and os.path.isfile(a.dates):
-    for line in open(a.dates, encoding='utf-8', errors='replace'):
-        d, _, u = line.strip().partition(',')
-        d, u = d.strip('"'), u.strip('"')
+    with open(a.dates, encoding='utf-8', errors='replace', newline='') as fh:
+        rows = list(csv.reader(fh))
+    base = re.sub(r'^https?://[^/]+', '', URL)
+    for row in rows:
+        # post_date,post_type,url (older files: post_date,url)
+        if len(row) == 2:
+            row = [row[0], '', row[1]]
+        if len(row) < 3:
+            continue
+        d, kind, u = row[:3]
         m = re.match(r'(\d{4})-(\d\d)-(\d\d)', d)
         s = re.sub(r'^https?://[^/]+', '', u)
-        base = re.sub(r'^https?://[^/]+', '', URL)
         if m and s.startswith(base):
             DATES[s[len(base):]] = m.group(1) + m.group(2) + m.group(3)
-# Pages WordPress has no date for (front page, listings): the newest post, i.e.
-# when the site was last current.
-DEFAULT_DATE = max(DATES.values()) if DATES else time.strftime('%Y%m%d')
+            if kind == 'post':
+                POST_DATES.append(DATES[s[len(base):]])
+# Pages WordPress has no date for (front page, category listings): the newest
+# blog post, i.e. when the site was last current.
+DEFAULT_DATE = max(POST_DATES or DATES.values() or [time.strftime('%Y%m%d')])
+DATE_LISTING = re.compile(r'^(?:\?m=)?((?:19|20)\d\d)(?:/?(0[1-9]|1[0-2])(?:/?(0[1-9]|[12]\d|3[01]))?)?(?:/|$|&)')
 
 
 def date_of(f):
-    return DATES.get(page_key(f), DEFAULT_DATE)
+    key = page_key(f)
+    if key in DATES:
+        return DATES[key]
+    m = DATE_LISTING.match(key)          # 2018/12/, 2018/12/page/2/, ?m=201812: the end of that period
+    if m:
+        y, mo = int(m.group(1)), int(m.group(2) or 12)
+        day = int(m.group(3)) if m.group(3) else calendar.monthrange(y, mo)[1]
+        return f'{y}{mo:02}{day:02}'
+    return DEFAULT_DATE
 
 
 def epoch(ts):
