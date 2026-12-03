@@ -1,0 +1,31 @@
+/* web_studio_3.1. Its scripts (jQuery 1.4, jQuery UI, jScrollPane,
+   loopedSlider, tagTooltip) are removed; these rules do their work. */
+
+/* The horizontal strip of posts: the theme hid the overflow and scrolled it
+   with a jQuery UI slider, which no touch screen or trackpad could swipe.
+   Native scrolling instead; modernize adds a small script so the mouse wheel
+   still moves it sideways. The script also sized the row to its items; the
+   theme's fallback width is 100000px of empty space. */
+#content-scroll{overflow-x:auto;overflow-y:hidden;scrollbar-color:#dfe6e9 transparent}
+#content-holder{width:max-content}
+#content-slider{display:none}
+
+/* Post text box: jScrollPane drew its scrollbar; the theme already scrolls it. */
+.project-descr{scrollbar-width:thin;scrollbar-color:#dfe6e9 transparent}
+
+/* Carousel (CSS crossfade now): its arrows and page dots did nothing without
+   the script. */
+#loopedSlider>.previous,#loopedSlider>.next,#loopedSlider>.pagination{display:none}
+
+/* "1 more" category tooltips, shown on hover or keyboard focus. */
+.tooltip{position:relative}
+.tooltip .tipCont{bottom:calc(100% - 1px);left:50%;margin-left:-64px;z-index:1000}
+.tooltip:hover .tipCont,.tooltip:focus-within .tipCont{display:block}
+.tipCont a:last-child{background:none}
+
+/* Filter bar on category pages: a <details> instead of a jQuery toggle. */
+.archive-filter>summary{display:block;list-style:none;cursor:pointer}
+.archive-filter>summary::-webkit-details-marker{display:none}
+.archive-filter .arrowup,.archive-filter[open] .filter-arrow{display:none}
+.archive-filter[open] .arrowup,.archive-filter[open] .filter-content{display:block}
+.archive-filter>summary:focus-visible>span{outline:2px solid #dfe6e9}

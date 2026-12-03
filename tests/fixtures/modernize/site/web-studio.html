@@ -1,0 +1,76 @@
+<!doctype html>
+<html><head><title>Fixture</title>
+<script type="text/javascript" src="wp-includes/js/jquery/jquery.min.js" id="jquery-core-js"></script>
+<script type="text/javascript" src="wp-content/themes/web_studio_3.1/library/tfuse_framework/js/sendmail.js" id="sendmail-js"></script>
+<link href="wp-content/themes/web_studio_3.1/style.css" rel="stylesheet" type="text/css" />
+	<script src="wp-content/themes/web_studio_3.1/js/jquery-1.4.min.js" language="javascript" type="text/javascript"></script>
+	<script src="wp-content/themes/web_studio_3.1/js/jquery-ui-1.7.1.custom.min.js" language="javascript" type="text/javascript"></script>
+	<script src="wp-content/themes/web_studio_3.1/js/jquery.mousewheel.min.js" language="javascript" type="text/javascript"></script>
+	<script src="wp-content/themes/web_studio_3.1/js/jScrollPane.js" language="javascript" type="text/javascript"></script>
+	<link rel="stylesheet" type="text/css" media="all" href="wp-content/themes/web_studio_3.1/css/jScrollPane.css" />
+		<script type="text/javascript">
+				$(function()
+				{
+					$('#paneDescr').jScrollPane({showArrows:true, scrollbarWidth: 9, arrowSize:5});
+				});
+	</script>
+	<script src="wp-content/themes/web_studio_3.1/js/tagTooltip.js" language="javascript" type="text/javascript"></script>
+	<script src="wp-content/themes/web_studio_3.1/js/slider.js" language="javascript" type="text/javascript"></script>
+	<script language="javascript" type="text/javascript">
+	$(document).ready(function(){
+	   $('.filter-arrow').click(function(){
+			$(".filter-arrow").toggleClass("arrowup");
+			$(".filter-content").slideToggle(150, function() {
+			});
+	   });
+	});
+	</script>
+	<script src="wp-content/themes/web_studio_3.1/js/loopedslider.js" language="javascript" type="text/javascript"></script>
+		<script src="wp-content/themes/web_studio_3.1/js/custom.js" language="javascript" type="text/javascript"></script>
+<script src="archive-lightbox.js" defer></script>
+    </head>
+<body>
+			<div class="slider-filter">
+							<div class="slider-filter-wrapper"><a href="javascript:void(0)" class="filter-arrow" title="Click to Open/Hide Filter">&nbsp;</a></div>
+							<div class="filter-content">
+								<ul>
+									<li><a href="../index.html">View all</a></li>
+									<li class="checked"><a href="index.html">Movies</a></li>
+								</ul>
+							</div>
+            </div>
+		<div id="content-scroll">
+		  <div id="content-holder">
+			<div class="first-item scroll-content-item"><a href="one/">One</a></div>
+			<div class=" scroll-content-item"><a href="two/">Two</a></div>
+		  </div>
+		</div>
+		<div id="content-slider"></div>
+					<div id="loopedSlider">
+						<div class="slider-container">
+							<div class="slides">
+								<div class="slide-image pointer"><img src="one.jpg" width="926" height="255" alt="" /></div>
+								<div class="slide-image pointer"><img src="two.jpg" width="926" height="255" alt="" /></div>
+							 </div>
+						</div>
+						<a href="#" class="previous"></a>
+						<a href="#" class="next"></a>
+						<ul class="pagination"><li><a href="#">2</a></li></ul>
+					</div>
+					<script language="javascript" type="text/javascript" charset="utf-8">
+						$(function(){
+							$('#loopedSlider').loopedSlider({
+								container: ".slider-container",
+								autoStart: 7000
+							});
+						});
+					</script>
+					<div id="loopedSlider"><div class="slider-container"><div class="slides"><div class="slide-image" style="display:block"><img src="three.jpg" alt=""></div></div></div></div>
+                    <div class="project-descr darkScroll" id="paneDescr"><p>Text</p></div>
+						<div class="project-meta project-category">
+							News,
+							<div class="tooltip">
+								<span> 1 more</span><div class="tipCont"><div class="tipMiddle"><a href="sessions/">Sessions</a></div></div>
+							</div>
+						</div>
+</body></html>
