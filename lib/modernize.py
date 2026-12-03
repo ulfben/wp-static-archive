@@ -40,12 +40,12 @@ ap.add_argument('--cache', help='folder for copied web fonts, kept between build
                 default=os.path.join(os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'),
                                      'wp-static-archive', 'fonts'))
 ap.add_argument('--themes', help='folder of theme fixes, <theme-slug>.css',
-                default=os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'themes'))
+                default=os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'themes'))
 a = ap.parse_args()
 SITE = os.path.abspath(a.site)
 SUB = a.sub.rstrip('/')
 HOST = urllib.parse.urlsplit(a.url).netloc.lower().removeprefix('www.')
-VIEWER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'viewer.js')
+VIEWER = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'viewer.js')
 log = []
 
 

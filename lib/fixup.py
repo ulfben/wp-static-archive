@@ -106,7 +106,7 @@ def all_files(exts):
 # content both ways; swap them in the page as the server sends it (before wget
 # rewrote its links), and save that over wget's copy. Link repair runs later.
 restored, restore_failed = [], []
-helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'wp-helper.php')
+helper = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'wp-helper.php')
 if a.stage == 'restore' and a.wp and os.path.isfile(helper):
     for extra in ([], ['--skip-themes']):   # some old themes crash under wp-cli
         run = subprocess.run(['wp', 'eval-file', helper, 'legacy-shortcodes'] + extra, cwd=a.wp,

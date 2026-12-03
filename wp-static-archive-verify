@@ -59,7 +59,7 @@ def config_value(name, default):
 
 
 SNIPPETS = os.path.join(config_value('NGINX_DIR', '/etc/nginx'), 'snippets', 'static-archive-*.conf')
-HELPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib', 'wp-helper.php')
+HELPER = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'lib', 'wp-helper.php')
 REPORTS = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),
                        'wp-static-archive', 'verify')
 UA = 'wp-static-archive-verify'
