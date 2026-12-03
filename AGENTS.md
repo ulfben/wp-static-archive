@@ -64,7 +64,7 @@ in `~/.config/wp-static-archive/`, caches in `~/.cache/wp-static-archive/`.
   it reports 0 changes.
 - **Report every change.** Each change to a page is listed in a report in
   `.archive/` (`fixes.txt`, `modernize.txt`, ...), so a person can review it.
-- **No new dependencies.** Python uses the standard library only (3.9+). The
+- **No new dependencies.** Python uses the standard library only (3.10+). The
   viewer is plain JavaScript. Archived pages must not load anything from other
   sites that the original did not need for its content.
 - **Fail loudly, roll back.** The main script stops on any error (`set -euo

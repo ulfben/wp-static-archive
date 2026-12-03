@@ -33,7 +33,7 @@ working for years, and serve it with nginx in WordPress's place.
 ## Requirements
 
 - Linux, on the server that runs the WordPress install, with nginx serving it
-- bash, wget, rsync, curl, perl, python3 (3.9 or newer, standard library only)
+- bash, wget, rsync, curl, perl, python3 (3.10 or newer, standard library only)
 - [wp-cli](https://wp-cli.org/), the `wp` command
 - ffmpeg, only for sites with Flash video (`.flv`, `.f4v`)
 - WordPress in a sub-path of the site (`https://example.org/2015/`), not at the root
