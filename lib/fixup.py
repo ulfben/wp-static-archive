@@ -504,6 +504,16 @@ def fix_ref(raw, refdir, src, outdir=None):
               else 'letter case' if t.lower() == local.lower() and t != local else 'copied from install'
         fixes_log.append(f'{src}: {raw} -> {rel_to_site(t)} ({why})')
         return make_ref(t, outdir, frag)
+    # A relative link written as if every page sat at the site root
+    # (src="wp-content/themes/x/images/a.png" in a sidebar): right on the front
+    # page, broken on deeper ones such as a paged gallery. That was broken on the
+    # live site too; point it where the front page found it.
+    if base_dir == refdir and refdir != SITE and path and not path.startswith(('.', '/')):
+        root = os.path.normpath(os.path.join(SITE, path))
+        t = file_for(root, query) or (case_or_install(root) if not query or static else None)
+        if t:
+            fixes_log.append(f'{src}: {raw} -> {rel_to_site(t)} (relative link meant from the site root)')
+            return make_ref(t, outdir, frag)
     # A page linked under an old address (/topic/ for a page now at /about/topic/),
     # which WordPress used to redirect by guessing from the slug: link it if exactly
     # one saved page has that slug.

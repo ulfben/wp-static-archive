@@ -33,6 +33,17 @@ class Fixup(ArchiveFixture):
         self.assert_expected('links/index.html', 'styles/main.css', 'styles/copied.css')
         self.assertEqual('0', out['MISSING'])
 
+    def test_relative_link_meant_from_the_site_root(self):
+        # A sidebar wrote src="wp-content/..." for every page: right on the front
+        # page, broken on a paged gallery deeper down (on the live site too).
+        out = self.fixup()
+        page = slurp(self.site / 'gallery/page/2/index.html')
+        self.assertIn('src="../../../wp-content/themes/t/images/guest.png"', page)
+        self.assertIn('src="../../../wp-content/themes/t/images/host.png"', page)   # from the install
+        self.assertTrue((self.site / 'wp-content/themes/t/images/host.png').is_file())
+        self.assertFalse((self.site / 'gallery/page/2/wp-content').exists())
+        self.assertEqual('0', out['MISSING'])
+
     def test_fix_list_rerun(self):
         first = self.fixup()
         self.assertEqual('0', first['SITE_UNUSED'])
@@ -86,7 +97,7 @@ class Fixup(ArchiveFixture):
         changes = {
             'rules.html', 'flash/index.html', 'lowsrc.html', 'styles/variable.css', 'variable.html',
             'archive-video.js', 'video-hook.html', 'links/index.html', 'styles/main.css',
-            'styles/copied.css', 'restore/post/index.html', 'restore/category/index.html',
+            'styles/copied.css', 'gallery/page/2/index.html', 'restore/post/index.html', 'restore/category/index.html',
             'wp-content/uploads/2011/04/portrait.jpg', 'wp-content/uploads/2011/04/camera.jpeg',
         }
         originals = {}
