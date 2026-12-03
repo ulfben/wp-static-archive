@@ -54,6 +54,19 @@ class Modernize(ArchiveFixture):
         self.modernize()
         self.assert_expected('widgets.html')
 
+    def test_share_buttons(self):
+        self.modernize()
+        self.assert_expected('share.html')
+        page = (self.site / 'share.html').read_text(encoding='utf-8')
+        for gone in ('sharer.php', 'twitter.com/share', 'plus.google.com/share', 'shareArticle',
+                     'pinmarklet', 'intent/', 'social-button', 'fa-twitter'):
+            self.assertNotIn(gone, page)
+        for kept in ('Follow @ExampleGame', '#ExConf13', '(#ExConf19)', 'Post about us',
+                     'https://twitter.com/ExampleGame/status/123', 'https://www.linkedin.com/in/someone/',
+                     '<ul class="menu"></ul>'):     # an empty list that held no share buttons stays
+            self.assertIn(kept, page)
+        self.assertNotIn('Tweet #ExConf13', page)
+
     def test_theme_scope(self):
         self.modernize()
         self.assert_expected('theme-match.html', 'theme-other.html')

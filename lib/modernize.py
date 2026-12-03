@@ -217,9 +217,48 @@ SR_FRAME = re.compile(r'<iframe\b[^>]*\bsrc="https?://(?:www\.)?sverigesradio\.s
 POLL_FRAME = re.compile(r'<iframe\b[^>]*\bsrc=[\'"]https?://poll\.fbapp\.io/[^>]*>\s*</iframe>', re.I)
 OTTER_MAP = re.compile(r'<div style="height:([^"]*)" class="wp-block-themeisle-blocks-google-map" id="([\w-]+)"></div>')
 
+# "Share this" buttons: links that ask a social network to post the current
+# page. In an archive they share nothing worth sharing and lead to dead or
+# login-only dialogs. Links to profiles and posts are not matched.
+SHARE_HREF = re.compile(
+    r'^\s*(?:https?:)?//(?:[\w-]+\.)*(?:'
+    r'facebook\.com/(?:sharer(?:/sharer)?\.php|share\.php|dialog/(?:share|feed))'
+    r'|(?:twitter|x)\.com/(?:share\b|intent/(?:tweet|post)\b)'
+    r'|linkedin\.com/(?:shareArticle|sharing/share-offsite|cws/share)'
+    r'|plus\.google\.com/share'
+    r'|pinterest\.[a-z.]+/pin/create'
+    r'|reddit\.com/submit|tumblr\.com/(?:share|widgets/share)|getpocket\.com/(?:save|edit)'
+    r')|^\s*javascript:.*\bpinmarklet\b', re.I | re.S)
+A_TAG = re.compile(r'<a\b([^>]*)>(.*?)</a>', re.I | re.S)
+HREF_ATTR = re.compile(r'''\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')''', re.I | re.S)
+GONE = '\x00share\x00'
+EMPTIED = re.compile(r'<(li|ul|ol|p|span|div)\b[^>]*>(?:\s|&nbsp;)*(?:' + GONE + r'(?:\s|&nbsp;)*)+</\1>', re.I)
+
 
 def tags_text(s):
     return re.sub(r'\s+', ' ', html.unescape(re.sub(r'<[^>]+>', ' ', s))).strip()
+
+
+def share_buttons(t, done):
+    def one(m):
+        h = HREF_ATTR.search(m.group(1))
+        if not h or not SHARE_HREF.search(html.unescape(h.group(1) if h.group(1) is not None else h.group(2))):
+            return m.group(0)
+        done.add('"share this" buttons removed')
+        text = tags_text(m.group(2))
+        tag = re.fullmatch(r'(?:tweet|share|post)\s+(#\w+)', text, re.I)
+        if tag:                          # "Tweet #GGConf13": the hashtag is the content
+            return tag.group(1)
+        return html.escape(text, quote=False) if text else GONE
+    t2 = A_TAG.sub(one, t)
+    if t2 == t:
+        return t
+    while True:                          # lists and boxes that held nothing but share buttons
+        t3 = EMPTIED.sub(GONE, t2)
+        if t3 == t2:
+            break
+        t2 = t3
+    return re.sub(r'[ \t]*' + GONE + r'[ \t]*\n?', '', t2)
 
 
 def widgets(page, t, done):
@@ -274,6 +313,7 @@ def widgets(page, t, done):
                 f'</iframe><figcaption><a href="https://www.openstreetmap.org/?mlat={lat}&amp;mlon={lon}#map={zoom}/{lat}/{lon}">'
                 f'{caption}</a></figcaption></figure>')
     t = OTTER_MAP.sub(osm, t)
+    t = share_buttons(t, done)
     return t
 
 
