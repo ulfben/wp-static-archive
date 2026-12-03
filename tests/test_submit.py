@@ -99,16 +99,18 @@ class Submit(Home):
 class FakeSavePageNow:
     """Save Page Now on 127.0.0.1. `hang_up` requests are answered by closing the
     connection, as archive.org does to an address it has blocked; `fails` are
-    addresses it cannot capture."""
+    addresses it cannot capture; `busy` submissions get Save Page Now's 429 for
+    too many captures running."""
 
-    def __init__(self, hang_up=0, fails=()):
+    def __init__(self, hang_up=0, fails=(), busy=0):
         self.requests, self.hang_up, self.fails, self.jobs = [], hang_up, set(fails), {}
+        self.busy = busy
         fake = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
-            def answer(self, body):
+            def answer(self, body, code=200):
                 data = json.dumps(body).encode()
-                self.send_response(200)
+                self.send_response(code)
                 self.send_header('Content-Type', 'application/json')
                 self.send_header('Content-Length', str(len(data)))
                 self.end_headers()
@@ -136,6 +138,12 @@ class FakeSavePageNow:
                 body = self.rfile.read(int(self.headers['Content-Length'])).decode()
                 if self.hung_up():
                     return
+                if fake.busy and fake.jobs:            # the second submission onwards
+                    fake.busy -= 1
+                    return self.answer({'status': 'error', 'status_ext': 'error:user-session-limit',
+                                        'message': 'You have already reached the limit of active Save Page '
+                                                   'Now sessions. Please wait for a minute and then try again.'},
+                                       429)
                 job = f'job{len(fake.jobs)}'
                 fake.jobs[job] = dict(urllib.parse.parse_qsl(body))['url']
                 self.answer({'job_id': job})
@@ -188,6 +196,17 @@ class Sending(Home):
         self.assertIn('archive.org did not answer', p.stdout)
         self.assertNotIn('failed:', p.stdout)
         self.assertEqual(3, p.stdout.count('archive.org did not answer'))   # one wait per hang-up
+
+    def test_too_many_running_waits_for_one_to_finish(self):
+        # archive.org answered, so no "did not answer" and no minutes of backoff
+        fake = self.fake(busy=2)
+        p = self.submit(fake.url)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual({u: 'success' for u in PAGES}, self.saved())
+        self.assertNotIn('did not answer', p.stdout)
+        self.assertNotIn('failed:', p.stdout)
+        self.assertEqual(2, p.stdout.count('captures already running; waiting for one to finish'))
+        self.assertIn('archive.org said 2 times that 2 captures were already running', p.stdout)
 
     def test_gives_up_when_archive_org_never_answers(self):
         with socket.socket() as s:                     # a port nothing listens on

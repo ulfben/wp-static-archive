@@ -58,6 +58,12 @@ request again (1, 2, 5, 10, 15, then 30 minutes), and gives up after that with
 a non-zero exit. Addresses are only marked failed when Save Page Now itself
 reports that it could not capture them.
 
+archive.org keeps counting a capture as running for a little while after it
+reports it finished, so it sometimes answers a submission with "already
+reached the limit of active Save Page Now sessions". That is not network
+trouble: the tool waits for one of its captures to finish, and from then on
+leaves 20 seconds after each finished capture before submitting the next.
+
 The `account:` line counts the captures made today with your keys by
 anything, not only this tool.
 
