@@ -100,11 +100,11 @@ class FakeSavePageNow:
     """Save Page Now on 127.0.0.1. `hang_up` requests are answered by closing the
     connection, as archive.org does to an address it has blocked; `fails` are
     addresses it cannot capture; `busy` submissions get Save Page Now's 429 for
-    too many captures running."""
+    too many captures running; `today` addresses were already captured today."""
 
-    def __init__(self, hang_up=0, fails=(), busy=0):
+    def __init__(self, hang_up=0, fails=(), busy=0, today=()):
         self.requests, self.hang_up, self.fails, self.jobs = [], hang_up, set(fails), {}
-        self.busy = busy
+        self.busy, self.today = busy, set(today)
         fake = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -144,8 +144,14 @@ class FakeSavePageNow:
                                         'message': 'You have already reached the limit of active Save Page '
                                                    'Now sessions. Please wait for a minute and then try again.'},
                                        429)
+                url = dict(urllib.parse.parse_qsl(body))['url']
+                if url in fake.today:                  # the reply archive.org really sends
+                    return self.answer({'status': 'error', 'status_ext': 'error:too-many-daily-captures',
+                                        'message': 'This URL has been already captured 1 times today, which '
+                                                   'is a daily limit we have set for that Resource type. '
+                                                   'Please try again tomorrow.'})
                 job = f'job{len(fake.jobs)}'
-                fake.jobs[job] = dict(urllib.parse.parse_qsl(body))['url']
+                fake.jobs[job] = url
                 self.answer({'job_id': job})
 
             def log_message(self, *args):
@@ -196,6 +202,15 @@ class Sending(Home):
         self.assertIn('archive.org did not answer', p.stdout)
         self.assertNotIn('failed:', p.stdout)
         self.assertEqual(3, p.stdout.count('archive.org did not answer'))   # one wait per hang-up
+
+    def test_address_captured_today_is_skipped_not_the_end(self):
+        # same status_ext as the account's daily limit, but only this address
+        fake = self.fake(today={BASE})
+        p = self.submit(fake.url)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual({u: 'recent' if u == BASE else 'success' for u in PAGES}, self.saved())
+        self.assertIn('done: 2 captured, 1 skipped', p.stdout)
+        self.assertNotIn('daily capture limit', p.stdout)
 
     def test_too_many_running_waits_for_one_to_finish(self):
         # archive.org answered, so no "did not answer" and no minutes of backoff
