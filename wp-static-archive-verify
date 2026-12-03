@@ -156,8 +156,13 @@ def text_lines(markup):
     return [l for l in lines if len(l) >= 8 and len(l.split()) >= 2], norm(''.join(p.title))
 
 
+SNAPSHOT_LINK = re.compile(r'\s?<a class="archive-snapshot"[^>]*>.*?</a>', re.S)
+
+
 def page_text(markup):
-    """All visible text of a saved page as one line, and its <title>."""
+    """All visible text of a saved page as one line, and its <title>. The
+    "(archived)" links lib/links.py adds after outbound links are left out."""
+    markup = SNAPSHOT_LINK.sub('', markup)
     p = TextOf()
     p.feed(markup)
     p.close()

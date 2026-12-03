@@ -32,6 +32,7 @@ This file adds the rules for changing the tool itself.
 | `lib/fixup.py` | `--stage restore`: re-renders content whose plugin is gone (via `lib/wp-helper.php`). Default stage: the fix list, then general link repair and the link check; writes most reports. |
 | `lib/modernize.py` | Removes scripts that need WordPress or outside services and replaces them with native HTML/CSS; copies Google Fonts in; adds the photo viewer; adds theme CSS. Runs before link repair. |
 | `lib/viewer.js` | The `<dialog>` photo viewer, saved in each archive as `archive-lightbox.js`. No dependencies. |
+| `lib/links.py` | Checks links to other sites, looks up Wayback Machine snapshots, and keeps, annotates or rewrites the links per `EXTERNAL_LINKS` and the per-host rules. Runs after link repair; writes `external.txt`. |
 | `lib/wp-helper.php` | Run with `wp eval-file`: public URLs, legacy shortcode renders, data for verify. Read-only. |
 | `themes/<slug>.css` | CSS added to every page that loads `themes/<slug>/`. For what modern WordPress styles break in old themes. |
 | `wp-static-archive-verify` | Compares each live archive with its install: pages, text, files, disk. Read-only. |
@@ -63,7 +64,8 @@ in `~/.config/wp-static-archive/`, caches in `~/.cache/wp-static-archive/`.
   sites that the original did not need for its content.
 - **Fail loudly, roll back.** The main script stops on any error (`set -euo
   pipefail`, `die`) and puts the previous nginx files back. Keep it that way.
-- **Bump `VERSION`** (top of `wp-static-archive`, date-based `YYYY.MM.DD`)
+- **Bump `VERSION`** (top of `wp-static-archive`, date-based `YYYY.MM.DD`, with `.N` for a second
+  release on the same day)
   whenever the output changes. Every archived page names the version that
   built it.
 

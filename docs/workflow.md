@@ -50,6 +50,7 @@ to serve that folder):
 | `protected.txt` | Pages that were password-protected and will sit behind basic auth. |
 | `soft404.txt`, `offsite.txt` | Files and pages dropped because the live site answered them with an error page or a redirect elsewhere. |
 | `redirects.tsv` | Old addresses that need an nginx redirect to the page's real address. |
+| `external.txt` | Links to other sites, grouped by host: what each does today and its Wayback snapshot. Hosts marked `DECIDE` need a rule ([external-links.md](external-links.md)). |
 | `wget.log` | The raw mirror log, for when something above makes no sense. |
 
 ## 3. Look at the pages
@@ -132,6 +133,7 @@ by hand: the next build would throw the edit away.
 |---|---|---|
 | A content mistake on this one site | a link to a page that was never published, a misspelled file name, a stray backup folder | the site's fix list, with a `why:` ([fix-lists.md](fix-lists.md)) |
 | Modern WordPress styles breaking an old theme | a blank sidebar, galleries pushed to the left | `themes/<theme-slug>.css` |
+| A link to another site that closed or moved | a school that merged into a university, a blog at a new address | one line per host in `link-hosts.txt` ([external-links.md](external-links.md)) |
 | Something any site could have | a plugin's script that needs WordPress, a kind of broken link the repair misses | the tool itself (`lib/`); see [AGENTS.md](../AGENTS.md) |
 
 Then build again (step 1) and check that the fix worked and nothing else

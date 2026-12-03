@@ -16,6 +16,10 @@ working for years, and serve it with nginx in WordPress's place.
   becomes `.mp4` with `<video>`, jQuery lightboxes become one small native
   `<dialog>` viewer, social widgets become links, Google Fonts are copied in,
   jQuery is dropped where nothing uses it.
+- Checks every link to another site and, if you want, points dead ones at
+  the Wayback Machine snapshot from when the page was written, or adds an
+  "(archived)" link next to them. You decide per host
+  ([docs/external-links.md](docs/external-links.md)).
 - Applies per-site fix lists for one-off content mistakes
   ([docs/fix-lists.md](docs/fix-lists.md)), re-applied on every rebuild.
 - Writes the nginx block, tests and reloads nginx, and checks the live site.
@@ -93,7 +97,9 @@ nginx) and deleting old installs for yourself.
 | `ARCHIVED_BY` | empty | Name in each page's archive note |
 | `TOOL_URL` | empty | Link to this tool in the note |
 | `FIXES_DIR` | `~/.config/wp-static-archive/fixes` | Per-site fix lists |
-| `CACHE_DIR` | `~/.cache/wp-static-archive` | Converted videos and fonts |
+| `CACHE_DIR` | `~/.cache/wp-static-archive` | Converted videos, fonts and link checks |
+| `EXTERNAL_LINKS` | `keep` | Links to other sites: `keep` (report only), `annotate`, `wayback` or `off`; see [docs/external-links.md](docs/external-links.md) |
+| `LINK_HOSTS` | `~/.config/wp-static-archive/link-hosts.txt` | Per-host decisions for those links |
 | `NGINX_DIR` | `/etc/nginx` | Where nginx blocks are written |
 
 ## License
