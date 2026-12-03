@@ -359,7 +359,7 @@ rm -f "$WORK/probe.html"
 (cd "$WP" && wp post list --post_type=any --post_status=publish --fields=ID,url     --format=csv --skip-themes 2>/dev/null) | tail -n +2 | sed 's/,/	/' > "$WORK/idmap.tsv"
 # Publication date per page, so links to other sites can be matched with a
 # Wayback Machine snapshot from when the page was written (step 3e4).
-(cd "$WP" && wp post list --post_type=any --post_status=publish --fields=post_date,url --format=csv --skip-themes 2>/dev/null) | tail -n +2 > "$WORK/dates.csv"
+(cd "$WP" && wp post list --post_type=any --post_status=publish --fields=post_date,post_type,url --format=csv --skip-themes 2>/dev/null) | tail -n +2 > "$WORK/dates.csv"
 
 # 3b. Mirror. wget exits 8 when some URL 404s; that is fine, we report later.
 #     Short links (?p=11) are rejected: if fetched, --convert-links points the
