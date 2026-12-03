@@ -306,12 +306,12 @@ def finished_one():
         waiting_for_finish, hold_until = False, last_finished
 
 
-def report(final=False):
+def report():
     finished = sum(counts.values())
     line = (f'[{time.strftime("%H:%M:%S")}] {finished} of {len(queue)} done: {counts["captured"]} captured, '
             f'{counts["recent"]} skipped (captured within {a.within}), {counts["failed"]} failed; '
             f'{len(pending)} capturing now')
-    if not final and finished >= 3 and finished < len(queue):
+    if finished >= 3 and finished < len(queue):
         left = (time.monotonic() - started) / finished * (len(queue) - finished)
         line += f'; about {int(left // 3600)} h {int(left % 3600 // 60)} min left'
     print(line, flush=True)
@@ -355,7 +355,9 @@ while (i < len(queue) and not stop) or pending:
             break
         code, body = r
         ext, msg = body.get('status_ext', ''), body.get('message', '')
-        if re.search(r'same snapshot|archived within', msg, re.I):
+        # "This URL has been already captured 1 times today" comes with the same
+        # status_ext as the account's daily limit, but only concerns this URL.
+        if re.search(r'same snapshot|archived within|URL has been already captured', msg, re.I):
             state[u] = {'status': 'recent', 't': int(time.time())}
             counts['recent'] += 1
             i += 1
@@ -383,7 +385,6 @@ while (i < len(queue) and not stop) or pending:
         report()
 
 save_state()
-report(final=True)
 print(f'done: {counts["captured"]} captured, {counts["recent"]} skipped (captured within {a.within}), '
       f'{counts["failed"]} failed, {len(queue) - i + len(pending)} not submitted yet'
       + (f' ({stop})' if stop else ''))
