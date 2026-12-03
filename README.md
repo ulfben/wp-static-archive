@@ -26,6 +26,9 @@ working for years, and serve it with nginx in WordPress's place.
   Password-protected pages go behind basic auth.
 - `wp-static-archive-verify` checks every archive against its install: no
   page, text or file lost.
+- `wp-static-archive-submit` asks the Wayback Machine to capture every live
+  archive, so a copy survives your server
+  ([docs/wayback.md](docs/wayback.md)).
 
 ## Requirements
 
@@ -58,7 +61,7 @@ The tool itself, as the user who will run it (not root). `~/bin` is on the
 ```sh
 git clone https://github.com/ulfben/wp-static-archive.git ~/wp-static-archive
 mkdir -p ~/bin ~/.config/wp-static-archive/fixes
-ln -s ~/wp-static-archive/wp-static-archive ~/wp-static-archive/wp-static-archive-verify ~/bin/
+ln -s ~/wp-static-archive/wp-static-archive ~/wp-static-archive/wp-static-archive-verify \n      ~/wp-static-archive/wp-static-archive-submit ~/bin/
 ```
 
 Update with `git -C ~/wp-static-archive pull`.
@@ -69,6 +72,7 @@ Update with `git -C ~/wp-static-archive pull`.
 wp-static-archive https://example.org/2015/ /srv/example.org/public_html/2015
 wp-static-archive --build-only https://example.org/2015/ /srv/example.org/public_html/2015 /tmp/out
 wp-static-archive-verify
+wp-static-archive-submit --dry-run
 ```
 
 Archive one site at a time, and build-only first: [docs/workflow.md](docs/workflow.md)

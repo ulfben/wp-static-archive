@@ -23,6 +23,10 @@ This file adds the rules for changing the tool itself.
   in a fix list, a theme CSS file or the code (see below).
 - **Keep secrets out.** Password-protected pages are archived behind basic
   auth; never put a password in a fix list, a report or a commit.
+- **Submitting to the Wayback Machine is publishing.** Run
+  `wp-static-archive-submit --dry-run` freely; a real run sends the person's
+  pages to a public archive under their account: ask first. Never read,
+  print or copy their archive.org keys.
 
 ## Layout
 
@@ -36,7 +40,8 @@ This file adds the rules for changing the tool itself.
 | `lib/wp-helper.php` | Run with `wp eval-file`: public URLs, legacy shortcode renders, data for verify. Read-only. |
 | `themes/<slug>.css` | CSS added to every page that loads `themes/<slug>/`. For what modern WordPress styles break in old themes. |
 | `wp-static-archive-verify` | Compares each live archive with its install: pages, text, files, disk. Read-only. |
-| `docs/` | `workflow.md` (how to archive a site), `fix-lists.md` (fix list format). |
+| `wp-static-archive-submit` | Submits live archives to the Wayback Machine's Save Page Now with the user's archive.org keys. Only `--dry-run` is read-only. |
+| `docs/` | `workflow.md` (how to archive a site), `fix-lists.md` (fix list format), `external-links.md`, `wayback.md`. |
 
 Site-specific data never goes in this repository: settings and fix lists live
 in `~/.config/wp-static-archive/`, caches in `~/.cache/wp-static-archive/`.
