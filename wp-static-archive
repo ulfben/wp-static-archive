@@ -822,7 +822,10 @@ if [[ -z ${SKIP_LIVE_CHECK:-} ]]; then
     page=$(curl -fsS "$URL" 2>&1) || page=""
     [[ $page == *'Static archive of'* ]] && { live=1; break; }
   done
-  [[ -n $live ]] || die "$URL does not serve the static copy after reload"
+  if [[ -z $live ]]; then
+    got=$(curl -sS -o /dev/null -w '%{http_code} %{content_type} %{size_download} bytes %{redirect_url}' "$URL" 2>&1 || true)
+    die "$URL does not serve the static copy after reload (it answers: $got)"
+  fi
 fi
 DIRTY=0; SWAPPED=0
 [[ -n $PREV ]] && rm -rf "$PREV"

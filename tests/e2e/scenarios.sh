@@ -57,9 +57,12 @@ INSERT INTO ${prefix}redirection_items VALUES
   ('/2015/old-about/', '/2015/about/', 301, 'enabled', 0, 'url', 'url'),
   ('/2015/old-gallery/', '/2015/gallery/', 302, 'enabled', 0, 'url', 'url');
 "
+# Distinct dates: posts created in the same second have the same post_date,
+# and MariaDB may list ties in either order, so a rebuild's listings differed.
 first_post=$(wp post create --post_status=publish --post_title='First Post' \
-  --post_content='The first archive post.' --porcelain)
-wp post create --post_status=publish --post_title='Second Post' --post_content='The second archive post.'
+  --post_date='2015-05-01 10:00:00' --post_content='The first archive post.' --porcelain)
+wp post create --post_status=publish --post_title='Second Post' \
+  --post_date='2015-05-02 10:00:00' --post_content='The second archive post.'
 
 # Generate two local images so the gallery exercises actual media files.
 php -r '
