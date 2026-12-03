@@ -1,0 +1,30 @@
+"""Compare the paths and contents produced by two builds of the fixture."""
+from pathlib import Path
+import re
+import sys
+
+
+def contents(root):
+    for path in sorted(root.rglob('*')):
+        relative = path.relative_to(root)
+        # wget.log contains wall-clock timestamps, transfer timings and rates.
+        # Compare all other reports. Compare directories and file contents only,
+        # since inode numbers and filesystem timestamps depend on when and
+        # where the build ran.
+        if relative == Path('.archive/wget.log'):
+            continue
+        data = path.read_bytes() if path.is_file() else None
+        if data is not None and path.suffix == '.html':
+            # Strip only the build date in the tool's two provenance fields.
+            data = re.sub(rb'(\n     Archived(?: by [^\n]+)? on )\d{4}-\d{2}-\d{2}',
+                          rb'\g<1>DATE', data)
+            data = re.sub(rb'(static archive \(wp-static-archive [^,]+, )\d{4}-\d{2}-\d{2}',
+                          rb'\g<1>DATE', data)
+        yield relative, data
+
+
+first, second = [dict(contents(Path(arg))) for arg in sys.argv[1:]]
+changes = [str(path) for path in sorted(first.keys() | second.keys())
+           if path not in first or path not in second or first[path] != second[path]]
+if changes:
+    sys.exit('Rebuild changed archive entries:\n' + '\n'.join(changes))

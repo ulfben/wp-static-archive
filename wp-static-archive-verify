@@ -234,12 +234,19 @@ def refs(markup):
         for part in html.unescape(m.group(1) or m.group(2) or '').split(','):
             if part.strip():
                 out.add(part.strip().split()[0])
-    text = markup
+    # Attributes preserve the complete URL (including spaces). Scanning them
+    # again would also report the substring ending at the first space. Scan
+    # non-URL attribute values separately for embeds such as flashvars.
+    embedded = [r for r in out if not re.match(r'^\s*(?:https?:)?//', r, re.I)]
+    text = SRCSET.sub(' ', REF_ATTR.sub(' ', markup)) + '\n' + '\n'.join(embedded)
     for _ in range(3):          # player.php?file=https%3A%2F%2F...
         for m in ABS_URL.finditer(text):
             out.add(html.unescape(m.group(0)).rstrip('.,;'))
-        new = urllib.parse.unquote(text)
-        if new == text:
+        # Decode URLs that have not yet been extracted. Decoding an already
+        # extracted URL would turn %20 into a delimiter on the next pass.
+        unmatched = ABS_URL.sub(' ', text)
+        new = urllib.parse.unquote(unmatched)
+        if new == unmatched:
             break
         text = new
     for r in list(out):         # a video inside a player's query string
@@ -248,6 +255,13 @@ def refs(markup):
             if re.match(r'(?:https?:)?//', v):
                 out.add(v)
     return {r.strip() for r in out if r.strip()}
+
+# Match the bare references repaired by lib/fixup.py. Explicit relative paths
+# (./example.org, uploads/example.org) are still checked as local files.
+BARE_EMAIL = re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}', re.I)
+BARE_DOMAIN = re.compile(
+    r'(?:[a-z0-9-]+\.)+(?:se|com|org|net|nu|eu|uk|de|fi|no|dk|is|io|tv|me|info|biz|edu|gov|int|jp|fr|nl|ca|us|au)'
+    r'(?=[/?#]|$)', re.I)
 
 
 # ------------------------------------------------------------------ one archive
@@ -417,7 +431,7 @@ class Site:
         self.check_cross(cross)
 
     def check_ref(self, ref, base, label, cross):
-        if ref.startswith(('mailto:', 'javascript:', 'data:', 'tel:', '#')):
+        if ref.lower().startswith(('mailto:', 'javascript:', 'data:', 'tel:', '#')) or BARE_EMAIL.fullmatch(ref):
             return
         url = urllib.parse.urljoin(base, ref)
         s = urllib.parse.urlsplit(url)
@@ -428,11 +442,17 @@ class Site:
             return              # pages: the build's link check covers them
         r = self.rel_of(url)
         if r is None:
+            if BARE_DOMAIN.match(ref):
+                return
             host = (s.hostname or '').lower().removeprefix('www.')
             if host in self.ours:
                 cross.setdefault(urllib.parse.urlunsplit(('https', s.netloc, s.path, s.query, '')), label)
             return
         rel = urllib.parse.unquote(r[0])
+        # A domain-like name can also be a local file. Keep verifying it if
+        # either tree contains it, so a dropped file still reports FILE LOST.
+        if BARE_DOMAIN.match(ref) and not any(find_file(root, rel)[0] for root in (self.root, self.wp)):
+            return
         if ext == 'swf' and rel.startswith('wp-content/plugins/'):
             self.count('Flash players replaced')     # a plugin's player; the archive uses <video>
             return
