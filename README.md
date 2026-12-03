@@ -1,5 +1,8 @@
 # wp-static-archive
 
+[![tests](https://github.com/ulfben/wp-static-archive/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/ulfben/wp-static-archive/actions/workflows/tests.yml)
+[![end-to-end](https://github.com/ulfben/wp-static-archive/actions/workflows/e2e.yml/badge.svg?branch=main)](https://github.com/ulfben/wp-static-archive/actions/workflows/e2e.yml)
+
 Turn a WordPress site you no longer edit into a static HTML archive that keeps
 working for years, and serve it with nginx in WordPress's place.
 
