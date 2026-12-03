@@ -23,6 +23,14 @@ def rejected(url, permalinks='pretty'):
     return re.search(PATTERN.replace('$REJECT_QUERY', QUERIES[permalinks]), url) is not None
 
 
+class Mirror(unittest.TestCase):
+    def test_mirror_takes_no_cookies(self):
+        # A theme's style switcher set a cookie on ?color=..., so pages crawled
+        # after it were saved in that style, others in the default (2026-12-03).
+        mirror = re.search(r'wget --mirror\b.*?-i urls\.txt', SCRIPT, re.S).group(0)
+        self.assertIn('--no-cookies', mirror)
+
+
 class Reject(unittest.TestCase):
     def test_email_without_mailto_is_not_a_folder(self):
         # A bare e-mail address in an href resolved to /2008/info@example.org/,
