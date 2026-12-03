@@ -1,0 +1,57 @@
+"""Offline regression checks for references in WordPress-rendered content."""
+from pathlib import Path
+import runpy
+import tempfile
+import unittest
+
+
+VERIFY = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'wp-static-archive-verify'))
+
+
+class VerifyReferences(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.wp = Path(directory.name) / 'wp'
+        self.archive = Path(directory.name) / 'archive'
+        self.wp.mkdir()
+        self.archive.mkdir()
+        self.site = VERIFY['Site']('example.org', '/2015/', self.wp, self.archive,
+                                   [('example.org', '/2015/', self.wp, self.archive)])
+        self.base = 'https://example.org/2015/'
+
+    def check_references(self, markup):
+        cross = {}
+        for ref in VERIFY['refs'](markup):
+            self.site.check_ref(ref, self.base, 'fixture page', cross)
+        self.assertEqual(cross, {})
+
+    def test_bare_email_is_not_a_file(self):
+        self.check_references('<a href="contact@example.org">E-mail the team</a>')
+        self.assertEqual(self.site.counts, {})
+
+    def test_bare_domain_is_not_a_file(self):
+        self.check_references('<a href="example.net">Visit our other site</a>')
+        self.assertEqual(self.site.counts, {})
+
+    def test_existing_domain_like_file_is_still_checked(self):
+        (self.wp / 'example.net').touch()
+        self.check_references('<a href="example.net">Download</a>')
+        self.assertEqual(self.site.counts.get('files lost'), 1)
+
+    def test_url_with_spaces_does_not_add_a_truncated_reference(self):
+        # The truncated path exists in WordPress, so the bogus reference
+        # would report FILE LOST even though the linked PDF survived.
+        (self.wp / 'talk.v1').touch()
+        (self.archive / 'talk.v1 slides.pdf').touch()
+        for name in ('talk.v1 slides.pdf', 'talk.v1%20slides.pdf'):
+            with self.subTest(name=name):
+                self.site.counts.clear()
+                self.check_references(f'<a href="{self.base}{name}">Slides</a>')
+                self.assertEqual(self.site.counts, {'files referenced': 1})
+
+    def test_embedded_flash_reference_is_still_checked(self):
+        (self.wp / 'talk.flv').touch()
+        self.check_references(
+            '<param name="flashvars" value="file=https%3A%2F%2Fexample.org%2F2015%2Ftalk.flv">')
+        self.assertEqual(self.site.counts.get('files lost'), 1)
