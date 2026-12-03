@@ -240,12 +240,19 @@ def call(url, data=None):
         return 0, {'message': str(e) or type(e).__name__}
 
 
+def session_limit(body):
+    """Save Page Now's "the account already has its most captures running"."""
+    return 'session-limit' in body.get('status_ext', '') or \
+        re.search(r'limit of active Save Page Now sessions', body.get('message', ''), re.I) is not None
+
+
 def call_patiently(url, data=None):
     """call(), repeated after a wait while archive.org does not answer, is
-    overloaded (5xx) or asks us to slow down (429). None if it never recovers."""
+    overloaded (5xx) or asks us to slow down (429). None if it never recovers.
+    A 429 for too many running captures is returned: the caller waits for one."""
     for wait in BACKOFF + [None]:
         code, body = call(url, data)
-        if code and code != 429 and code < 500:
+        if code and (code < 500 and code != 429 or session_limit(body)):
             return code, body
         if wait is None:
             return None
@@ -283,6 +290,20 @@ stop = None
 started = time.monotonic()
 last_report = 0.0
 i = 0
+# archive.org still counts a capture as running for a little while after it
+# reports it finished. Once it has said "too many running", the next submission
+# waits until a capture finishes (or HOLD passes, for captures this run does
+# not know about, such as a stopped run's) and then SETTLE more seconds.
+HOLD, SETTLE = 120 * SCALE, 20 * SCALE
+hold_until, waiting_for_finish, settle, last_finished = 0.0, False, 0.0, 0.0
+limit_hits = 0
+
+
+def finished_one():
+    global hold_until, waiting_for_finish, last_finished
+    last_finished = time.monotonic()
+    if waiting_for_finish:
+        waiting_for_finish, hold_until = False, last_finished
 
 
 def report(final=False):
@@ -319,10 +340,13 @@ while (i < len(queue) and not stop) or pending:
             del pending[job]
             state[u] = {'status': 'success', 'ts': s.get('timestamp'), 't': int(time.time())}
             counts['captured'] += 1
+            finished_one()
         else:
             del pending[job]
             fail(u, s.get('status_ext') or s.get('message') or '?')
-    elif i < len(queue) and not stop and len(pending) < slots:
+            finished_one()
+    elif i < len(queue) and not stop and len(pending) < slots \
+            and now >= hold_until and now - last_finished >= settle:
         u = queue[i]
         r = call_patiently(SAVE, {'url': u, 'if_not_archived_within': a.within, 'skip_first_archive': '1',
                                   'delay_wb_availability': '1'})
@@ -340,10 +364,14 @@ while (i < len(queue) and not stop) or pending:
             i += 1
         elif 'daily' in ext or 'daily' in msg:
             stop = 'the account reached its daily capture limit; run the same command again tomorrow'
-        elif 'session-limit' in ext or 'concurrent' in msg.lower() or 'too-many' in ext:
-            # more captures running than the account allows: wait for one to finish
-            slots = max(1, len(pending))
-            time.sleep(POLL)
+        elif session_limit(body):
+            # archive.org counts more captures running than we do: wait for one
+            # to finish, and from now on leave a little room after each one
+            limit_hits += 1
+            waiting_for_finish, settle = bool(pending), SETTLE
+            hold_until = time.monotonic() + (HOLD * 10 if pending else HOLD)
+            print(f'[{time.strftime("%H:%M:%S")}] archive.org: {slots} captures already running; '
+                  'waiting for one to finish', flush=True)
         else:
             fail(u, ext or msg or f'HTTP {code}')
             i += 1
@@ -359,6 +387,9 @@ report(final=True)
 print(f'done: {counts["captured"]} captured, {counts["recent"]} skipped (captured within {a.within}), '
       f'{counts["failed"]} failed, {len(queue) - i + len(pending)} not submitted yet'
       + (f' ({stop})' if stop else ''))
+if limit_hits:
+    print(f'archive.org said {limit_hits} times that {slots} captures were already running; '
+          'the run waited for one to finish each time.')
 if counts['failed']:
     print(f'Failed addresses are kept in {STATE} and tried again on the next run.')
 print('New captures show up in the Wayback Machine within about a day.')
