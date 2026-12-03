@@ -45,9 +45,21 @@ The same names in the environment work too, as does the `[s3]` section of the
 ## Time and limits
 
 Save Page Now runs a few captures at a time per account, each taking from
-seconds to a minute or two, so a few thousand addresses take hours. Run it in
-`screen` or `tmux`. It checks the account's free capture slots before each
-submission and stops cleanly at the daily limit; run it again the next day.
+seconds to a minute or two, so a few thousand addresses take most of a day.
+Run it in `screen` or `tmux`. It prints progress once a minute, with an
+estimate of the time left, and stops cleanly at the daily limit; run it again
+the next day.
+
+archive.org refuses connections from an address that sends it too many
+requests: for a few minutes at first, longer if it goes on. So every request,
+submissions and status checks alike, keeps to one pace of 10 a minute. If
+archive.org stops answering anyway, the tool says so, waits and tries the same
+request again (1, 2, 5, 10, 15, then 30 minutes), and gives up after that with
+a non-zero exit. Addresses are only marked failed when Save Page Now itself
+reports that it could not capture them.
+
+The `account:` line counts the captures made today with your keys by
+anything, not only this tool.
 
 It keeps a record in `~/.local/state/wp-static-archive/submitted.json`, so it
 can be stopped with Ctrl-C and started again: what was captured is skipped.

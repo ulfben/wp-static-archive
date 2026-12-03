@@ -23,12 +23,17 @@ again: what was captured is skipped, and Save Page Now itself skips anything
 captured within --within (default 30 days). It stops cleanly when the
 account's daily capture limit is reached; run it again the next day.
 
+archive.org refuses connections from an address that sends too many requests,
+so all requests keep to one pace (10 a minute). When archive.org does not
+answer, the tool waits and tries the same request again, longer each time, and
+stops after about an hour without an answer; nothing is marked failed for it.
+
 Keys: WAYBACK_ACCESS_KEY and WAYBACK_SECRET_KEY, from the environment, from
 ~/.config/wp-static-archive/wayback-keys (two NAME=value lines; keep it
 private: chmod 600), or from the internetarchive tool's ia.ini. Get them at
 https://archive.org/account/s3.php. They are never printed.
 """
-import argparse, configparser, glob, html, json, os, re, sys, time
+import argparse, configparser, glob, html, http.client, json, os, re, sys, time
 import urllib.error, urllib.parse, urllib.request
 
 ap = argparse.ArgumentParser(description='Submit static archives to the Wayback Machine.')
@@ -45,7 +50,7 @@ CONFIG = os.environ.get('WP_STATIC_ARCHIVE_CONFIG') or os.path.join(
 STATE = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),
                      'wp-static-archive', 'submitted.json')
 UA = 'wp-static-archive-submit'
-SAVE = 'https://web.archive.org/save'
+SAVE = os.environ.get('WAYBACK_SAVE_URL') or 'https://web.archive.org/save'   # tests use a fake
 FILE_EXT = re.compile(r'\.(jpe?g|png|gif|webp|svg|mp4|webm|mp3|ogg|pdf|zip|pptx?|docx?|xlsx?|odt|txt)$', re.I)
 
 
@@ -167,6 +172,8 @@ if a.dry_run:
     if len(queue) > len(show):
         print(f'  ... and {len(queue) - len(show)} more (--list shows all)')
     sys.exit(0)
+if not queue:
+    sys.exit(0)
 
 
 # ------------------------------------------------------------------ keys
@@ -197,7 +204,25 @@ def keys():
 AUTH = keys()
 
 
+
+# archive.org blocks an address that sends it too many requests, for a few
+# minutes at first and longer if it goes on: new connections are refused. So
+# every request (submissions and status checks alike) keeps to one pace, well
+# under the limit of about 15 a minute, and a refused connection or a timeout
+# means "wait and try the same request again", never "this page failed".
+SCALE = float(os.environ.get('WSA_SUBMIT_TIME_SCALE') or 1)   # tests run the clock faster
+PACE = 6 * SCALE                  # seconds between requests: 10 a minute
+POLL = 30 * SCALE                 # how often to ask about one running capture
+BACKOFF = [60, 120, 300, 600, 900, 1800]   # waits after archive.org stops answering
+REPORT = 60 * SCALE               # seconds between progress lines
+last_request = 0.0
+
+
 def call(url, data=None):
+    """One request. (HTTP status, JSON body); status 0 when no answer came."""
+    global last_request
+    time.sleep(max(0.0, last_request + PACE - time.monotonic()))
+    last_request = time.monotonic()
     req = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode() if data else None,
                                  headers={'Authorization': AUTH, 'Accept': 'application/json', 'User-Agent': UA})
     try:
@@ -209,84 +234,133 @@ def call(url, data=None):
         except ValueError:
             body = {}
         return e.code, body
-    except (urllib.error.URLError, TimeoutError, ValueError) as e:
-        return 0, {'message': str(e)}
+    except urllib.error.URLError as e:
+        return 0, {'message': str(e.reason)}
+    except (OSError, http.client.HTTPException, ValueError) as e:   # reset, cut off, not JSON
+        return 0, {'message': str(e) or type(e).__name__}
+
+
+def call_patiently(url, data=None):
+    """call(), repeated after a wait while archive.org does not answer, is
+    overloaded (5xx) or asks us to slow down (429). None if it never recovers."""
+    for wait in BACKOFF + [None]:
+        code, body = call(url, data)
+        if code and code != 429 and code < 500:
+            return code, body
+        if wait is None:
+            return None
+        why = body.get('message') or f'HTTP {code}'
+        print(f'[{time.strftime("%H:%M:%S")}] archive.org did not answer ({why}); '
+              f'waiting {wait // 60} min, then trying again', flush=True)
+        time.sleep(wait * SCALE)
 
 
 def save_state():
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     tmp = STATE + '.tmp'
-    json.dump(state, open(tmp, 'w', encoding='utf-8'), indent=0)
+    with open(tmp, 'w', encoding='utf-8') as fh:
+        json.dump(state, fh, indent=0)
     os.replace(tmp, STATE)
 
 
+GAVE_UP = 'archive.org stopped answering for over an hour; run the same command again later'
+
 # ------------------------------------------------------------------ submit
-code, user = call(SAVE + '/status/user')
+r = call_patiently(SAVE + '/status/user')
+if r is None:
+    sys.exit(GAVE_UP)
+code, user = r
 if code == 401 or code == 403:
     sys.exit('archive.org refused the keys (check them at https://archive.org/account/s3.php)')
-print(f'account: {user.get("daily_captures", "?")} of {user.get("daily_captures_limit", "?")} '
-      f'daily captures used, {user.get("available", "?")} capture slots free')
+slots = max(1, int(user.get('available') or 1))
+print(f'account: {user.get("daily_captures", "?")} of {user.get("daily_captures_limit", "?")} captures '
+      f'used today (by anything using these keys); {slots} can run at a time')
+print(f'progress is printed every {round(REPORT / 60) or 1} min; stopping and running again is safe', flush=True)
 
-pending = {}                                  # job id -> url
+pending = {}                                  # job id -> [url, when last asked]
 counts = {'captured': 0, 'recent': 0, 'failed': 0}
 stop = None
+started = time.monotonic()
+last_report = 0.0
+i = 0
 
 
-def poll():
-    for job, u in list(pending.items()):
-        code, s = call(f'{SAVE}/status/{job}')
-        st = s.get('status')
-        if st == 'pending':
-            continue
-        del pending[job]
-        if st == 'success':
+def report(final=False):
+    finished = sum(counts.values())
+    line = (f'[{time.strftime("%H:%M:%S")}] {finished} of {len(queue)} done: {counts["captured"]} captured, '
+            f'{counts["recent"]} skipped (captured within {a.within}), {counts["failed"]} failed; '
+            f'{len(pending)} capturing now')
+    if not final and finished >= 3 and finished < len(queue):
+        left = (time.monotonic() - started) / finished * (len(queue) - finished)
+        line += f'; about {int(left // 3600)} h {int(left % 3600 // 60)} min left'
+    print(line, flush=True)
+
+
+def fail(u, why):
+    state[u] = {'status': 'error', 'why': why, 't': int(time.time())}
+    counts['failed'] += 1
+    print(f'  failed: {u} ({why})', flush=True)
+
+
+while (i < len(queue) and not stop) or pending:
+    now = time.monotonic()
+    due = [job for job, (u, asked) in pending.items() if now - asked >= POLL]
+    if due:                                   # ask about the capture asked about longest ago
+        job = min(due, key=lambda j: pending[j][1])
+        r = call_patiently(f'{SAVE}/status/{job}')
+        if r is None:
+            stop = GAVE_UP
+            break
+        s = r[1]
+        u = pending[job][0]
+        if s.get('status') == 'pending':
+            pending[job][1] = time.monotonic()
+        elif s.get('status') == 'success':
+            del pending[job]
             state[u] = {'status': 'success', 'ts': s.get('timestamp'), 't': int(time.time())}
             counts['captured'] += 1
         else:
-            state[u] = {'status': 'error', 'why': s.get('status_ext') or s.get('message', '?'), 't': int(time.time())}
-            counts['failed'] += 1
-            print(f'  failed: {u} ({state[u]["why"]})', file=sys.stderr)
-
-
-i = 0
-last_report = time.time()
-while i < len(queue) or pending:
-    if stop and not pending:
-        break
-    if i < len(queue) and not stop:
-        code, user = call(SAVE + '/status/user')
-        free = user.get('available', 1) if code == 200 else 0
-        if free > 0:
-            u = queue[i]
-            code, r = call(SAVE, {'url': u, 'if_not_archived_within': a.within, 'skip_first_archive': '1',
+            del pending[job]
+            fail(u, s.get('status_ext') or s.get('message') or '?')
+    elif i < len(queue) and not stop and len(pending) < slots:
+        u = queue[i]
+        r = call_patiently(SAVE, {'url': u, 'if_not_archived_within': a.within, 'skip_first_archive': '1',
                                   'delay_wb_availability': '1'})
-            ext, msg = r.get('status_ext', ''), r.get('message', '')
-            if re.search(r'same snapshot|archived within', msg, re.I):
-                state[u] = {'status': 'recent', 't': int(time.time())}
-                counts['recent'] += 1
-                i += 1
-            elif r.get('job_id'):
-                pending[r['job_id']] = u
-                i += 1
-            elif 'daily' in ext or 'daily' in msg:
-                stop = 'the account reached its daily capture limit; run again tomorrow'
-            elif code == 429 or 'too-many' in ext:
-                time.sleep(30)
-            else:
-                state[u] = {'status': 'error', 'why': ext or r.get('message', f'HTTP {code}'), 't': int(time.time())}
-                counts['failed'] += 1
-                print(f'  failed: {u} ({state[u]["why"]})', file=sys.stderr)
-                i += 1
-            continue
-    time.sleep(5)
-    poll()
+        if r is None:
+            stop = GAVE_UP
+            break
+        code, body = r
+        ext, msg = body.get('status_ext', ''), body.get('message', '')
+        if re.search(r'same snapshot|archived within', msg, re.I):
+            state[u] = {'status': 'recent', 't': int(time.time())}
+            counts['recent'] += 1
+            i += 1
+        elif body.get('job_id'):
+            pending[body['job_id']] = [u, time.monotonic()]
+            i += 1
+        elif 'daily' in ext or 'daily' in msg:
+            stop = 'the account reached its daily capture limit; run the same command again tomorrow'
+        elif 'session-limit' in ext or 'concurrent' in msg.lower() or 'too-many' in ext:
+            # more captures running than the account allows: wait for one to finish
+            slots = max(1, len(pending))
+            time.sleep(POLL)
+        else:
+            fail(u, ext or msg or f'HTTP {code}')
+            i += 1
+    else:
+        time.sleep(min(PACE, POLL))           # captures running, nothing to ask yet
     save_state()
-    if time.time() - last_report > 60:
-        last_report = time.time()
-        print(f'[{time.strftime("%H:%M:%S")}] {i} of {len(queue)} submitted, {len(pending)} in progress, '
-              f'{counts["captured"]} captured, {counts["recent"]} captured recently already, {counts["failed"]} failed')
+    if time.monotonic() - last_report >= REPORT:
+        last_report = time.monotonic()
+        report()
+
 save_state()
-print(f'done: {counts["captured"]} captured, {counts["recent"]} captured recently already, '
-      f'{counts["failed"]} failed, {len(queue) - i} not submitted'
+report(final=True)
+print(f'done: {counts["captured"]} captured, {counts["recent"]} skipped (captured within {a.within}), '
+      f'{counts["failed"]} failed, {len(queue) - i + len(pending)} not submitted yet'
       + (f' ({stop})' if stop else ''))
+if counts['failed']:
+    print(f'Failed addresses are kept in {STATE} and tried again on the next run.')
 print('New captures show up in the Wayback Machine within about a day.')
+if stop == GAVE_UP:
+    sys.exit(1)

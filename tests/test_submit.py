@@ -1,11 +1,13 @@
-"""wp-static-archive-submit: which addresses it would send, without sending any.
+"""wp-static-archive-submit: which addresses it would send, and how it sends
+them to a fake Save Page Now on this machine (never to archive.org).
 
 The archive in tests/fixtures/submit/static/2010 is served by the nginx block
 in static-archive-site.example.conf.in, which has the same shape as the ones
 wp-static-archive writes. Settings, keys and state are kept in a temporary
 home, so the person's own never take part.
 """
-import json, os, shutil, subprocess, sys, tempfile, unittest
+import http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading, unittest
+import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIX = os.path.join(ROOT, 'tests', 'fixtures', 'submit')
@@ -22,7 +24,7 @@ def slurp(f):
         return fh.read()
 
 
-class Submit(unittest.TestCase):
+class Home(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix='wsa-submit-')
         snippets = os.path.join(self.home, 'nginx', 'snippets')
@@ -44,6 +46,8 @@ class Submit(unittest.TestCase):
         return subprocess.run([sys.executable, SUBMIT, *args], capture_output=True, text=True,
                               encoding='utf-8', env=self.env, timeout=60)
 
+
+class Submit(Home):
     def listed(self, *args):
         p = self.run_submit('--dry-run', '--list', *args)
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -90,6 +94,118 @@ class Submit(unittest.TestCase):
         p = self.run_submit('--dry-run')
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertNotIn('SENTINEL', p.stdout + p.stderr)
+
+
+class FakeSavePageNow:
+    """Save Page Now on 127.0.0.1. `hang_up` requests are answered by closing the
+    connection, as archive.org does to an address it has blocked; `fails` are
+    addresses it cannot capture."""
+
+    def __init__(self, hang_up=0, fails=()):
+        self.requests, self.hang_up, self.fails, self.jobs = [], hang_up, set(fails), {}
+        fake = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def answer(self, body):
+                data = json.dumps(body).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json')
+                self.send_header('Content-Length', str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def hung_up(self):
+                fake.requests.append(self.command + ' ' + self.path)
+                if fake.hang_up:
+                    fake.hang_up -= 1
+                    self.close_connection = True
+                    return True
+                return False
+
+            def do_GET(self):
+                if self.hung_up():
+                    return
+                if self.path == '/save/status/user':
+                    self.answer({'available': 2, 'daily_captures': 5, 'daily_captures_limit': 100})
+                else:
+                    u = fake.jobs[self.path.rsplit('/', 1)[1]]
+                    self.answer({'status': 'error', 'status_ext': 'error:not-found'} if u in fake.fails
+                                else {'status': 'success', 'timestamp': '20261203000000'})
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers['Content-Length'])).decode()
+                if self.hung_up():
+                    return
+                job = f'job{len(fake.jobs)}'
+                fake.jobs[job] = dict(urllib.parse.parse_qsl(body))['url']
+                self.answer({'job_id': job})
+
+            def log_message(self, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        self.url = f'http://127.0.0.1:{self.server.server_port}/save'
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class Sending(Home):
+    """The submission loop, with the clock run 1000 times faster."""
+
+    def submit(self, url):
+        self.env.update(WAYBACK_SAVE_URL=url, WSA_SUBMIT_TIME_SCALE='0.001',
+                        WAYBACK_ACCESS_KEY='access', WAYBACK_SECRET_KEY='secret')
+        return self.run_submit()
+
+    def saved(self):
+        with open(self.state, encoding='utf-8') as fh:
+            return {u: s['status'] for u, s in json.load(fh).items()}
+
+    def fake(self, **kw):
+        fake = FakeSavePageNow(**kw)
+        self.addCleanup(fake.close)
+        return fake
+
+    def test_captures_every_page(self):
+        fake = self.fake(fails={BASE + 'news/'})
+        p = self.submit(fake.url)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual({u: 'error' if u == BASE + 'news/' else 'success' for u in PAGES}, self.saved())
+        self.assertIn('done: 2 captured, 0 skipped (captured within 30d), 1 failed, 0 not submitted yet', p.stdout)
+        self.assertIn('failed: ' + BASE + 'news/ (error:not-found)', p.stdout)
+        # one look at the account, not one before every submission
+        self.assertEqual(1, fake.requests.count('GET /save/status/user'))
+
+    def test_hang_ups_are_waited_out_not_failures(self):
+        # archive.org blocking us: the first requests get no answer at all
+        fake = self.fake(hang_up=3)
+        p = self.submit(fake.url)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual({u: 'success' for u in PAGES}, self.saved())
+        self.assertIn('archive.org did not answer', p.stdout)
+        self.assertNotIn('failed:', p.stdout)
+        self.assertEqual(3, p.stdout.count('archive.org did not answer'))   # one wait per hang-up
+
+    def test_gives_up_when_archive_org_never_answers(self):
+        with socket.socket() as s:                     # a port nothing listens on
+            s.bind(('127.0.0.1', 0))
+            port = s.getsockname()[1]
+        p = self.submit(f'http://127.0.0.1:{port}/save')
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('stopped answering', p.stderr)
+        self.assertFalse(os.path.exists(self.state))   # nothing marked failed
+
+    def test_second_run_sends_nothing(self):
+        fake = self.fake()
+        self.assertEqual(self.submit(fake.url).returncode, 0)
+        sent = len(fake.requests)
+        again = self.run_submit()
+        self.assertEqual(again.returncode, 0, again.stderr)
+        self.assertIn('0 to submit (3 already captured', again.stdout)
+        self.assertEqual(sent, len(fake.requests))
 
 
 if __name__ == '__main__':
