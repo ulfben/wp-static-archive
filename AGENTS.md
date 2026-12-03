@@ -83,6 +83,14 @@ whole builds. A bug fix comes with a test or fixture that fails without it.
 When a change alters the output on purpose, regenerate the expected pages
 (`UPDATE_EXPECTED=1`, see the test's docstring) and check the diff.
 
+For changes to the full pipeline, run `tests/e2e/run.sh` with Docker Compose.
+The separate end-to-end workflow runs the same command on pull requests. It
+runs WordPress at `http://example.org/2015/` with PHP-FPM, MariaDB and nginx
+inside an isolated Compose network, goes live, and runs verify. It checks
+protected-page authentication, the pre-mirror routing probe, rollback after
+the directory swap, and crawl termination with plain permalinks. The runner
+removes its containers, volumes and locally built image when it exits.
+
 Then on real archives, safely:
 
 1. Make a throwaway copy of a built archive with hard links (`cp -al archive
