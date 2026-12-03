@@ -250,14 +250,14 @@ PHP_PASS=$(grep -hoE '^\s*fastcgi_pass\s+[^;]+' "${CONFS[@]}" | awk '{print $2}'
 # pretty permalinks the same query forms are only short links and are skipped.
 PERMA=$(cd "$WP" && wp option get permalink_structure --skip-plugins --skip-themes 2>/dev/null || true)
 if [[ -z $PERMA ]]; then
-  REJECT_QUERY='[?&](replytocom|share)='
+  REJECT_QUERY='[?&](replytocom|share|color)='
   QUERY_RULE="
     # Plain permalinks: /path/?page_id=5 was saved as index.html@page_id=5.html
     location = $URLPATH {
         try_files ${URLPATH}index.html@\$args.html ${URLPATH}index.html =404;
     }"
 else
-  REJECT_QUERY='[?&](p|page_id|attachment_id|replytocom|share)='
+  REJECT_QUERY='[?&](p|page_id|attachment_id|replytocom|share|color)='
   QUERY_RULE=""
 fi
 
@@ -370,19 +370,28 @@ rm -f "$WORK/probe.html"
 #     wget takes them for relative paths, and a site that answers any path
 #     with a page (plain permalinks do) repeats the same link one level
 #     deeper each time, without end. A real file never has a folder under an
-#     "@" segment, so reject those (retina images like logo@2x.png still pass).
-#     fixup.py turns the addresses into mailto: links after the mirror.
+#     "@" segment, so reject those. The address without a slash goes too:
+#     WordPress redirects it to the slashed one, and wget does not check
+#     redirect targets against the pattern. It is told from retina images
+#     (logo@2x.png) by the letter after the "@". fixup.py turns the addresses
+#     into mailto: links after the mirror.
+#     Likewise web addresses linked without http:// (href="www.example.se/x"):
+#     a path segment starting with "www." is never a page of the site, and
+#     WordPress redirected one to an unrelated page, saved under that path.
+#     fixup.py adds the missing http:// after the mirror.
 #     No cookies: every page is saved as a first-time visitor saw it. With
 #     wget's default cookie jar, a theme's style switcher (?color=light sets
 #     a cookie that styles every later page) gave each page whichever style
-#     the crawl last passed through. Password-protected pages are fetched
-#     below with their own cookie jar.
+#     the crawl last passed through. The ?color= links themselves are
+#     rejected: each is the same page in another style, and the archive
+#     keeps one. Password-protected pages are fetched below with their own
+#     cookie jar.
 log "mirroring"
 rc=0
 (cd "$WORK" && wget --mirror --no-parent --page-requisites --convert-links \
     --adjust-extension --restrict-file-names=windows -e robots=off -nH \
     --no-cookies --no-verbose --user-agent="$USER_AGENT" \
-    --reject-regex "(/wp-json|xmlrpc\.php|/feed/|/feed\$|wp-login\.php|/wp-admin|$REJECT_QUERY|/trackback/?\$|/embed/?\$|\{\{|%7[Bb]%7[Bb]|%60%60|@[^/?]*/)" \
+    --reject-regex "(/wp-json|xmlrpc\.php|/feed/|/feed\$|wp-login\.php|/wp-admin|$REJECT_QUERY|/trackback/?\$|/embed/?\$|\{\{|%7[Bb]%7[Bb]|%60%60|@[^/?]*/|@[A-Za-z][-A-Za-z0-9.]*\.[A-Za-z]{2,}\$|[^/:]/www\.[^/?]+\.[A-Za-z]{2,}(/|\$))" \
     -o wget.log -i urls.txt) || rc=$?
 [[ $rc -eq 0 || $rc -eq 8 ]] || die "wget failed with exit $rc (see $WORK/wget.log)"
 [[ -f $SITE/index.html ]] || die "mirror has no index.html"
@@ -716,7 +725,7 @@ NOTFOUND=$(grep -c ' ERROR 404' "$WORK/wget.log" || true)
 # 3h. Move into place, keeping the previous copy until the new one is live.
 if [[ -e $OUT ]]; then PREV="$OUT.prev-$(date +%Y%m%d-%H%M%S)"; mv "$OUT" "$PREV"; SWAPPED=1; fi
 mkdir -p "$SITE/.archive"
-cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected.txt,redirects.tsv,videos.txt,restored.txt,fixes.txt,sitefixes.txt,modernize.txt,external.txt,unpublished.txt,urls.txt} "$SITE/.archive/" 2>/dev/null || true
+cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected.txt,redirects.tsv,videos.txt,restored.txt,fixes.txt,sitefixes.txt,rotation.txt,modernize.txt,external.txt,unpublished.txt,urls.txt} "$SITE/.archive/" 2>/dev/null || true
 [[ -f $FIXES_FILE ]] && cp "$FIXES_FILE" "$SITE/.archive/fix-list.txt"
 mv "$SITE" "$OUT"
 # Hard-linked files share permissions with the live install, so leave those alone.
@@ -735,6 +744,7 @@ report() {
   echo "  soft 404s dropped:    $SOFT404   (files missing on the live site; .archive/soft404.txt)"
   echo "  off-site pages dropped: $OFFSITE   (broken links the live site redirected elsewhere; .archive/offsite.txt)"
   echo "  links repaired:       $FIXES   (.archive/fixes.txt)"
+  echo "  photo rotation fixed: ${ROTATED:-0}   (EXIF flag browsers ignored before 2020; .archive/rotation.txt)"
   echo "  scripts modernized:   ${MODERNIZED:-0} files   (.archive/modernize.txt)"
   [[ $EXTERNAL_LINKS == off ]] ||
   echo "  links to other sites: ${EXT_LINKS:-0} to ${EXT_HOSTS:-0} hosts, ${EXT_BAD:-0} dead/parked/moved, ${EXT_UNDECIDED:-0} hosts undecided; ${EXT_ANNOTATED:-0} archived copies added, ${EXT_WAYBACK:-0} pointed at the Wayback Machine, ${EXT_REWRITTEN:-0} moved to a new address, ${EXT_PENDING:-0} snapshot lookups pending   (.archive/external.txt)"
@@ -812,7 +822,10 @@ if [[ -z ${SKIP_LIVE_CHECK:-} ]]; then
     page=$(curl -fsS "$URL" 2>&1) || page=""
     [[ $page == *'Static archive of'* ]] && { live=1; break; }
   done
-  [[ -n $live ]] || die "$URL does not serve the static copy after reload"
+  if [[ -z $live ]]; then
+    got=$(curl -sS -o /dev/null -w '%{http_code} %{content_type} %{size_download} bytes %{redirect_url}' "$URL" 2>&1 || true)
+    die "$URL does not serve the static copy after reload (it answers: $got)"
+  fi
 fi
 DIRTY=0; SWAPPED=0
 [[ -n $PREV ]] && rm -rf "$PREV"

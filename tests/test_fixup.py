@@ -57,6 +57,28 @@ class Fixup(ArchiveFixture):
         self.assertEqual((self.fixture / 'site/flash/clip.mp4').read_bytes(),
                          (self.site / 'flash/clip.mp4').read_bytes())
 
+    def test_photo_rotation(self):
+        # Photos uploaded before 2020 with an EXIF rotation flag looked upright
+        # then (browsers ignored the flag) and sideways now: the flag is cleared.
+        def orientation(rel):
+            d = (self.site / rel).read_bytes()
+            i = d.index(b'' if b'II*' in d else b'')
+            return int.from_bytes(d[i + 8:i + 10], 'little' if b'II*' in d else 'big')
+        out = self.fixup()
+        self.assertEqual('2', out['ROTATED'])
+        uploads = 'wp-content/uploads/'
+        self.assertEqual(1, orientation(uploads + '2011/04/portrait.jpg'))   # was 8, little-endian
+        self.assertEqual(1, orientation(uploads + '2011/04/camera.jpeg'))    # was 6, big-endian
+        self.assertEqual(6, orientation(uploads + '2021/05/phone.jpg'))      # browsers obeyed it by 2021
+        for rel in ('2011/04/upright.jpg', '2021/05/phone.jpg'):
+            self.assertEqual((self.fixture / 'site' / uploads / rel).read_bytes(),
+                             (self.site / uploads / rel).read_bytes(), rel)
+        changed = [(self.fixture / 'site' / uploads / r).read_bytes() != (self.site / uploads / r).read_bytes()
+                   for r in ('2011/04/portrait.jpg', '2011/04/camera.jpeg')]
+        self.assertEqual([True, True], changed)
+        self.assertIn('2011/04/portrait.jpg: rotation flag 8 cleared', slurp(self.reports / 'rotation.txt'))
+        self.assertEqual('0', self.fixup()['ROTATED'])                     # a rebuild finds nothing more
+
     def test_archive_text_writes_use_put_and_leave_hard_links_intact(self):
         # The files the run changes. How many times each is written is the
         # code's business; what matters is that every write goes through put()
@@ -65,6 +87,7 @@ class Fixup(ArchiveFixture):
             'rules.html', 'flash/index.html', 'lowsrc.html', 'styles/variable.css', 'variable.html',
             'archive-video.js', 'video-hook.html', 'links/index.html', 'styles/main.css',
             'styles/copied.css', 'restore/post/index.html', 'restore/category/index.html',
+            'wp-content/uploads/2011/04/portrait.jpg', 'wp-content/uploads/2011/04/camera.jpeg',
         }
         originals = {}
         original_dir = self.work / 'originals'

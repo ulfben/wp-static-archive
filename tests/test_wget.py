@@ -1,9 +1,10 @@
 """The addresses wget must not follow (--reject-regex in wp-static-archive).
 
-wget matches the pattern as a POSIX extended regex against the whole URL. The
-pattern is read from the script, so the test follows any change to it.
+wget matches the pattern as a POSIX extended regex against the whole URL;
+RealWget checks that with wget itself, where installed. The pattern is read
+from the script, so the test follows any change to it.
 """
-import os, re, unittest
+import http.server, os, re, shutil, subprocess, tempfile, threading, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -40,10 +41,35 @@ class Reject(unittest.TestCase):
                   'https://example.org/2008/news/jury@example.org/?p=3'):
             self.assertTrue(rejected(u, 'plain'), u)
 
+    def test_email_without_slash(self):
+        # WordPress redirects name@example.org to name@example.org/, and wget
+        # does not check redirect targets: ~20 junk pages in one archive.
+        for u in ('https://example.org/2008/hakan@example.se', 'https://example.org/2008/GGA@EXAMPLE.SE',
+                  'https://example.org/2008/wp-content/gallery/x/photo.jpg/info@mail.example.org'):
+            self.assertTrue(rejected(u), u)
+
     def test_at_sign_in_a_file_name_is_kept(self):
         for u in ('https://example.org/2015/wp-content/uploads/logo@2x.png',
+                  'https://example.org/2015/wp-content/uploads/logo@3x.jpg',
                   'https://example.org/2015/wp-content/themes/x/img/icon@2x.svg?ver=2'):
             self.assertFalse(rejected(u), u)
+
+    def test_web_address_without_scheme_is_not_a_page(self):
+        # href="www.example.se/film" resolved under the page, and WordPress
+        # redirected it to an unrelated page, saved under that path.
+        for u in ('https://example.org/2011/jury/someone/www.example.se/film',
+                  'https://example.org/2011/www.example.com', 'https://example.org/2011/www.example.com/'):
+            self.assertTrue(rejected(u), u)
+        for u in ('https://www.example.org/2011/', 'http://www.example.org/2011/jury/',
+                  'https://example.org/2011/www-archive/', 'https://example.org/2011/wp-content/www.png'):
+            self.assertFalse(rejected(u), u)
+
+    def test_style_switch_links(self):
+        # ?color=light-green is the same page in another style
+        for permalinks in QUERIES:
+            self.assertTrue(rejected('https://example.org/2011/info/?color=light-green', permalinks))
+            self.assertTrue(rejected('https://example.org/2011/?page_id=4&color=dark', permalinks))
+        self.assertFalse(rejected('https://example.org/2011/colors-of-play/'))
 
     def test_wordpress_machinery(self):
         for u in ('https://example.org/2015/wp-json/wp/v2/posts', 'https://example.org/2015/xmlrpc.php',
@@ -66,6 +92,62 @@ class Reject(unittest.TestCase):
                   'https://example.org/2015/2015/05/feedback-session/', 'https://example.org/2015/embedded-systems/',
                   'https://example.org/2015/wp-content/uploads/2015/05/talk.pdf'):
             self.assertFalse(rejected(u), u)
+
+
+@unittest.skipUnless(shutil.which('wget'), 'no wget')
+class RealWget(unittest.TestCase):
+    """The pattern as wget itself applies it (POSIX), with WordPress-like redirects."""
+
+    def test_crawl(self):
+        requested = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                requested.append(self.path)
+                pages = {
+                    '/s/': '<a href="hakan@example.se">mail</a> <a href="www.example.se/film">film</a> '
+                           '<a href="?color=light-green">light</a> <img src="logo@2x.png"> <a href="next/">next</a>',
+                    '/s/next/': '<p>next</p>',
+                }
+                if self.path in pages:
+                    body = pages[self.path].encode()
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/html')
+                elif self.path == '/s/logo@2x.png':
+                    body = b'png'
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'image/png')
+                elif self.path.endswith('/'):  # WordPress answers any path with some page
+                    body = b'<p>a page</p>'
+                    self.send_response(200)
+                    self.send_header('Content-Type', 'text/html')
+                else:                          # ... after adding the trailing slash
+                    body = b''
+                    self.send_response(301)
+                    self.send_header('Location', self.path + '/')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        tmp = tempfile.mkdtemp(prefix='wsa-wget-')
+        try:
+            subprocess.run(['wget', '--mirror', '--no-parent', '-nH', '--no-cookies', '--no-verbose',
+                            '--page-requisites', '-e', 'robots=off', '--reject-regex',
+                            PATTERN.replace('$REJECT_QUERY', QUERIES['pretty']),
+                            f'http://127.0.0.1:{server.server_port}/s/'],
+                           cwd=tmp, capture_output=True, timeout=60)
+            self.assertIn('/s/next/', requested)
+            self.assertIn('/s/logo@2x.png', requested)
+            self.assertFalse([p for p in requested if '@example' in p or 'www.' in p or 'color=' in p], requested)
+        finally:
+            server.shutdown()
+            server.server_close()
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == '__main__':

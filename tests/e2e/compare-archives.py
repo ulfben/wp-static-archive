@@ -1,4 +1,5 @@
 """Compare the paths and contents produced by two builds of the fixture."""
+import difflib
 from pathlib import Path
 import re
 import sys
@@ -24,7 +25,18 @@ def contents(root):
 
 
 first, second = [dict(contents(Path(arg))) for arg in sys.argv[1:]]
-changes = [str(path) for path in sorted(first.keys() | second.keys())
+changes = [path for path in sorted(first.keys() | second.keys())
            if path not in first or path not in second or first[path] != second[path]]
 if changes:
-    sys.exit('Rebuild changed archive entries:\n' + '\n'.join(changes))
+    # Show how the first few text files differ, so a failure in CI says why.
+    shown = []
+    for path in changes[:3]:
+        a, b = first.get(path), second.get(path)
+        if a is None or b is None or b'\0' in a + b:
+            continue
+        diff = difflib.unified_diff(a.decode('utf-8', 'replace').splitlines(),
+                                    b.decode('utf-8', 'replace').splitlines(),
+                                    f'first/{path}', f'second/{path}', lineterm='', n=1)
+        shown += list(diff)[:40]
+    sys.exit('Rebuild changed archive entries:\n' + '\n'.join(map(str, changes))
+             + ('\n\n' + '\n'.join(shown) if shown else ''))

@@ -18,8 +18,11 @@ test a fix list against an existing build:
    - wrong letter case (Folks-Bold.ttf vs folks-bold.ttf on disk) -> the real name
    - files that exist in the install but were not mirrored -> copied in
 3. Check: what is still missing, and links to PHP scripts that cannot run here.
+4. Photos uploaded before 2020 with an EXIF rotation flag over upright pixels:
+   the flag is cleared, as browsers of the time ignored it.
 
-Reports go to --reports: missing.txt, php-links.txt, fixes.txt, sitefixes.txt.
+Reports go to --reports: missing.txt, php-links.txt, fixes.txt, sitefixes.txt,
+rotation.txt.
 The last lines on stdout are KEY=VALUE counts for the calling script.
 """
 import argparse, fnmatch, html, json, os, posixpath, re, shutil, subprocess, sys, urllib.parse, urllib.request
@@ -87,6 +90,10 @@ def put(f, text, errors='surrogateescape'):
     (step 3c): never write through one, or WordPress's own copy changes too."""
     if os.path.exists(f) and os.stat(f).st_nlink > 1:
         os.unlink(f)
+    if isinstance(text, bytes):
+        with open(f, 'wb') as fh:
+            fh.write(text)
+        return
     with open(f, 'w', encoding='utf-8', errors=errors) as fh:
         fh.write(text)
 
@@ -742,6 +749,55 @@ while True:
         done_css.add(c)
         process(c)
 
+
+# ------------------------------------------------------------------ 4. photo rotation
+# A JPEG can carry an EXIF "rotate this" flag over pixels that are already the
+# right way up. Browsers ignored the flag until 2020 (Chrome 81, Firefox 77,
+# Safari 13.1), so on the site as it was, such a photo looked right; now
+# browsers obey it and turn the photo sideways. For uploads from before 2020
+# the flag is set to 1 ("as stored"), so the photo shows as its page showed
+# it. Later uploads are left alone: their authors saw the flag obeyed.
+ROTATE_BEFORE = 2020
+
+
+def orientation_at(d):
+    """(offset of the Orientation value, value, byte order) in JPEG bytes d, or None."""
+    i = 2
+    while i + 4 <= len(d) and d[i] == 0xFF:
+        marker, size = d[i + 1], int.from_bytes(d[i + 2:i + 4], 'big')
+        if marker == 0xDA:                        # image data: no more headers
+            return None
+        if marker == 0xE1 and d[i + 4:i + 10] == b'Exif\0\0':
+            t = i + 10                            # TIFF header
+            order = {b'II': 'little', b'MM': 'big'}.get(d[t:t + 2])
+            if not order:
+                return None
+            num = lambda o, n: int.from_bytes(d[o:o + n], order)
+            ifd = t + num(t + 4, 4)
+            for k in range(num(ifd, 2) if ifd + 2 <= len(d) else 0):
+                e = ifd + 2 + 12 * k
+                if e + 12 <= len(d) and num(e, 2) == 0x0112:
+                    return e + 8, num(e + 8, 2), order
+            return None
+        i += 2 + size
+    return None
+
+
+rotation_log = []
+for f in sorted(all_files(('.jpg', '.jpeg'))):
+    m = re.search(r'(?:^|/)wp-content/uploads/((?:19|20)\d\d)/', rel_to_site(f))
+    if not m or int(m.group(1)) >= ROTATE_BEFORE:
+        continue
+    with open(f, 'rb') as fh:
+        d = fh.read()
+    found = orientation_at(d) if d[:2] == b'\xff\xd8' else None
+    if not found or found[1] in (0, 1):
+        continue
+    at, value, order = found
+    put(f, d[:at] + (1).to_bytes(2, order) + d[at + 2:])
+    rotation_log.append(f'{rel_to_site(f)}: rotation flag {value} cleared (uploaded {m.group(1)}, '
+                        f'when browsers did not obey it)')
+
 os.makedirs(a.reports, exist_ok=True)
 def write(name, lines):
     with open(os.path.join(a.reports, name), 'w', encoding='utf-8') as fh:
@@ -754,9 +810,11 @@ site_lines = [f'{r["total"]:4d}x  line {r["line"]}: {r["why"]}' + ('' if r['tota
               for r in rules]
 site_unused = sum(1 for r in rules if not r['total'])
 write('sitefixes.txt', site_lines)
+write('rotation.txt', rotation_log)
 print(f'FIXES={len(fixes_log)}')
 print(f'MISSING={len(missing)}')
 print(f'PHPLINKS={len(php)}')
 print(f'SITE_RULES={len(site_lines)}')
 print(f'SITE_UNUSED={site_unused}')
 print(f'FLASH={flash_count}')
+print(f'ROTATED={len(rotation_log)}')
