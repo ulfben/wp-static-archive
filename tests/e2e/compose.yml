@@ -1,0 +1,35 @@
+services:
+  db:
+    image: mariadb:11.4
+    tmpfs:
+      - /var/lib/mysql:size=512m
+    environment:
+      MARIADB_ALLOW_EMPTY_ROOT_PASSWORD: "1"
+      MARIADB_DATABASE: wordpress
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      timeout: 3s
+      retries: 45
+
+  site:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "/src/tests/e2e/scenarios.sh"]
+    environment:
+      EXTERNAL_LINKS: "off"
+      NGINX_RELOAD: nginx -s reload
+      SUDO: ""
+      WP_CLI_ALLOW_ROOT: "1"
+      WP_STATIC_ARCHIVE_CONFIG: /tmp/archive-config
+      XDG_STATE_HOME: /tmp/archive-state
+    extra_hosts:
+      - example.org:127.0.0.1
+    volumes:
+      - ../..:/src:ro
+
+networks:
+  default:
+    internal: true
