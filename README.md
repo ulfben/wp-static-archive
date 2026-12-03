@@ -25,8 +25,39 @@ working for years, and serve it with nginx in WordPress's place.
 
 ## Requirements
 
-Linux with bash, nginx, wget, rsync, python3 (3.9+), perl, wp-cli, and ffmpeg
-for Flash video. WordPress must live in a sub-path (`https://example.org/2015/`).
+- Linux, on the server that runs the WordPress install, with nginx serving it
+- bash, wget, rsync, curl, perl, python3 (3.9 or newer, standard library only)
+- [wp-cli](https://wp-cli.org/), the `wp` command
+- ffmpeg, only for sites with Flash video (`.flv`, `.f4v`)
+- WordPress in a sub-path of the site (`https://example.org/2015/`), not at the root
+
+The script checks for these when it starts and names any that are missing.
+
+## Install
+
+On Debian or Ubuntu, the tools (most servers have the first few already):
+
+```sh
+sudo apt install git wget rsync curl perl python3 ffmpeg
+```
+
+wp-cli, if `wp --info` doesn't work yet ([other ways](https://make.wordpress.org/cli/handbook/guides/installing/)):
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/wp-cli/builds/gh-pages/phar/wp-cli.phar
+php wp-cli.phar --info && chmod +x wp-cli.phar && sudo mv wp-cli.phar /usr/local/bin/wp
+```
+
+The tool itself, as the user who will run it (not root). `~/bin` is on the
+`PATH` of most distributions once it exists; log in again after creating it.
+
+```sh
+git clone https://github.com/ulfben/wp-static-archive.git ~/wp-static-archive
+mkdir -p ~/bin ~/.config/wp-static-archive/fixes
+ln -s ~/wp-static-archive/wp-static-archive ~/wp-static-archive/wp-static-archive-verify ~/bin/
+```
+
+Update with `git -C ~/wp-static-archive pull`.
 
 ## Usage
 

@@ -64,7 +64,13 @@ URL=$1; WP=${2%/}
 HOST=${BASH_REMATCH[1]}; URLPATH=${BASH_REMATCH[2]}      # example.org, /2015/
 SUB=${URLPATH%/}                                          # /2015
 [[ -f $WP/wp-config.php ]] || die "no wp-config.php in $WP"
-command -v wp >/dev/null || die "wp-cli not found"
+NEEDS=(wp wget rsync curl perl python3)
+[[ $BUILD_ONLY -eq 1 || -n ${NGINX_TEST:-} ]] || NEEDS+=(nginx)
+MISSING_TOOLS=()
+for t in "${NEEDS[@]}"; do command -v "$t" >/dev/null || MISSING_TOOLS+=("$t"); done
+(( ${#MISSING_TOOLS[@]} == 0 )) || die "not installed: ${MISSING_TOOLS[*]} (see Requirements in README.md)"
+command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null ||
+  echo "warning: ffmpeg/ffprobe not installed; Flash video, if any, stays unplayable" >&2
 
 # Document root (what nginx has as `root`) and output dir.
 [[ $WP == *"$SUB" ]] || die "$WP does not end in $SUB, so the document root is unclear"
