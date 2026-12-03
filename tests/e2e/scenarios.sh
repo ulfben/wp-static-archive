@@ -32,11 +32,34 @@ wp core install --url="$url" --title='Example Archive' --admin_user=fixture \
   --admin_email=fixture@example.org --skip-email >/dev/null
 wp rewrite structure '/%postname%/'
 wp post delete 1 2 --force
+about=$(wp post create --import_id=5 --post_type=page --post_status=publish --post_title='About' \
+  --post_content='Original page content.' --porcelain)
+[[ $about == 5 ]] || fail 'expected the About fixture to be page 5'
+# WP-CLI invokes the client with --no-defaults for its SQL mode probe.
+# The isolated fixture database uses a self-signed certificate.
+cat > /usr/local/bin/mariadb <<'CLIENT'
+#!/bin/sh
+if [ "$1" = --no-defaults ]; then shift; fi
+exec /usr/bin/mariadb --no-defaults --skip-ssl-verify-server-cert "$@"
+CLIENT
+chmod +x /usr/local/bin/mariadb
+ln -s mariadb /usr/local/bin/mysql
+
+# Seed the Redirection table fields read by the archive builder. The plugin
+# itself is unnecessary because the redirects are exercised after cutover.
+prefix=$(wp db prefix)
+wp db query "
+CREATE TABLE ${prefix}redirection_items (
+  url TEXT, action_data TEXT, action_code INT, status VARCHAR(10),
+  regex INT, action_type VARCHAR(10), match_type VARCHAR(10)
+);
+INSERT INTO ${prefix}redirection_items VALUES
+  ('/2015/old-about/', '/2015/about/', 301, 'enabled', 0, 'url', 'url'),
+  ('/2015/old-gallery/', '/2015/gallery/', 302, 'enabled', 0, 'url', 'url');
+"
 first_post=$(wp post create --post_status=publish --post_title='First Post' \
   --post_content='The first archive post.' --porcelain)
 wp post create --post_status=publish --post_title='Second Post' --post_content='The second archive post.'
-about=$(wp post create --post_type=page --post_status=publish --post_title='About' \
-  --post_content='Original page content.' --porcelain)
 
 # Generate two local images so the gallery exercises actual media files.
 php -r '
@@ -95,6 +118,44 @@ grep -Fq 'Protected archive text.' "$out/protected/index.html" ||
 }
 awk '$1 == "example.org/2015" && $NF == 0 { found=1 } END { exit !found }' /tmp/verify.log ||
   fail 'verify did not report zero problems for example.org/2015'
+
+echo '=== Serve redirects imported from Redirection ==='
+check_redirect() {
+  local headers
+  headers=$(curl -sS --max-time 5 -D - -o /dev/null "${url}$1" | tr -d '\r')
+  [[ $headers == "HTTP/1.1 $2 "* ]] || fail "expected HTTP $2 for $1"
+  grep -Eiq "^Location: (http://example[.]org)?/2015/$3$" <<< "$headers" ||
+    fail "expected $1 to redirect to /2015/$3"
+}
+check_redirect old-about/ 301 about/
+check_redirect old-gallery/ 302 gallery/
+
+echo '=== Rebuild the same archive and preserve a hand-edited nginx rule ==='
+sed -i '/    index index.html;/a\    location = /2015/hand-edited/ { return 204; }' "$snippet"
+cp "$snippet" /tmp/hand-edited.conf
+cp -a "$out" /tmp/first-archive
+build "$out"
+python3 "$fixture/compare-archives.py" /tmp/first-archive "$out"
+awk '/^# BEGIN static-archive /,/^# END static-archive /' /tmp/hand-edited.conf > /tmp/first-block
+awk '/^# BEGIN static-archive /,/^# END static-archive /' "$snippet" > /tmp/rebuilt-block
+cmp /tmp/first-block /tmp/rebuilt-block || fail 'rebuild changed the hand-edited nginx block'
+[[ $(status "${url}hand-edited/") == 204 ]] || fail 'nginx did not serve the hand-edited rule'
+
+echo '=== Verify detects a missing page and missing text ==='
+verify_problem() {
+  local result=0
+  ./wp-static-archive-verify example.org/2015 > /tmp/verify-broken.log || result=$?
+  (( result == 1 )) || fail "expected verify to exit 1 for $1, got $result"
+  local report="$XDG_STATE_HOME/wp-static-archive/verify/example.org_2015.txt"
+  grep -F "$1  page $about $url"'about/' "$report" ||
+    fail "verify did not report $1 for About"
+}
+mv "$out/about/index.html" /tmp/about.html
+verify_problem 'MISSING PAGE'
+cp /tmp/about.html "$out/about/index.html"
+sed -i 's/Original page content[.]//' "$out/about/index.html"
+verify_problem 'TEXT MISSING'
+mv /tmp/about.html "$out/about/index.html"
 
 echo '=== Stop before mirroring when WordPress routing is absent ==='
 cp "$config" /tmp/live.conf
@@ -166,5 +227,8 @@ fi
 grep -Fq '"GET /2015/contact@example.org HTTP/' /var/log/nginx/access.log ||
   fail 'wget did not reach the bare e-mail fixture'
 await_page "$url" 'Static archive of'
+curl -fsS --max-time 5 "${url}?page_id=5" -o /tmp/plain-about.html
+cmp "$plain/index.html@page_id=5.html" /tmp/plain-about.html ||
+  fail 'nginx did not serve index.html@page_id=5.html for ?page_id=5'
 await_page "$url?p=$first_post" 'the archive team'
 echo 'All end-to-end scenarios passed.'

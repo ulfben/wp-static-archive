@@ -245,3 +245,50 @@ class PageDates(unittest.TestCase):
             self.assertIn('20100420101010', r.page('index.html'))
         finally:
             r.close()
+
+
+class Encoding(unittest.TestCase):
+    """Addresses written with plain non-ASCII characters are checked, not taken for dead."""
+
+    def test_non_ascii_address_is_encoded(self):
+        import http.server, threading
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append(self.path)
+                self.send_response(200)
+                self.send_header('Content-Type', 'text/html; charset=utf-8')
+                self.end_headers()
+                self.wfile.write('<title>Fyrfärg</title>'.encode('utf-8'))
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        tmp = tempfile.mkdtemp(prefix='wsa-links-')
+        try:
+            url = f'http://127.0.0.1:{server.server_port}/för/?text=Kate%20Edwards:%20“Be open”'
+            site = os.path.join(tmp, 'site')
+            os.makedirs(site)
+            with open(os.path.join(site, 'index.html'), 'w', encoding='utf-8') as fh:
+                fh.write(f'<html><head></head><body><a href="{url}">a talk</a></body></html>')
+            os.makedirs(os.path.join(tmp, 'r'))
+            cache = os.path.join(tmp, 'cache')
+            os.makedirs(cache)
+            with open(os.path.join(cache, 'live.json'), 'w', encoding='utf-8') as fh:   # an old, wrong result
+                json.dump({url: {'error': 'UnicodeEncodeError', 't': time.time()}}, fh)
+            p = subprocess.run([sys.executable, LINKS, '--site', site, '--sub', '/2010',
+                                '--url', 'https://site.example/2010/', '--reports', os.path.join(tmp, 'r'),
+                                '--mode', 'keep', '--cache', cache, '--budget', '0'],
+                               capture_output=True, text=True, encoding='utf-8')
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertEqual(['/f%C3%B6r/?text=Kate%20Edwards:%20%E2%80%9CBe%20open%E2%80%9D'], seen)
+            live = json.loads(slurp(os.path.join(cache, 'live.json')))
+            self.assertEqual(200, live[url].get('code'), live[url])
+            self.assertIn('ok', slurp(os.path.join(tmp, 'r', 'external.txt')))
+        finally:
+            server.shutdown()
+            server.server_close()
+            shutil.rmtree(tmp, ignore_errors=True)

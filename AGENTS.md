@@ -103,6 +103,13 @@ protected-page authentication, the pre-mirror routing probe, rollback after
 the directory swap, and crawl termination with plain permalinks. The runner
 removes its containers, volumes and locally built image when it exits.
 
+The verifier unit tests cover bare e-mail addresses, bare domains, and
+literal or percent-encoded spaces in file URLs. The Docker suite also
+compares two builds of the same archive, checks that verify rejects a
+missing page and truncated text, and tests nginx serving plain query
+permalinks, hand-edited rules carried across rebuilds, and redirects seeded
+in the Redirection table.
+
 Then on real archives, safely:
 
 1. Make a throwaway copy of a built archive with hard links (`cp -al archive

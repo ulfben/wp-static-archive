@@ -96,8 +96,10 @@ def load_rules(path):
     rules = {}
     if not path or not os.path.isfile(path):
         return rules
-    for n, line in enumerate(open(path, encoding='utf-8'), 1):
-        line = re.split(r'\s#', ' ' + line, 1)[0].strip()
+    with open(path, encoding='utf-8') as fh:
+        lines = fh.readlines()
+    for n, line in enumerate(lines, 1):
+        line = re.split(r'\s#', ' ' + line, maxsplit=1)[0].strip()
         if not line:
             continue
         parts = line.split()
@@ -253,9 +255,26 @@ PARKED = re.compile(r'domain (?:name )?(?:is |may be )?for sale|buy this domain|
 TITLE = re.compile(r'<title[^>]*>(.*?)</title>', re.I | re.S)
 
 
+def ascii_url(url):
+    """The address as a request can send it: an IDNA host, and percent-encoded
+    path and query where the page wrote them as plain text (“quotes”, å, spaces)."""
+    p = urllib.parse.urlsplit(url)
+    host = p.hostname or ''
+    try:
+        host = host.encode('idna').decode('ascii')
+    except UnicodeError:
+        pass
+    netloc = host + (f':{p.port}' if p.port else '')
+    if p.username:
+        netloc = p.username + (':' + p.password if p.password else '') + '@' + netloc
+    safe = "/:@!$&'()*+,;=~%?"
+    return urllib.parse.urlunsplit((p.scheme, netloc, urllib.parse.quote(p.path, safe=safe),
+                                    urllib.parse.quote(p.query, safe=safe), ''))
+
+
 def fetch(url, verify=True):
     ctx = None if verify else ssl._create_unverified_context()
-    req = urllib.request.Request(url, headers={'User-Agent': UA, 'Accept': 'text/html,*/*'})
+    req = urllib.request.Request(ascii_url(url), headers={'User-Agent': UA, 'Accept': 'text/html,*/*'})
     with urllib.request.urlopen(req, timeout=20, context=ctx) as r:
         body = r.read(65536).decode('utf-8', 'replace')
         return r.status, r.geturl(), body
@@ -322,7 +341,8 @@ def stale(r, ttl):
 
 
 urls = sorted({u for _, u, _ in links})
-todo = [u for u in urls if u not in LIVE or stale(LIVE[u], LIVE_TTL)]
+OUR_ERRORS = ('UnicodeEncodeError', 'UnicodeError', 'InvalidURL', 'ValueError')    # the check failed, not the site
+todo = [u for u in urls if u not in LIVE or stale(LIVE[u], LIVE_TTL) or LIVE[u].get('error') in OUR_ERRORS]
 if todo:
     print(f'checking {len(todo)} outbound links ({len(urls) - len(todo)} cached)', file=sys.stderr)
     with concurrent.futures.ThreadPoolExecutor(16) as pool:
