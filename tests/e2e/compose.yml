@@ -18,6 +18,9 @@ services:
       db:
         condition: service_healthy
     entrypoint: ["/bin/bash", "/src/tests/e2e/scenarios.sh"]
+    # Reap the daemonized nginx: under a bare bash PID 1 a dead master stays a
+    # zombie, and nginx -s reload signals it without an error.
+    init: true
     environment:
       EXTERNAL_LINKS: "off"
       NGINX_RELOAD: nginx -s reload
