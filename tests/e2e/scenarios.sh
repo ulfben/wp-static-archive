@@ -256,4 +256,83 @@ curl -fsS --max-time 5 "${url}?page_id=5" -o /tmp/plain-about.html
 cmp "$plain/index.html@page_id=5.html" /tmp/plain-about.html ||
   fail 'nginx did not serve index.html@page_id=5.html for ?page_id=5'
 await_page "$url?p=$first_post" 'the archive team'
+
+echo '=== Build WordPress at the root of a site, with a block theme ==='
+root_url=http://root.example.org/
+root_install=/srv/root
+root_out=/srv/root-archive
+rwp() { command wp --path="$root_install" "$@"; }
+root_build() { timeout --kill-after=5s 120s ./wp-static-archive "$@"; }
+mkdir -p "$root_install"
+cp -a /usr/src/wordpress/. "$root_install/"
+rwp config create --dbname=wordpress --dbprefix=root_ --dbhost=db --dbuser=root --dbpass='' --skip-check
+rwp core install --url="$root_url" --title='Root Blog' --admin_user=fixture \
+  --admin_email=fixture@example.org --skip-email >/dev/null
+rwp theme activate twentytwentyfive
+[[ $(rwp eval 'echo wp_is_block_theme() ? "block" : "classic";') == block ]] ||
+  fail 'the root fixture does not use a block theme'
+rwp rewrite structure '/%year%/%postname%/'
+# The default "Hello world!" post keeps its approved comment.
+rwp post create --post_status=publish --post_title='Block Post' --post_date='2024-03-01 10:00:00' \
+  --post_content='<!-- wp:columns --><div class="wp-block-columns"><!-- wp:column --><div class="wp-block-column"><!-- wp:paragraph --><p>Left column text.</p><!-- /wp:paragraph --></div><!-- /wp:column --><!-- wp:column --><div class="wp-block-column"><!-- wp:quote --><blockquote class="wp-block-quote"><!-- wp:paragraph --><p>A quoted line.</p><!-- /wp:paragraph --></blockquote><!-- /wp:quote --></div><!-- /wp:column --></div><!-- /wp:columns --><!-- wp:paragraph --><p>Root fixture marker.</p><!-- /wp:paragraph -->' \
+  --post_category="$(rwp term create category Events --porcelain)" --tags_input=archive >/dev/null
+parent=$(rwp post create --post_type=page --post_status=publish --post_title='Projects' \
+  --post_content='<!-- wp:paragraph --><p>All the projects.</p><!-- /wp:paragraph -->' --porcelain)
+rwp post create --post_type=page --post_status=publish --post_title='Old Project' --post_parent="$parent" \
+  --post_content='<!-- wp:paragraph --><p>A project page no menu links to.</p><!-- /wp:paragraph -->' >/dev/null
+mkdir -p /tmp/archive-config/fixes/root.example.org
+printf 'why: the root fix list is found under _root.txt\nfind: Root fixture marker.\nreplace: Fixed by the root fix list.\n' \
+  > /tmp/archive-config/fixes/root.example.org/_root.txt
+cp "$fixture/nginx-root.conf" /etc/nginx/sites-enabled/root.example.org
+nginx -t -q
+nginx -s reload
+await_page "${root_url}projects/old-project/" 'A project page no menu links to.'
+
+if root_build --deploy "$root_url" "$root_install" "$root_out" > /tmp/root-deploy.log 2>&1; then
+  fail 'a root install was deployed'
+fi
+grep -Fq 'not supported yet' /tmp/root-deploy.log || { cat /tmp/root-deploy.log; fail 'root deploy refused for another reason'; }
+mkdir "$root_install/blog" && touch "$root_install/blog/wp-config.php"
+if root_build "$root_url" "$root_install" "$root_out" > /tmp/root-nested.log 2>&1; then
+  fail 'a root install with another install below it was built'
+fi
+grep -Fq "other WordPress installs live below $root_install" /tmp/root-nested.log ||
+  { cat /tmp/root-nested.log; fail 'nested install refused for another reason'; }
+rm -r "$root_install/blog"
+[[ ! -e $root_out ]] || fail 'a refused root build left an output folder'
+
+root_build "$root_url" "$root_install" "$root_out" | tee /tmp/root-build.log ||
+  fail 'root build failed'
+grep -Fq 'location ^~ / {' /tmp/root-build.log && grep -Fq "root $root_out;" /tmp/root-build.log ||
+  fail 'root build did not print a block for /'
+[[ ! -e /etc/nginx/snippets/static-archive-root.example.org.conf ]] || fail 'root build touched nginx'
+grep -Fq 'Static archive of' "$root_out/index.html" || fail 'root archive front page is not marked'
+grep -Fq 'A project page no menu links to.' "$root_out/projects/old-project/index.html" ||
+  fail 'root archive lacks the unlinked child page'
+block_post=$(find "$root_out/2024" -path '*block-post/index.html' -print -quit)
+[[ -n $block_post ]] || fail 'root archive lacks the block post'
+grep -Fq 'Left column text.' "$block_post" && grep -Fq 'A quoted line.' "$block_post" ||
+  fail 'root archive lost block content'
+grep -Fq 'Fixed by the root fix list.' "$block_post" || fail 'root fix list (_root.txt) was not applied'
+grep -rqF 'Hi, this is a comment.' "$root_out" --include='*.html' || fail 'root archive lost the comment'
+[[ -f $root_out/category/events/index.html && -f $root_out/tag/archive/index.html ]] ||
+  fail 'root archive lacks the category or tag page'
+for leaked in urls.txt wget.log idmap.tsv mirror exclude.txt; do
+  [[ ! -e $root_out/$leaked ]] || fail "build file $leaked ended up in the root archive"
+done
+[[ -z $(find "$root_out" -name '*.php' -print -quit) ]] || fail 'root archive contains PHP files'
+python3 - "$root_out/.archive/report.json" "$root_out/.archive/routes.json" <<'PY' ||
+import json, sys
+r = json.load(open(sys.argv[1]))
+assert r['status'] == 'built', r['status']
+assert r['counts']['unpublished'] == 0 and r['counts']['missing'] == 0, r['counts']
+assert r['counts']['unmarked_pages'] == 0, r['counts']
+assert json.load(open(sys.argv[2]))['path'] == '/', 'routes.json path'
+PY
+  fail 'root report.json or routes.json is wrong'
+# A second build gives the same archive.
+cp -a "$root_out" /tmp/first-root-archive
+root_build "$root_url" "$root_install" "$root_out" > /tmp/root-rebuild.log || fail 'root rebuild failed'
+python3 "$fixture/compare-archives.py" /tmp/first-root-archive "$root_out"
+
 echo 'All end-to-end scenarios passed.'

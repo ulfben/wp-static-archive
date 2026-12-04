@@ -94,12 +94,24 @@ next site cheap to adapt.
 
 - [x] **Neutral routes file.** Write redirects, basic-auth paths and pagination
   rules to `.archive/routes.json`; generate the nginx block from it.
-- [ ] **WordPress at the domain root.** An empty URL path: document root and
-  output-dir logic, the crawl's `--no-parent`, the snippet markers, the
-  verify paths.
-- [ ] **A second e2e site.** A current block theme with the Theme Unit Test
-  data, at the domain root, built and verified next to the existing
-  sub-path site.
+- [x] **Build WordPress at the domain root.** An empty URL path: the mirror
+  in a folder of its own, the output next to the install
+  (`static-<folder>`), the fix list as `<host>/_root.txt`. Refused when
+  other WordPress installs live below it or the host has other archives.
+- [x] **A second e2e site.** WordPress at the root of `root.example.org` on
+  a block theme, with generated content: blocks, nested and unlinked pages,
+  a category, a tag and a comment. Built twice and compared. (Not the Theme
+  Unit Test data: the e2e network has no internet access, so it would have
+  to be stored in the repository along with its importer plugin.)
+- [ ] **Deploy WordPress at the domain root.** The archive's `location ^~ /`
+  clashes with the site's own `location /`, which has to go first. But
+  WordPress must still answer while the build mirrors it, and a rollback
+  must leave the site served. Likely: route `/` to WordPress with a
+  temporary block (as rebuilds already do), and treat that block, not the
+  bare site config, as the rollback state.
+- [ ] **Root installs with others below them.** Exclude the other installs'
+  paths, and archives of other paths on the host, from the crawl, the file
+  copy and link repair, so their links count as links to another site.
 
 ### Phase 3: Maintainability
 

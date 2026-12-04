@@ -28,7 +28,7 @@ class Mirror(unittest.TestCase):
     def test_mirror_takes_no_cookies(self):
         # A theme's style switcher set a cookie on ?color=..., so pages crawled
         # after it were saved in that style, others in the default (2026-12-03).
-        mirror = re.search(r'wget --mirror\b.*?-i urls\.txt', SCRIPT, re.S).group(0)
+        mirror = re.search(r'wget --mirror\b.*?-i "\$WORK/urls\.txt"', SCRIPT, re.S).group(0)
         self.assertIn('--no-cookies', mirror)
 
 

@@ -1,6 +1,6 @@
 # Per-site fix lists
 
-One file per archived site: `<host>/<path>.txt` in `FIXES_DIR` (default `~/.config/wp-static-archive/fixes/`), e.g. `example.org/2015.txt` for `https://example.org/2015/`. A path with several parts uses dashes: `example.org/events-2015.txt` for `https://example.org/events/2015/`. `wp-static-archive` applies the list on every build, before its general link repair. A rebuild therefore never loses a fix, and the file records what was changed in the archive and why.
+One file per archived site: `<host>/<path>.txt` in `FIXES_DIR` (default `~/.config/wp-static-archive/fixes/`), e.g. `example.org/2015.txt` for `https://example.org/2015/`. A path with several parts uses dashes: `example.org/events-2015.txt` for `https://example.org/events/2015/`. A site at the root (`https://example.org/`) uses `example.org/_root.txt`. `wp-static-archive` applies the list on every build, before its general link repair. A rebuild therefore never loses a fix, and the file records what was changed in the archive and why.
 
 These lists are for one-off content mistakes that need a person's judgement. Mechanical problems that recur (missing `http://`, wrong letter case, absolute self links, short links, theme query switches) are fixed automatically by `lib/fixup.py`.
 
