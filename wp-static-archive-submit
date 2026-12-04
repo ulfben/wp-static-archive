@@ -21,7 +21,9 @@ wp-static-archive-verify. It keeps a record in
 ~/.local/state/wp-static-archive/submitted.json, so it can be stopped and run
 again: what was captured is skipped, and Save Page Now itself skips anything
 captured within --within (default 30 days). It stops cleanly when the
-account's daily capture limit is reached; run it again the next day.
+account reaches a daily limit (captures, or bandwidth: --files sends large
+photos and videos); run it again the next day. Every archive's pages are
+submitted before any linked file, so the pages are saved first.
 
 archive.org refuses connections from an address that sends too many requests,
 so all requests keep to one pace (10 a minute). When archive.org does not
@@ -153,7 +155,9 @@ for host, path, root, locked in archives():
 missing = set(wanted) - {n for n, _, _ in work}
 if missing:
     sys.exit(f'not found among the archives nginx serves: {", ".join(sorted(missing))}')
-queue = [u for _, pages, files in work for u in pages + files]
+# Every archive's pages before any linked file: the files (full-size photos,
+# video) use up most of a day's bandwidth, and the pages matter most.
+queue = [u for _, pages, _ in work for u in pages] + [u for _, _, files in work for u in files]
 
 state = {}
 try:
@@ -364,6 +368,8 @@ while (i < len(queue) and not stop) or pending:
         elif body.get('job_id'):
             pending[body['job_id']] = [u, time.monotonic()]
             i += 1
+        elif 'bandwidth' in ext or 'bandwidth' in msg:
+            stop = 'the account reached its daily bandwidth limit; run the same command again tomorrow'
         elif 'daily' in ext or 'daily' in msg:
             stop = 'the account reached its daily capture limit; run the same command again tomorrow'
         elif session_limit(body):
