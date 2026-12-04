@@ -92,7 +92,7 @@ next site cheap to adapt.
 
 ### Phase 2: Reach
 
-- [ ] **Neutral routes file.** Write redirects, basic-auth paths and pagination
+- [x] **Neutral routes file.** Write redirects, basic-auth paths and pagination
   rules to `.archive/routes.json`; generate the nginx block from it.
 - [ ] **WordPress at the domain root.** An empty URL path: document root and
   output-dir logic, the crawl's `--no-parent`, the snippet markers, the

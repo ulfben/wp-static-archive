@@ -50,6 +50,7 @@ to serve that folder):
 | `protected.txt` | Pages that were password-protected and will sit behind basic auth. |
 | `soft404.txt`, `offsite.txt` | Files and pages dropped because the live site answered them with an error page or a redirect elsewhere. |
 | `redirects.tsv` | Old addresses that need an nginx redirect to the page's real address. |
+| `routes.json` | Everything the web server must do beyond serving files: redirects (from the Redirection plugin and from `redirects.tsv`), basic-auth paths, plain-permalink and pagination mapping, Flash links to the `.mp4`. The nginx block is generated from it; another server's configuration could be too. |
 | `external.txt` | Links to other sites, grouped by host: what each does today and its Wayback snapshot. Hosts marked `DECIDE` need a rule ([external-links.md](external-links.md)). |
 | `wget.log` | The raw mirror log, for when something above makes no sense. |
 | `report.json` | The summary's counts under stable names, plus the lists above that decide whether a build is ready (`unpublished`, `missing`, `php_links`, `unused_fix_rules`) and `status`: `built`, `refused` (deploy stopped, see the error) or `live`. For scripts and agents. |
