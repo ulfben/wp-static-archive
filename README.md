@@ -22,6 +22,9 @@ re-applied on every rebuild.
 - Mirrors every published page, post, category and tag (wget, plus wp-cli for
   pages no menu links to) and copies the uploads, or hard-links them with
   `COPY_MODE=hardlink`, so the archive costs almost no disk.
+- Takes inventory of the files: database dumps, keys and credentials stay
+  out; archives, documents and "backup" files wait for a decision in the fix
+  list before anything is published.
 - Repairs links: absolute self links, `?p=N` short links, wrong letter case,
   links without `http://`, files that exist but were not mirrored.
 - Removes what cannot work without WordPress or outside services: Flash video

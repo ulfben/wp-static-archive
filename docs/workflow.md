@@ -50,6 +50,7 @@ look at first:
 | `fixes.txt` | Every automatic link repair. Skim it for repairs that look wrong. |
 | `modernize.txt` | Every script that was removed or replaced, per page. If one of these changes breaks a page, turn that rule off for it in the fix list (`skip:`, [fix-lists.md](fix-lists.md)). |
 | `videos.txt` | Flash video conversions; look for `FAILED`. |
+| `inventory.txt` | Every file the archive publishes, by class. Database dumps, keys and credentials are left out. Archives, office documents, CSV and names with "backup", "private" and the like are kept but held for review: `--deploy` and the Wayback submission refuse the archive until the fix list says `allow:` or `remove:` for each. The file ends with suggested fix-list lines. Until then, keep the build to yourself (`python3 -m http.server --bind 127.0.0.1`). |
 | `protected.txt` | Pages that were password-protected in WordPress: left out with a note (`PROTECTED_CONTENT=skip`, the default) or kept behind basic auth (`archive`), plus pages a fix list protects. |
 | `soft404.txt`, `offsite.txt` | Files and pages dropped because the live site answered them with an error page or a redirect elsewhere. |
 | `redirects.tsv` | Old addresses that need an nginx redirect to the page's real address. |
