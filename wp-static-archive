@@ -60,7 +60,7 @@ set -euo pipefail
 
 # Version of this tool (everything in this repository). Bump it when the output
 # changes; every archived page names the version that built it.
-VERSION=2026.12.05.2
+VERSION=2026.12.05.3
 
 CONFIG_DIR=${WP_STATIC_ARCHIVE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/wp-static-archive}
 if [[ -f $CONFIG_DIR/config ]]; then
@@ -325,7 +325,7 @@ error_page 418 = @${v}_file;
 error_page 419 = @${v}_php;
 location @${v}_file {
     root $DOCROOT;
-    try_files \$uri =404;
+    try_files \$uri @${v}_php;      # not a file: a page (nggallery/page/2, index.php/x)
 }
 location @${v}_php {
     root $DOCROOT;
