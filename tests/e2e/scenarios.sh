@@ -90,9 +90,11 @@ red=$(wp media import /tmp/red.png --porcelain)
 blue=$(wp media import /tmp/blue.png --porcelain)
 wp post create --post_type=page --post_status=publish --post_title='Gallery' \
   --post_content="[gallery ids=\"$red,$blue\" link=\"file\"]"
-# Random order, with one image so that every build is still the same.
+# Random order, with one image so that every build is still the same. Linked to
+# the file: WordPress 6.4+ redirects attachment pages to the file, which wget
+# saves under the page address (red/index.html) and points every red.png link at.
 wp post create --post_type=page --post_status=publish --post_title='Shuffled' \
-  --post_content="[gallery ids=\"$red\" orderby=\"rand\"]"
+  --post_content="[gallery ids=\"$red\" orderby=\"rand\" link=\"file\"]"
 
 password=$(php -r 'echo bin2hex(random_bytes(16));')
 protected=$(wp post create --post_type=page --post_status=publish --post_title='Protected' \
@@ -132,7 +134,7 @@ assert r["status"] == "built" and r["protected_content"] == "skip", r
 assert r["counts"]["protected_skipped"] == 1 and r["counts"]["protected_paths"] == 0, r["counts"]
 assert r["counts"]["random_order"] == 1, r["counts"]' \
   /tmp/out/.archive/report.json || fail '/tmp/out report.json is wrong'
-grep -Fq "[gallery ids=\"$red\" orderby=\"rand\"]" /tmp/out/.archive/random-order.txt &&
+grep -Fq "[gallery ids=\"$red\" orderby=\"rand\" link=\"file\"]" /tmp/out/.archive/random-order.txt &&
   grep -Fq 'wp-admin/post.php?post=' /tmp/out/.archive/random-order.txt ||
   { cat /tmp/out/.archive/random-order.txt; fail 'random-order.txt does not list the shuffled gallery'; }
 # Protected content is opt-in: by default the page keeps a note, not its text.
