@@ -79,6 +79,17 @@ class Reject(unittest.TestCase):
                   'https://example.org/2015/%7B%7Burl%7D%7D', 'https://example.org/2015/{{url}}'):
             self.assertTrue(rejected(u), u)
 
+    def test_rest_api_without_pretty_permalinks(self):
+        # With plain permalinks the oEmbed <link> in every page's head points at
+        # ?rest_route=/oembed/..., not /wp-json/: 56 API responses in one archive.
+        for permalinks in QUERIES:
+            for u in ('https://example.org/2008/index.php?rest_route=%2Foembed%2F1.0%2Fembed'
+                      '&url=https%3A%2F%2Fexample.org%2F2008%2F%3Fp%3D12',
+                      'https://example.org/2008/?rest_route=/oembed/1.0/embed&url=x&format=xml',
+                      'https://example.org/2008/?p=3&rest_route=/wp/v2/posts'):
+                self.assertTrue(rejected(u, permalinks), u)
+        self.assertFalse(rejected('https://example.org/2008/rest_route=notes/', 'plain'))
+
     def test_short_links_only_with_pretty_permalinks(self):
         # With plain permalinks ?p= and ?page_id= are the real page addresses.
         for q in ('?p=12', '?page_id=5', '?attachment_id=40'):
