@@ -20,8 +20,8 @@
  */
 
 $mode = $args[0] ?? '';
-if (!in_array($mode, ['legacy-shortcodes', 'verify-dump', 'public-urls'], true)) {
-    WP_CLI::error('usage: wp eval-file wp-helper.php legacy-shortcodes|verify-dump|public-urls');
+if (!in_array($mode, ['legacy-shortcodes', 'verify-dump', 'public-urls', 'random-order'], true)) {
+    WP_CLI::error('usage: wp eval-file wp-helper.php legacy-shortcodes|verify-dump|public-urls|random-order');
 }
 
 /*
@@ -36,6 +36,37 @@ function archive_public_posts() {
 if ($mode === 'public-urls') {
     foreach (archive_public_posts() as $post) {
         echo get_permalink($post), "\n";
+    }
+    return;
+}
+
+/*
+ * random-order (used by wp-static-archive): shortcodes that show things in a
+ * new random order on every page view ([gallery orderby="rand"], a page
+ * builder's slider with orderby="rand", NextGEN's order_by="rand"), in
+ * published content and in widgets. Each build of the archive then catches a
+ * different order. One JSON line each: where it is, and the address to edit
+ * it. Reads only.
+ */
+if ($mode === 'random-order') {
+    $rx = '/\[[a-z_][\w-]*\b[^\]]*?\b(?:orderby|order_by|order|sort)\s*=\s*["\']?(?:rand|random)\b[^\]]*\]/i';
+    foreach (archive_public_posts() as $post) {
+        if (preg_match_all($rx, $post->post_content, $m)) {
+            foreach (array_unique($m[0]) as $sc) {
+                echo wp_json_encode(['where' => $post->post_type . ' ' . $post->ID, 'url' => get_permalink($post),
+                                     'edit' => admin_url('post.php?post=' . $post->ID . '&action=edit'),
+                                     'shortcode' => $sc]), "\n";
+            }
+        }
+    }
+    global $wpdb;
+    foreach ($wpdb->get_col("SELECT option_name FROM $wpdb->options WHERE option_name LIKE 'widget\\_%'") as $name) {
+        if (preg_match_all($rx, (string) wp_json_encode(get_option($name)), $m)) {
+            foreach (array_unique($m[0]) as $sc) {
+                echo wp_json_encode(['where' => 'widget ' . substr($name, 7), 'url' => home_url('/'),
+                                     'edit' => admin_url('widgets.php'), 'shortcode' => stripslashes($sc)]), "\n";
+            }
+        }
     }
     return;
 }

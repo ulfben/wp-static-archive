@@ -90,6 +90,9 @@ red=$(wp media import /tmp/red.png --porcelain)
 blue=$(wp media import /tmp/blue.png --porcelain)
 wp post create --post_type=page --post_status=publish --post_title='Gallery' \
   --post_content="[gallery ids=\"$red,$blue\" link=\"file\"]"
+# Random order, with one image so that every build is still the same.
+wp post create --post_type=page --post_status=publish --post_title='Shuffled' \
+  --post_content="[gallery ids=\"$red\" orderby=\"rand\"]"
 
 password=$(php -r 'echo bin2hex(random_bytes(16));')
 protected=$(wp post create --post_type=page --post_status=publish --post_title='Protected' \
@@ -126,8 +129,12 @@ grep -Fq 'routes.json says what a server must do' /tmp/anywhere.log && ! grep -F
   { cat /tmp/anywhere.log; fail 'a build into /tmp/out printed an nginx block'; }
 python3 -c 'import json, sys; r = json.load(open(sys.argv[1]))
 assert r["status"] == "built" and r["protected_content"] == "skip", r
-assert r["counts"]["protected_skipped"] == 1 and r["counts"]["protected_paths"] == 0, r["counts"]' \
+assert r["counts"]["protected_skipped"] == 1 and r["counts"]["protected_paths"] == 0, r["counts"]
+assert r["counts"]["random_order"] == 1, r["counts"]' \
   /tmp/out/.archive/report.json || fail '/tmp/out report.json is wrong'
+grep -Fq "[gallery ids=\"$red\" orderby=\"rand\"]" /tmp/out/.archive/random-order.txt &&
+  grep -Fq 'wp-admin/post.php?post=' /tmp/out/.archive/random-order.txt ||
+  { cat /tmp/out/.archive/random-order.txt; fail 'random-order.txt does not list the shuffled gallery'; }
 # Protected content is opt-in: by default the page keeps a note, not its text.
 ! grep -Fq 'Protected archive text.' /tmp/out/protected/index.html ||
   fail 'a default build archived the protected text'

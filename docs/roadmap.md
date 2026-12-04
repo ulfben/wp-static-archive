@@ -142,6 +142,11 @@ next site cheap to adapt.
 - [x] **Machine-readable report.** `.archive/report.json`: the summary's
   counts under stable names, the lists a build is judged by, and a status
   (`built`, `refused`, `live`).
+- [x] **Same files from an unchanged site.** NextGEN's random slideshow
+  ids and caching plugins' timestamps are removed (`render-noise`).
+  Random-order shortcodes can't be undone after the mirror, so each build
+  lists them in `random-order.txt` with the address to edit, to fix at
+  the source.
 - [x] **Schema versions and a deploy verdict.** `schema_version` in
   `report.json` and `routes.json`; `report.json` `deploy` says whether
   `--deploy` would publish the build (`errors`), what to look at first

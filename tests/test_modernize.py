@@ -119,3 +119,21 @@ class Modernize(ArchiveFixture):
     def test_second_run_reports_no_changes(self):
         self.assertGreater(int(self.modernize()['MODERNIZED']), 0)
         self.assertEqual('0', self.modernize()['MODERNIZED'])
+
+    def test_render_noise(self):
+        page = self.site / 'noise' / 'index.html'
+        page.parent.mkdir()
+        a, b = '664d7754ee82c164f817ac45beb6af8e-21444724200', '664d7754ee82c164f817ac45beb6af8e-9239096270'
+        page.write_text('<html><head><style>\n\t\t/* Cached: December 4, 2026 at 1:36pm */\n\t\tp{}\n</style></head>'
+                        f'<body><div id="ngg-slideshow-{a}"></div><div id="ngg-slideshow-{b}"></div>'
+                        f'<a href="#ngg-slideshow-{a}">again</a>\n'
+                        '<!-- #tablepress-symposium_participants from cache -->\n<table></table></body></html>',
+                        encoding='utf-8')
+        self.modernize()
+        text = slurp(page)
+        self.assertIn('id="ngg-slideshow-664d7754ee82c164f817ac45beb6af8e-1"', text)
+        self.assertIn('id="ngg-slideshow-664d7754ee82c164f817ac45beb6af8e-2"', text)
+        self.assertIn('href="#ngg-slideshow-664d7754ee82c164f817ac45beb6af8e-1"', text)   # same id, same number
+        self.assertNotIn('Cached:', text)
+        self.assertNotIn('from cache', text)
+        self.assertIn('<table></table>', text)
