@@ -69,9 +69,9 @@ def parse_fixes(path):
             if cur:
                 rules.append(cur); cur = {}
             continue
-        m = re.match(r'^(why|files|find|replace|regex|remove|protect|restore|from):\s?(.*)$', line)
+        m = re.match(r'^(why|files|find|replace|regex|remove|protect|restore|from|skip):\s?(.*)$', line)
         if not m:
-            sys.exit(f'{path}:{n}: expected why:, files:, find:, replace:, regex:, remove: or protect:, got: {line}')
+            sys.exit(f'{path}:{n}: expected why:, files:, find:, replace:, regex:, remove:, protect:, restore:, from: or skip:, got: {line}')
         cur.setdefault('line', n)
         cur[m.group(1)] = m.group(2)
     if cur:
@@ -79,9 +79,9 @@ def parse_fixes(path):
     for r in rules:
         if not r.get('why'):
             sys.exit(f'{path}:{r["line"]}: every rule needs a why:')
-        if not ('remove' in r or 'protect' in r or ('restore' in r and 'from' in r)
+        if not ('remove' in r or 'protect' in r or 'skip' in r or ('restore' in r and 'from' in r)
                 or ('find' in r and 'replace' in r)):
-            sys.exit(f'{path}:{r["line"]}: a rule needs remove:, protect:, restore: plus from:, or find: plus replace:')
+            sys.exit(f'{path}:{r["line"]}: a rule needs remove:, protect:, skip:, restore: plus from:, or find: plus replace:')
     return rules
 
 
@@ -238,6 +238,12 @@ if a.stage == 'restore':
     sys.exit(0)
 for r in rules:
     r['total'] = 0
+modernize_skips = {}
+_skips = os.path.join(a.reports, 'modernize-skips.tsv')
+if os.path.isfile(_skips):
+    for line in open(_skips, encoding='utf-8'):
+        n, total = line.split()
+        modernize_skips[int(n)] = int(total)
 text_rules = [r for r in rules if 'find' in r]
 
 
@@ -265,6 +271,8 @@ for r in rules:
     if 'restore' in r:                       # done in the restore stage; count what arrived
         t = restore_target(r)
         r['total'] = int(os.path.isfile(t) or os.path.isfile(os.path.splitext(t)[0] + '.mp4'))
+    if 'skip' in r:                          # applied by lib/modernize.py, which counted the files
+        r['total'] = modernize_skips.get(r['line'], 0)
     if 'protect' in r:                       # basic auth; the shell script adds the nginx rule
         r['total'] = int(os.path.isfile(os.path.join(SITE, r['protect'].strip('/'), 'index.html')))
     if 'remove' in r:                        # drop junk files/folders from the archive

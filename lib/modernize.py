@@ -29,8 +29,15 @@ built around, with as little JavaScript as possible:
 
 Every change is listed in REPORTS/modernize.txt. Running it twice changes
 nothing the second time.
+
+Each of these is a named rule (RULES at the end). A site's fix list can turn
+one off, everywhere or for some files, when it breaks something there:
+
+  why: the gallery's own script still needs jQuery
+  skip: jquery
+  files: gallery/**
 """
-import argparse, hashlib, html, os, posixpath, re, shutil, sys, urllib.parse, urllib.request
+import argparse, fnmatch, hashlib, html, os, posixpath, re, shutil, sys, urllib.parse, urllib.request
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--site', required=True, help='archive root for this path, e.g. WORK/2014')
@@ -42,6 +49,7 @@ ap.add_argument('--cache', help='folder for copied web fonts, kept between build
                                      'wp-static-archive', 'fonts'))
 ap.add_argument('--themes', help='folder of theme fixes, <theme-slug>.css',
                 default=os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'themes'))
+ap.add_argument('--fixes', help="the site's fix list; its skip: rules turn rules off")
 a = ap.parse_args()
 SITE = os.path.abspath(a.site)
 SUB = a.sub.rstrip('/')
@@ -611,38 +619,92 @@ def lightbox(page, t, done):
 
 
 # ------------------------------------------------------------------ run
-changed = 0
-for f in sorted(pages()):
+# The rules, in the order they run. A fix list's skip: names them, so keep the
+# names stable. Each takes (file, text, done) and returns the new text.
+RULES = [
+    ('slideshows', slideshows),
+    ('theme-widgets', theme_widgets),
+    ('video-background', video_background),
+    ('widgets', widgets),
+    ('scripts', strip_scripts),
+    ('fonts', fonts),
+    ('jquery', drop_unused_jquery),
+    ('lightbox', lightbox),
+    ('styles', styles),
+]
+CSS_RULES = [('fonts', lambda f, t, done: fonts(f, t, done, is_css=True))]
+NAMES = [n for n, _ in RULES]
+
+
+def skip_rules(path):
+    """The fix list's skip: rules ("skip: jquery", optionally "files: gallery/**").
+    lib/fixup.py has checked the file's format already; only the names are new here."""
+    out, cur = [], {}
+    if not path or not os.path.isfile(path):
+        return out
+    for n, line in enumerate(open(path, encoding='utf-8'), 1):
+        line = line.rstrip('\n')
+        if line.startswith('#'):
+            continue
+        if not line.strip():
+            cur = {}
+            continue
+        m = re.match(r'^(\w+):\s?(.*)$', line)
+        if not m:
+            continue
+        cur.setdefault('line', n)
+        cur[m.group(1)] = m.group(2).strip()
+        if m.group(1) == 'skip':
+            out.append(cur)
+    for r in out:
+        if r['skip'] not in NAMES:
+            sys.exit(f'{path}:{r["line"]}: skip: {r["skip"]} is not a modernize rule '
+                     f'(the rules: {", ".join(NAMES)})')
+        r['total'] = 0
+    return out
+
+
+SKIPS = skip_rules(a.fixes)
+
+
+def skipped(name, f):
+    """Is rule `name` turned off for file f? Counts f for the skip: rule that does it."""
+    rp = rel(f)
+    for r in SKIPS:
+        pat = r.get('files', '**/*')
+        if r['skip'] == name and (fnmatch.fnmatch(rp, pat) or fnmatch.fnmatch(rp, pat.replace('**/', ''))):
+            r['total'] += 1
+            return True
+    return False
+
+
+def run_rules(f, rules):
     t = old = read(f)
     done = set()
-    t = slideshows(f, t, done)
-    t = theme_widgets(f, t, done)
-    t = video_background(f, t, done)
-    t = widgets(f, t, done)
-    t = strip_scripts(f, t, done)
-    t = fonts(f, t, done)
-    t = drop_unused_jquery(f, t, done)
-    t = lightbox(f, t, done)
-    t = styles(f, t, done)
-    if t != old:
-        save(f, t)
-        changed += 1
-        log.extend(f'{rel(f)}: {d}' for d in sorted(done))
+    for name, rule in rules:
+        if not skipped(name, f):
+            t = rule(f, t, done)
+    if t == old:
+        return 0
+    save(f, t)
+    log.extend(f'{rel(f)}: {d}' for d in sorted(done))
+    return 1
+
+
+changed = 0
+for f in sorted(pages()):
+    changed += run_rules(f, RULES)
 # Stylesheets that load Google Fonts themselves
 for d, dirs, files in os.walk(SITE):
     dirs[:] = [x for x in dirs if x not in ('.archive', 'archive-fonts')]
     for name in files:
         if name.endswith('.css'):
-            f = os.path.join(d, name)
-            t = old = read(f)
-            done = set()
-            t = fonts(f, t, done, is_css=True)
-            if t != old:
-                save(f, t)
-                changed += 1
-                log.extend(f'{rel(f)}: {x}' for x in sorted(done))
+            changed += run_rules(os.path.join(d, name), CSS_RULES)
 
 os.makedirs(a.reports, exist_ok=True)
 with open(os.path.join(a.reports, 'modernize.txt'), 'w', encoding='utf-8') as fh:
     fh.write(''.join(l + '\n' for l in log))
+# For lib/fixup.py, which lists every fix-list rule with how often it applied.
+with open(os.path.join(a.reports, 'modernize-skips.tsv'), 'w', encoding='utf-8') as fh:
+    fh.write(''.join(f'{r["line"]}\t{r["total"]}\n' for r in SKIPS))
 print(f'MODERNIZED={changed}')

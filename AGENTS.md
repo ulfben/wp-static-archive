@@ -7,10 +7,10 @@ This file adds the rules for changing the tool itself.
 
 ## Safety rules
 
-- **Build-only unless told otherwise.** `wp-static-archive --build-only ... <output-dir>`
-  needs no sudo and changes nothing outside the output folder. Going live
-  rewrites nginx config and changes what the public sees: leave it to the
-  person, or ask first.
+- **Never `--deploy` unless told to.** `wp-static-archive <url> <install> <output-dir>`
+  only builds: it needs no sudo and changes nothing outside the output folder.
+  `--deploy` rewrites nginx config and changes what the public sees: leave it
+  to the person, or ask first.
 - **Never delete or modify the WordPress install or its database.** The tool
   only reads them. The install is the rollback.
 - **Never write through a hard link.** The archive hard-links most files to the
@@ -34,14 +34,14 @@ This file adds the rules for changing the tool itself.
 |---|---|
 | `wp-static-archive` | Main script (bash): settings, pre-flight, mirror, copy, cleanup, calls the Python steps, stamps pages, writes nginx, live check. The numbered comments (3a, 3b, ...) are the pipeline. |
 | `lib/fixup.py` | `--stage restore`: re-renders content whose plugin is gone (via `lib/wp-helper.php`). Default stage: the fix list, then general link repair and the link check; writes most reports. |
-| `lib/modernize.py` | Removes scripts that need WordPress or outside services and replaces them with native HTML/CSS; copies Google Fonts in; adds the photo viewer; adds theme CSS. Runs before link repair. |
+| `lib/modernize.py` | Removes scripts that need WordPress or outside services and replaces them with native HTML/CSS; copies Google Fonts in; adds the photo viewer; adds theme CSS. Runs before link repair. Each transformation is a named rule in `RULES`, which a fix list can turn off (`skip:`). |
 | `lib/viewer.js` | The `<dialog>` photo viewer, saved in each archive as `archive-lightbox.js`. No dependencies. |
 | `lib/links.py` | Checks links to other sites, looks up Wayback Machine snapshots, and keeps, annotates or rewrites the links per `EXTERNAL_LINKS` and the per-host rules. Runs after link repair; writes `external.txt`. |
 | `lib/wp-helper.php` | Run with `wp eval-file`: public URLs, legacy shortcode renders, data for verify. Read-only. |
 | `themes/<slug>.css` | CSS added to every page that loads `themes/<slug>/`. For what modern WordPress styles break in old themes. |
 | `wp-static-archive-verify` | Compares each live archive with its install: pages, text, files, disk. Read-only. |
 | `wp-static-archive-submit` | Submits live archives to the Wayback Machine's Save Page Now with the user's archive.org keys. Only `--dry-run` is read-only. |
-| `docs/` | `workflow.md` (how to archive a site), `fix-lists.md` (fix list format), `external-links.md`, `wayback.md`. |
+| `docs/` | `workflow.md` (how to archive a site), `fix-lists.md` (fix list format), `external-links.md`, `wayback.md`, `roadmap.md` (planned work; check items off as they land). |
 
 Site-specific data never goes in this repository: settings and fix lists live
 in `~/.config/wp-static-archive/`, caches in `~/.cache/wp-static-archive/`.
@@ -62,6 +62,9 @@ in `~/.config/wp-static-archive/`, caches in `~/.cache/wp-static-archive/`.
 - **Idempotent.** Running modernize or fixup twice on the same archive must
   change nothing the second time. Test it: run the step again and check that
   it reports 0 changes.
+- **Name new modernize rules.** A new transformation in `lib/modernize.py`
+  is an entry in `RULES` with a stable name (fix lists refer to it), and a
+  row in the table in docs/fix-lists.md.
 - **Report every change.** Each change to a page is listed in a report in
   `.archive/` (`fixes.txt`, `modernize.txt`, ...), so a person can review it.
 - **No new dependencies.** Python uses the standard library only (3.10+). The
@@ -121,4 +124,5 @@ Then on real archives, safely:
    browser, console included.
 4. Run the step again: it must report no changes.
 5. For changes to the main script: `bash -n wp-static-archive`, then a full
-   `--build-only` run into a new folder and a read of the summary.
+   build into a new folder (no `--deploy`) and a read of the summary and
+   `.archive/report.json`.

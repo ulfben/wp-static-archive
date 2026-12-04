@@ -20,7 +20,7 @@ behind it. In particular:
 - **Run the tests.** `python3 -m unittest discover -s tests -t .` must pass,
   and a bug fix adds a fixture or test that fails without it.
 - **Run it for real.** Build at least one real WordPress site with your change
-  (`--build-only` is enough for most changes) and say which site type and
+  (a build without `--deploy` is enough for most changes) and say which site type and
   versions you used. A change that was only reasoned about, not run, is not
   ready.
 - **Show the evidence.** The build summary before and after, the reports that

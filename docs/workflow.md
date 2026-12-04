@@ -6,17 +6,17 @@ is written for a person, and is precise enough for an AI agent to follow (see
 
 The tool does the mechanical work. What it cannot do is look at the result
 and judge it: a sidebar that renders blank, a gallery that lost its centring, a
-link to a page that never existed. Plan on two or three build-only rounds per
+link to a page that never existed. Plan on two or three builds per
 site before you put it live.
 
 ## 1. Build a test copy
 
 ```sh
-wp-static-archive --build-only https://example.org/2015/ /srv/example.org/public_html/2015 /tmp/archive-test/2015
+wp-static-archive https://example.org/2015/ /srv/example.org/public_html/2015 /tmp/archive-test/2015
 ```
 
-`--build-only` mirrors and repairs the site but touches neither nginx nor the
-live site, and needs no sudo. Give it an output folder of its own, so a test
+Without `--deploy` the tool mirrors and repairs the site but touches neither
+nginx nor the live site, and needs no sudo. Give it an output folder of its own, so a test
 never lands where a live archive is served. The WordPress install is only read,
 never changed.
 
@@ -45,13 +45,14 @@ to serve that folder):
 | `php-links.txt` | Links to PHP scripts, which cannot run in a static copy (forms, search, old download counters). |
 | `sitefixes.txt` | How often each fix-list rule matched. A rule that matched nothing usually means a typo or a changed page. |
 | `fixes.txt` | Every automatic link repair. Skim it for repairs that look wrong. |
-| `modernize.txt` | Every script that was removed or replaced, per page. |
+| `modernize.txt` | Every script that was removed or replaced, per page. If one of these changes breaks a page, turn that rule off for it in the fix list (`skip:`, [fix-lists.md](fix-lists.md)). |
 | `videos.txt` | Flash video conversions; look for `FAILED`. |
 | `protected.txt` | Pages that were password-protected and will sit behind basic auth. |
 | `soft404.txt`, `offsite.txt` | Files and pages dropped because the live site answered them with an error page or a redirect elsewhere. |
 | `redirects.tsv` | Old addresses that need an nginx redirect to the page's real address. |
 | `external.txt` | Links to other sites, grouped by host: what each does today and its Wayback snapshot. Hosts marked `DECIDE` need a rule ([external-links.md](external-links.md)). |
 | `wget.log` | The raw mirror log, for when something above makes no sense. |
+| `report.json` | The summary's counts under stable names, plus the lists above that decide whether a build is ready (`unpublished`, `missing`, `php_links`, `unused_fix_rules`) and `status`: `built`, `refused` (deploy stopped, see the error) or `live`. For scripts and agents. |
 
 ## 3. Look at the pages
 
@@ -142,10 +143,10 @@ understood.
 
 ## 5. Go live
 
-Run without `--build-only`, as a user who can sudo:
+Run with `--deploy`, as a user who can sudo:
 
 ```sh
-wp-static-archive https://example.org/2015/ /srv/example.org/public_html/2015
+wp-static-archive --deploy https://example.org/2015/ /srv/example.org/public_html/2015
 ```
 
 It builds the copy again, writes the nginx block, tests and reloads nginx, and
@@ -182,8 +183,8 @@ It is the tedious part, and the part where things get missed.
 
 Some ground rules work well:
 
-- **The agent builds and inspects; you approve going live.** Let it run
-  `--build-only` freely. Step 5 needs sudo, rewrites nginx config and changes
+- **The agent builds and inspects; you approve going live.** Let it build
+  freely, but not with `--deploy`. Step 5 needs sudo, rewrites nginx config and changes
   what the public sees, so run it yourself or approve it explicitly.
 - **Never let it delete the WordPress install or the database.** That is the
   only step that cannot be undone, and it is yours.

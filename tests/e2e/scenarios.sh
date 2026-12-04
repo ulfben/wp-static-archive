@@ -22,7 +22,7 @@ await_page() {
   fail "expected '$2' at $1"
 }
 build() {
-  timeout --kill-after=5s 90s ./wp-static-archive "$url" "$install" "$1"
+  timeout --kill-after=5s 90s ./wp-static-archive --deploy "$url" "$install" "$1"
 }
 
 mkdir -p "$install"
@@ -115,6 +115,14 @@ done
 grep -Fq 'Protected archive text.' "$out/protected/index.html" ||
   fail 'archive did not keep the protected page text'
 [[ $(status "${url}protected/") == 401 ]] || fail 'archive did not require authentication'
+python3 - "$out/.archive/report.json" <<'PY' || fail 'report.json does not describe the live build'
+import json, sys
+r = json.load(open(sys.argv[1]))
+assert r['status'] == 'live', r['status']
+assert r['counts']['pages'] > 0 and r['counts']['unpublished'] == 0, r['counts']
+assert r['counts']['protected_paths'] == 1, r['counts']
+assert 'modernize.txt' in r['reports'], r['reports']
+PY
 ./wp-static-archive-verify example.org/2015 | tee /tmp/verify.log || {
   cat "${XDG_STATE_HOME:-$HOME/.local/state}/wp-static-archive/verify/example.org_2015.txt" || true
   fail 'verify found problems'

@@ -18,6 +18,10 @@ remove: theme-backup-old
 
 why: the voting page was only hidden by its address
 protect: secret-voting-page/
+
+why: the gallery's own script still needs jQuery
+skip: jquery
+files: gallery/**
 ```
 
 | Key | Meaning |
@@ -25,8 +29,9 @@ protect: secret-voting-page/
 | `why:` | Required. Shown in the build report. |
 | `find:` / `replace:` | Literal text, one line each. An empty `replace:` deletes the text. Match against the HTML as wget saved it, before the general repair, so links are still absolute `https://…` URLs. |
 | `regex: yes` | Treat `find:` as a Python regular expression (and `replace:` may use `\1`). |
-| `files:` | Glob of files to apply to, relative to the archive root. Default `**/*.html`. |
+| `files:` | Glob of files to apply to, relative to the archive root. Default `**/*.html` (for `skip:`, every file). |
 | `remove:` | Glob of files or folders to leave out of the archive. |
+| `skip:` | A modernize rule (below) not to run, on every page or on the pages `files:` names. The report counts the files it was skipped on. |
 | `protect:` | A page folder (e.g. `secret-voting-page/`) to put behind the archive's basic-auth login, like pages that were password-protected in WordPress. The script adds the nginx rule. |
 | `restore:` / `from:` | Put a file the site links to but the server lost back into the archive. `restore:` is the path the page links to, relative to the archive root. `from:` is an absolute path on the server where a copy survives (another site's install or uploads). The file is hard-linked, so it costs no disk. An `.flv`/`.f4v` is converted to `.mp4` like the rest. |
 
@@ -37,5 +42,25 @@ why: trailer on the Winners page; the file survives in the blog's uploads
 restore: wp-content/movies/trailer[720p].MP4
 from: /srv/blog/public_html/wp-content/uploads/2010/trailer720p.MP4
 ```
+
+## Modernize rules
+
+`lib/modernize.py` changes pages in these steps, in this order. When one
+breaks something on a site, `skip:` turns it off there; `.archive/modernize.txt`
+shows which step changed what on each page.
+
+| Name | What it does |
+|---|---|
+| `slideshows` | jQuery slideshows and carousels (NextGEN and others) become a CSS crossfade |
+| `theme-widgets` | Script-driven theme parts become CSS or HTML: tooltips, a filter toggle (`<details>`), a sideways-scrolling post strip |
+| `video-background` | A jQuery video background becomes a native `<video>` |
+| `widgets` | Social widgets, share buttons, dead embeds and Google Maps become plain links, quotes or an OpenStreetMap embed |
+| `scripts` | Removes scripts that cannot work without WordPress (comment-reply, media editor, Flash players, preloaders, NextGEN helpers) |
+| `fonts` | Copies Google Fonts into the archive (pages and stylesheets) |
+| `jquery` | Drops jQuery from pages where nothing left uses it |
+| `lightbox` | Photo links open in the archive's own `<dialog>` viewer |
+| `styles` | Adds the theme's CSS fixes from `themes/<slug>.css` |
+
+## Reports
 
 The build report lists how often each rule matched. A rule that matches nothing is flagged, because it usually means the page changed or the rule has a typo.

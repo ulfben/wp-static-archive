@@ -3,10 +3,19 @@
 [![tests](https://github.com/ulfben/wp-static-archive/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/ulfben/wp-static-archive/actions/workflows/tests.yml)
 [![end-to-end](https://github.com/ulfben/wp-static-archive/actions/workflows/e2e.yml/badge.svg?branch=main)](https://github.com/ulfben/wp-static-archive/actions/workflows/e2e.yml)
 
-Turn a WordPress site you no longer edit into a static HTML archive that keeps
-working for years, and serve it with nginx in WordPress's place.
+A toolkit for retiring old WordPress installs without losing their sites. It
+builds a reproducible, verifiable static archive of each one, repairs what
+years of plugin churn broke, replaces obsolete web technology (Flash, jQuery
+plugins, outside widgets) with self-contained HTML and CSS, and can serve the
+result with nginx in WordPress's place, at the same addresses.
 
-> Early days: the docs are being written as the tool is used.
+It is made for permanent preservation, not for publishing a site you still
+edit in WordPress. Every old site has its own quirks: adapting the build to
+them is expected, and is done in per-site fix lists and theme CSS that are
+re-applied on every rebuild.
+
+> Early days: the docs are being written as the tool is used. What comes next,
+> and why: [docs/roadmap.md](docs/roadmap.md).
 
 ## What it does
 
@@ -18,17 +27,20 @@ working for years, and serve it with nginx in WordPress's place.
 - Removes what cannot work without WordPress or outside services: Flash video
   becomes `.mp4` with `<video>`, jQuery lightboxes become one small native
   `<dialog>` viewer, social widgets become links, Google Fonts are copied in,
-  jQuery is dropped where nothing uses it.
+  jQuery is dropped where nothing uses it. Each of these is a named rule a
+  fix list can turn off for a site (`skip: jquery`).
 - Checks every link to another site and, if you want, points dead ones at
   the Wayback Machine snapshot from when the page was written, or adds an
   "(archived)" link next to them. You decide per host
   ([docs/external-links.md](docs/external-links.md)).
 - Applies per-site fix lists for one-off content mistakes
   ([docs/fix-lists.md](docs/fix-lists.md)), re-applied on every rebuild.
-- Writes the nginx block, tests and reloads nginx, and checks the live site.
-  Password-protected pages go behind basic auth.
-- `wp-static-archive-verify` checks every archive against its install: no
-  page, text or file lost.
+- Writes a summary of every build, and the same as `.archive/report.json` for
+  scripts and agents.
+- With `--deploy`: writes the nginx block, tests and reloads nginx, and checks
+  the live site. Password-protected pages go behind basic auth.
+- `wp-static-archive-verify` compares each archive with its install to catch
+  missing pages, text, comments and files.
 - `wp-static-archive-submit` asks the Wayback Machine to capture every live
   archive, so a copy survives your server
   ([docs/wayback.md](docs/wayback.md)).
@@ -72,14 +84,16 @@ Update with `git -C ~/wp-static-archive pull`.
 ## Usage
 
 ```sh
-wp-static-archive https://example.org/2015/ /srv/example.org/public_html/2015
-wp-static-archive --build-only https://example.org/2015/ /srv/example.org/public_html/2015 /tmp/out
+wp-static-archive https://example.org/2015/ /srv/example.org/public_html/2015 /tmp/out
+wp-static-archive --deploy https://example.org/2015/ /srv/example.org/public_html/2015
 wp-static-archive-verify
 wp-static-archive-submit --dry-run
 ```
 
-Archive one site at a time, and build-only first: [docs/workflow.md](docs/workflow.md)
-walks through reading the reports, checking the pages and fixing what you find.
+Without `--deploy` the tool only builds: no sudo, and nothing outside the
+output folder changes. Archive one site at a time and build a few times before
+you deploy: [docs/workflow.md](docs/workflow.md) walks through reading the
+reports, checking the pages and fixing what you find.
 
 ## Using it with an AI agent
 
@@ -92,8 +106,8 @@ shell and browser access is good at exactly that.
 Point it at [docs/workflow.md](docs/workflow.md) (how to archive a site) and
 [AGENTS.md](AGENTS.md) (safety rules, layout, how to change the tool). Agents
 that look for `AGENTS.md` or `CLAUDE.md` pick it up automatically. Let the
-agent build and inspect with `--build-only`, and keep going live (sudo,
-nginx) and deleting old installs for yourself.
+agent build and inspect, and keep `--deploy` (sudo, nginx) and deleting old
+installs for yourself.
 
 ## Settings
 

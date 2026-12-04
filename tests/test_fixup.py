@@ -44,6 +44,20 @@ class Fixup(ArchiveFixture):
         self.assertFalse((self.site / 'gallery/page/2/wp-content').exists())
         self.assertEqual('0', out['MISSING'])
 
+    def test_skip_rules_counted_from_modernize(self):
+        with open(self.fixes, 'a', encoding='utf-8') as fh:
+            fh.write('\nwhy: the gallery still needs jQuery\nskip: jquery\nfiles: gallery/**\n'
+                     '\nwhy: matched nothing in modernize\nskip: fonts\n')
+        lines = self.fixes.read_text(encoding='utf-8').splitlines()
+        jquery, fonts = (lines.index(w) + 1 for w in ('why: the gallery still needs jQuery',
+                                                      'why: matched nothing in modernize'))
+        (self.reports / 'modernize-skips.tsv').write_text(f'{jquery}\t3\n{fonts}\t0\n', encoding='utf-8')
+        out = self.fixup()
+        self.assertEqual('1', out['SITE_UNUSED'])
+        report = slurp(self.reports / 'sitefixes.txt')
+        self.assertIn(f'   3x  line {jquery}: the gallery still needs jQuery', report)
+        self.assertIn(f'   0x  line {fonts}: matched nothing in modernize   <-- NO MATCH', report)
+
     def test_fix_list_rerun(self):
         first = self.fixup()
         self.assertEqual('0', first['SITE_UNUSED'])
