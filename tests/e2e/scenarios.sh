@@ -265,9 +265,23 @@ PROTECTED_CONTENT=archive timeout --kill-after=5s 90s ./wp-static-archive --cand
 pid=$!
 # While it builds, WordPress answers only the tool (with its token); the public
 # keeps the archive.
-gated=0; leaked=0
+gated=0; leaked=0; routed=0
+token_of() { sed -n 's/.*\$http_x_wp_static_archive = "\([0-9a-f]*\)".*/\1/p' "$snippet"; }
 while kill -0 "$pid" 2>/dev/null; do
   grep -q 'requests with this run' "$snippet" && gated=1
+  # With the token, WordPress answers: pages, and addresses that are neither a
+  # file nor end in / or .php (wp-json here; NextGEN's nggallery/page/2).
+  token=$(token_of)
+  if [[ -n $token && $routed == 0 ]]; then
+    tpage=$(curl -fsS --max-time 5 -H "X-WP-Static-Archive: $token" "${url}about/" 2>/dev/null) || tpage=
+    tjson=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' -H "X-WP-Static-Archive: $token" "${url}wp-json" 2>/dev/null) || tjson=
+    if [[ $(token_of) == "$token" ]]; then           # the route was there all along
+      [[ $tpage == *'Candidate page content.'* && $tpage != *'Static archive of'* ]] ||
+        fail 'with the token, the page did not come from WordPress'
+      [[ $tjson == 200 ]] || fail "with the token, ${url}wp-json answered $tjson, not WordPress"
+      routed=1
+    fi
+  fi
   page=$(curl -fsS --max-time 5 "${url}about/" 2>/dev/null) || page=
   [[ -z $page || $page == *'Static archive of'* ]] || leaked=1
   sleep 0.2
@@ -275,6 +289,7 @@ done
 wait "$pid" || { cat /tmp/candidate.log; fail 'candidate build failed'; }
 (( leaked == 0 )) || fail 'the public got WordPress while a candidate was built'
 (( gated == 1 )) || fail 'never saw the temporary route for the candidate'
+(( routed == 1 )) || fail 'never got WordPress through the temporary route'
 cmp /tmp/before-candidate.conf "$snippet" || fail 'a candidate left the nginx snippet changed'
 grep -Fq 'Candidate page content.' "$out.candidate/about/index.html" || fail 'the candidate lacks the new content'
 grep -Fq 'Original page content.' "$out/about/index.html" || fail 'a candidate changed the live archive'
