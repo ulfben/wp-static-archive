@@ -66,6 +66,7 @@ if ($mode === 'verify-dump') {
             'kind'     => 'post',
             'id'       => $post->ID,
             'type'     => $post->post_type,
+            'protected' => $post->post_password !== '',
             'url'      => get_permalink($post),
             'title'    => get_the_title($post),
             'content'  => apply_filters('the_content', $post->post_content),

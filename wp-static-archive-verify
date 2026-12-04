@@ -282,6 +282,13 @@ class Site:
         self.finds = [f for f in (norm(re.sub(r'<[^>]+>', ' ', m))
                                   for m in re.findall(r'^find:\s*(.+?)\s*$', self.fixlist, re.M)) if len(f) >= 5]
         self.removes = re.findall(r'^remove:\s*(.+?)\s*$', self.fixlist, re.M)
+        # Built with PROTECTED_CONTENT=skip: password-protected pages hold a note,
+        # not their content. Archives from before the setting kept the content.
+        rj = os.path.join(root, '.archive', 'report.json')
+        try:
+            self.protected_skipped = json.load(open(rj, encoding='utf-8')).get('protected_content') == 'skip'
+        except (OSError, ValueError):
+            self.protected_skipped = False
         self.pagecache = {}
 
     def count(self, key, n=1):
@@ -398,6 +405,10 @@ class Site:
                 else:
                     self.say(f'TITLE MISSING  {label}: {want_title!r}', True)
                     self.count('titles missing')
+            if p.get('protected') and self.protected_skipped:
+                self.say(f'  password-protected, left out (PROTECTED_CONTENT=skip)  {label}')
+                self.count('pages protected and left out')
+                continue
             lines, _ = text_lines(p['content'])
             pings, said = set(), set()
             for c in p['comments']:

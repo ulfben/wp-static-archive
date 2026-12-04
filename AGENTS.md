@@ -21,8 +21,9 @@ This file adds the rules for changing the tool itself.
   `perl -pi`, `mv`), never `>` onto an existing archive file.
 - **Never edit the output by hand.** The next build throws it away. A fix goes
   in a fix list, a theme CSS file or the code (see below).
-- **Keep secrets out.** Password-protected pages are archived behind basic
-  auth; never put a password in a fix list, a report or a commit.
+- **Keep secrets out.** Password-protected pages are left out by default
+  and archived behind basic auth only with `PROTECTED_CONTENT=archive`;
+  never put a password in a fix list, a report or a commit.
 - **Submitting to the Wayback Machine is publishing.** Run
   `wp-static-archive-submit --dry-run` freely; a real run sends the person's
   pages to a public archive under their account: ask first. Never read,

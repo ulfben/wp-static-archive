@@ -47,6 +47,11 @@
 #   LINK_HOSTS    per-host decisions for those links (default CONFIG_DIR/link-hosts.txt)
 #   LINK_LOOKUP_MINUTES  time per build for Wayback Machine lookups (default 5,
 #                 0 for no limit); the next build continues where this one stopped
+#   PROTECTED_CONTENT  skip (default): password-protected pages stay out of the
+#                 archive, a note in place of the password box; archive: unlock
+#                 each with its WordPress password and keep its content behind
+#                 the archive's basic-auth login (needs --deploy or a server set
+#                 up for routes.json's "protected" paths before it is served)
 #   COPY_MODE     copy (default): the archive's files are its own; hardlink: files
 #                 from the install, the video cache and fix-list restores are hard
 #                 links (no extra disk, but nothing may write through them)
@@ -55,12 +60,12 @@ set -euo pipefail
 
 # Version of this tool (everything in this repository). Bump it when the output
 # changes; every archived page names the version that built it.
-VERSION=2026.12.04.4
+VERSION=2026.12.04.5
 
 CONFIG_DIR=${WP_STATIC_ARCHIVE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/wp-static-archive}
 if [[ -f $CONFIG_DIR/config ]]; then
   # shellcheck disable=SC1091
-  ENV_BEFORE=$(declare -p ARCHIVED_BY TOOL_URL FIXES_DIR CACHE_DIR NGINX_DIR SUDO EXTERNAL_LINKS LINK_HOSTS LINK_LOOKUP_MINUTES COPY_MODE 2>/dev/null || true)
+  ENV_BEFORE=$(declare -p ARCHIVED_BY TOOL_URL FIXES_DIR CACHE_DIR NGINX_DIR SUDO EXTERNAL_LINKS LINK_HOSTS LINK_LOOKUP_MINUTES COPY_MODE PROTECTED_CONTENT 2>/dev/null || true)
   . "$CONFIG_DIR/config"
   eval "$ENV_BEFORE"                                   # the environment wins
 fi
@@ -72,6 +77,7 @@ EXTERNAL_LINKS=${EXTERNAL_LINKS:-keep}
 LINK_HOSTS=${LINK_HOSTS:-$CONFIG_DIR/link-hosts.txt}
 LINK_LOOKUP_MINUTES=${LINK_LOOKUP_MINUTES:-5}
 COPY_MODE=${COPY_MODE:-copy}
+PROTECTED_CONTENT=${PROTECTED_CONTENT:-skip}
 export COPY_MODE                                  # also used by lib/fixup.py
 export USER_AGENT="wp-static-archive/$VERSION"   # also used by lib/fixup.py
 
@@ -96,6 +102,8 @@ SUB=${URLPATH%/}                                          # /2015 (or empty at t
 [[ -f $WP/wp-config.php ]] || die "no wp-config.php in $WP"
 [[ $EXTERNAL_LINKS =~ ^(keep|annotate|wayback|off)$ ]] ||
   die "EXTERNAL_LINKS must be keep, annotate, wayback or off (is: $EXTERNAL_LINKS)"
+[[ $PROTECTED_CONTENT =~ ^(skip|archive)$ ]] ||
+  die "PROTECTED_CONTENT must be skip or archive (is: $PROTECTED_CONTENT)"
 [[ $COPY_MODE =~ ^(copy|hardlink)$ ]] || die "COPY_MODE must be copy or hardlink (is: $COPY_MODE)"
 [[ $LINK_LOOKUP_MINUTES =~ ^[0-9]+([.][0-9]+)?$ ]] ||
   die "LINK_LOOKUP_MINUTES must be a number of minutes, 0 for no limit (is: $LINK_LOOKUP_MINUTES)"
@@ -471,20 +479,43 @@ if grep -q 'Static archive of' "$SITE/index.html"; then
 fi
 
 # 3b2. Password-protected pages. The mirror only got WordPress's password box,
-#      which can't work statically. Unlock each page with its own WordPress
+#      which can't work statically.
+#      PROTECTED_CONTENT=skip: the page stays, with a note in place of the box;
+#      its content is never fetched (and the passwords never read).
+#      PROTECTED_CONTENT=archive: unlock each page with its own WordPress
 #      password and save the real content; nginx then guards the path with basic
 #      auth instead (step 4). The password goes through a private file, never argv.
+#      Either way, files the page links to (uploads) are as public as before.
+PFIELDS=url; [[ $PROTECTED_CONTENT == archive ]] && PFIELDS=url,post_password
 (cd "$WP" && wp post list --post_type=any --post_status=publish --has_password=1 \
-    --fields=url,post_password --format=json --skip-themes 2>/dev/null) |
+    --fields="$PFIELDS" --format=json --skip-themes 2>/dev/null) |
   python3 -c 'import json, sys, urllib.parse
 for p in json.load(sys.stdin) or []:
-    print(p["url"] + "\t" + urllib.parse.urlencode({"post_password": p["post_password"]}))' \
+    pw = urllib.parse.urlencode({"post_password": p["post_password"]}) if "post_password" in p else "-"
+    print(p["url"] + "\t" + pw)' \
   > "$WORK/protected.tsv" 2>/dev/null || : > "$WORK/protected.tsv"
-PROTECTED=0; PROTECT_FAILED=0; PROTECT_PATHS=()
+PROTECTED=0; PROTECT_FAILED=0; PROTECT_SKIPPED=0; PROTECT_PATHS=()
 while IFS=$'\t' read -r purl pdata; do
   [[ -z $purl ]] && continue
   PROTECTED=$((PROTECTED + 1))
   ppath=/${purl#*://*/}                               # /2015/members-only/
+  if [[ $PROTECTED_CONTENT == skip ]]; then
+    PROTECT_SKIPPED=$((PROTECT_SKIPPED + 1))
+    pfile="$MIRROR${ppath}index.html"
+    [[ -f $pfile ]] && python3 -I - "$pfile" <<'PY'
+import os, re, sys
+f = sys.argv[1]
+t = open(f, encoding='utf-8', errors='surrogateescape').read()
+note = ('<p class="static-archive-protected">This page was password-protected on the '
+        'original site and is not part of this archive.</p>')
+t = re.sub(r'<form\b[^>]*action=["\'][^"\']*action=postpass[^"\']*["\'][^>]*>.*?</form>',
+           note, t, flags=re.S | re.I)
+with open(f + '.tmp', 'w', encoding='utf-8', errors='surrogateescape') as fh:
+    fh.write(t)
+os.replace(f + '.tmp', f)                  # a new file, never written through
+PY
+    continue
+  fi
   (umask 077; printf '%s' "$pdata" > "$WORK/postpass")
   rm -f "$WORK/pp.cookies"
   (cd "$WORK" && wget -q --save-cookies pp.cookies --keep-session-cookies --max-redirect=0 \
@@ -811,6 +842,7 @@ find "$OUT" -type f -links 1 -exec chmod u=rw,g=r,o=r {} +
 # No timestamp: a rebuild of an unchanged site must give the same files (e2e).
 report_json() {
   STATUS=$1 VERSION=$VERSION URL=$URL OUT=$OUT FIXES_FILE=$FIXES_FILE ALLOW_MISSING=${ALLOW_MISSING:-} \
+  PROTECTED_CONTENT=$PROTECTED_CONTENT \
   C_pages=$HTML C_unpublished=$UNPUBLISHED C_wget_404=$NOTFOUND C_missing=$MISSING \
   C_php_links=$PHPLINKS C_soft_404=$SOFT404 C_offsite=$OFFSITE C_links_repaired=$FIXES \
   C_rotation_fixed=${ROTATED:-0} C_modernized=${MODERNIZED:-0} \
@@ -820,7 +852,7 @@ report_json() {
   C_external_pending=${EXT_PENDING:-0} C_query_variants_dropped=$VARIANTS C_query_loop_pages=$PAGED \
   C_moved_redirects=$MOVED_REDIRECTS C_fix_rules=$SITE_RULES C_fix_rules_unused=$SITE_UNUSED \
   C_redirects_kept=$REDIRECTS C_protected_paths=${#PROTECT_PATHS[@]} C_protected_in_wordpress=$PROTECTED \
-  C_protected_not_unlocked=$PROTECT_FAILED C_search_forms_removed=$SEARCH C_flash_videos=$VIDEOS \
+  C_protected_not_unlocked=$PROTECT_FAILED C_protected_skipped=$PROTECT_SKIPPED C_search_forms_removed=$SEARCH C_flash_videos=$VIDEOS \
   C_flash_videos_failed=$VIDEO_FAILED C_flash_players=${FLASH:-0} C_shortcodes_restored=${RESTORED:-0} \
   C_shortcodes_failed=${RESTORE_FAILED:-0} C_wordpress_links_left=$LEFT C_unmarked_pages=$UNMARKED \
   python3 -I - <<'PY'
@@ -852,7 +884,7 @@ report = {
     'schema_version': 1,
     'tool': 'wp-static-archive', 'version': e['VERSION'], 'status': e['STATUS'],
     'url': e['URL'], 'output': e['OUT'], 'fix_list': e['FIXES_FILE'] if os.path.isfile(e['FIXES_FILE']) else None,
-    'copy_mode': e['COPY_MODE'],
+    'copy_mode': e['COPY_MODE'], 'protected_content': e['PROTECTED_CONTENT'],
     'deploy': {'ready': not errors, 'errors': errors, 'warnings': warnings, 'review': []},
     'counts': dict(sorted(counts.items())),
     'unpublished': lines('unpublished.txt'), 'missing': lines('missing.txt'),
@@ -886,7 +918,12 @@ report() {
   echo "  pages moved to their real address: $MOVED_REDIRECTS needing an nginx redirect   (.archive/redirects.tsv)"
   echo "  site fix rules:       $SITE_RULES ($SITE_UNUSED matched nothing)   (from ${FIXES_FILE/#$HOME/\~}; .archive/sitefixes.txt)"
   echo "  redirects kept:       $REDIRECTS"
-  echo "  behind basic auth:    ${#PROTECT_PATHS[@]} pages ($PROTECTED password-protected in WordPress, $PROTECT_FAILED of them not unlocked)   (.archive/protected.txt)"
+  if [[ $PROTECTED_CONTENT == skip ]]; then
+    echo "  password-protected:   $PROTECT_SKIPPED pages left out, a note in their place (PROTECTED_CONTENT=skip; .archive/protected.txt)"
+  else
+    echo "  password-protected:   $PROTECTED pages unlocked and archived, $PROTECT_FAILED of them failed (PROTECTED_CONTENT=archive)"
+  fi
+  echo "  behind basic auth:    ${#PROTECT_PATHS[@]} pages   (.archive/protected.txt)"
   echo "  search forms removed: $SEARCH pages"
   echo "  Flash videos -> .mp4: $VIDEOS ($VIDEO_FAILED failed)   (.archive/videos.txt)"
   echo "  Flash players replaced: ${FLASH:-0}, lost shortcodes restored on ${RESTORED:-0} pages (${RESTORE_FAILED:-0} failed)"

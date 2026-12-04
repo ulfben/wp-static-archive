@@ -50,7 +50,7 @@ look at first:
 | `fixes.txt` | Every automatic link repair. Skim it for repairs that look wrong. |
 | `modernize.txt` | Every script that was removed or replaced, per page. If one of these changes breaks a page, turn that rule off for it in the fix list (`skip:`, [fix-lists.md](fix-lists.md)). |
 | `videos.txt` | Flash video conversions; look for `FAILED`. |
-| `protected.txt` | Pages that were password-protected and will sit behind basic auth. |
+| `protected.txt` | Pages that were password-protected in WordPress: left out with a note (`PROTECTED_CONTENT=skip`, the default) or kept behind basic auth (`archive`), plus pages a fix list protects. |
 | `soft404.txt`, `offsite.txt` | Files and pages dropped because the live site answered them with an error page or a redirect elsewhere. |
 | `redirects.tsv` | Old addresses that need an nginx redirect to the page's real address. |
 | `routes.json` | Everything the web server must do beyond serving files: redirects (from the Redirection plugin and from `redirects.tsv`), basic-auth paths, plain-permalink and pagination mapping, Flash links to the `.mp4`. The nginx block is generated from it; another server's configuration could be too. |
@@ -155,7 +155,8 @@ wp-static-archive --deploy https://example.org/2015/ /srv/example.org/public_htm
 
 It builds the copy again, writes the nginx block, tests and reloads nginx, and
 checks that the live address serves the archive. Any failure puts the previous
-nginx files back. If the site had password-protected pages, create the
+nginx files back. If the archive has pages behind basic auth
+(`PROTECTED_CONTENT=archive` or `protect:` in a fix list), create the
 basic-auth password file first (the tool tells you the command).
 
 Then verify the live archive against the install:

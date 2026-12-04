@@ -37,7 +37,7 @@ await_page() {
   fail "expected '$2' at $1"
 }
 build() {
-  timeout --kill-after=5s 90s ./wp-static-archive --deploy "$url" "$install" "$1"
+  PROTECTED_CONTENT=archive timeout --kill-after=5s 90s ./wp-static-archive --deploy "$url" "$install" "$1"
 }
 
 mkdir -p "$install"
@@ -124,8 +124,16 @@ NGINX_DIR=/tmp/no-nginx only_build /tmp/out > /tmp/anywhere.log 2>&1 ||
 grep -Fq 'Original page content.' /tmp/out/about/index.html || fail '/tmp/out lacks the About page'
 grep -Fq 'routes.json says what a server must do' /tmp/anywhere.log && ! grep -Fq 'location ^~' /tmp/anywhere.log ||
   { cat /tmp/anywhere.log; fail 'a build into /tmp/out printed an nginx block'; }
-python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["status"] == "built"' \
+python3 -c 'import json, sys; r = json.load(open(sys.argv[1]))
+assert r["status"] == "built" and r["protected_content"] == "skip", r
+assert r["counts"]["protected_skipped"] == 1 and r["counts"]["protected_paths"] == 0, r["counts"]' \
   /tmp/out/.archive/report.json || fail '/tmp/out report.json is wrong'
+# Protected content is opt-in: by default the page keeps a note, not its text.
+! grep -Fq 'Protected archive text.' /tmp/out/protected/index.html ||
+  fail 'a default build archived the protected text'
+grep -Fq 'not part of this archive' /tmp/out/protected/index.html &&
+  ! grep -Fq 'action=postpass' /tmp/out/protected/index.html ||
+  fail 'the protected page did not get the note in place of the password box'
 # Refused before anything is written: inside the install (by a relative path
 # with ..), around it, and a folder that is not an archive.
 mkdir -p /tmp/precious && echo keep > /tmp/precious/notes.txt

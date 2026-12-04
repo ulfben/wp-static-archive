@@ -88,10 +88,11 @@ next site cheap to adapt.
   swapping folders (swapping back on failure) and puts the path's nginx
   block back as it was. `compare --strict` fails on a missing snapshot, a
   lost file or a report list that grew.
-- [ ] **Protected content is opt-in.** A setting such as
-  `PROTECTED=archive|skip`. In a build without `--deploy`, unlocked pages go
-  under a clearly marked folder, with a warning that the output must not be
-  served by a server that isn't set up for it.
+- [x] **Protected content is opt-in.** `PROTECTED_CONTENT=skip|archive`,
+  default `skip`: the page keeps a note in place of the password box and the
+  passwords are never read. `archive` unlocks the content and puts it behind
+  basic auth, as before. Verify knows the difference. The files such a page
+  links to (uploads) are as public as they were on the live site.
 - [ ] **File inventory.** After step 3c, list every copied file that is neither
   an upload nor referenced by a page. Flag suspicious types and names
   (archives, office documents, `.env`, `*key*`, `*backup*`, database dumps)
