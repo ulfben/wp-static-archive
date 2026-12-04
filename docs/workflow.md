@@ -161,7 +161,10 @@ Then verify the live archive against the install:
 wp-static-archive-verify example.org/2015
 ```
 
-It should report 0 problems. Keep the WordPress install until it does, and
+It should report 0 problems. The details are in
+`~/.local/state/wp-static-archive/verify/example.org_2015.txt` (problem lines
+in capitals), and the same as `.json` for scripts and agents. Keep the
+WordPress install until it reports 0 problems, and
 for a while after: rolling back is removing the nginx block.
 
 ## 6. Rebuilding later
