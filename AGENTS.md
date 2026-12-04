@@ -114,6 +114,11 @@ missing page and truncated text, and tests nginx serving plain query
 permalinks, hand-edited rules carried across rebuilds, and redirects seeded
 in the Redirection table.
 
+For changes that alter the output of real sites, the regression run on the
+server (`tests/regress/regress`, see its docstring) snapshots every live
+archive, rebuilds them all and lists what changed per site. Its rebuild step
+deploys, so it is the person's to run.
+
 Then on real archives, safely:
 
 1. Make a throwaway copy of a built archive with hard links (`cp -al archive

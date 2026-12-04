@@ -2,7 +2,8 @@
 import glob, os, py_compile, shutil, subprocess, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PYTHON = [os.path.join(ROOT, f) for f in ('wp-static-archive-verify', 'wp-static-archive-submit')] + \
+PYTHON = [os.path.join(ROOT, f) for f in ('wp-static-archive-verify', 'wp-static-archive-submit',
+                                         os.path.join('tests', 'regress', 'regress'))] + \
     glob.glob(os.path.join(ROOT, 'lib', '*.py'))
 
 

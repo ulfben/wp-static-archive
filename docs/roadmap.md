@@ -64,12 +64,14 @@ next site cheap to adapt.
 
 ### Phase 0: Safety net
 
-- [ ] **Regression script.** Rebuild every archived site without `--deploy`
-  into a scratch tree, run `tests/e2e/compare-archives.py` against the live
-  archives, and summarise the differences per site. Lives outside the repo,
-  or in it with no site names (it reads a list of `url install` pairs).
-- [ ] **Baseline.** Record the current output before Phase 1 changes land, so
-  every later change can be diffed against it.
+- [x] **Regression script.** `tests/regress/regress`: finds every live
+  archive in the nginx snippets (no site names in the repo), takes a
+  hard-linked snapshot, rebuilds each site with `--deploy`, and compares
+  the result with the snapshot, ignoring version and date stamps. A build
+  without `--deploy` can't do it: once a path is served statically, only
+  the deploy step routes it back to WordPress for the mirror.
+- [x] **Baseline.** A snapshot of every live archive, taken before the
+  changes since the first public version were deployed.
 
 ### Phase 1: Safe defaults
 

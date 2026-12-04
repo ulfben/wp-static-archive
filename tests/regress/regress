@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""Rebuild every live archive with a new version of the tool and show what changed.
+
+On the server that serves the archives, with the new version checked out:
+
+  tests/regress/regress list              the archives nginx serves (from the snippets)
+  tests/regress/regress snapshot DIR      hard-linked copy of every live archive into
+                                          DIR/<host>/<path> (no extra disk, no sudo)
+  tests/regress/regress rebuild [SITE ...]
+                                          wp-static-archive --deploy for each archive, one
+                                          after another; needs sudo (asks once, keeps it
+                                          alive); a failed deploy rolls itself back
+  tests/regress/regress compare DIR [SITE ...]
+                                          the live archives against the snapshot: a table
+                                          per site, details in DIR/compare/<host>_<path>.txt
+  tests/regress/regress restore DIR SITE  put the snapshot of one archive back in place
+                                          (the regressed copy is kept next to it)
+
+SITE is <host>/<path>, e.g. example.org/2015. Without SITE, every archive.
+
+A rebuild is a deploy: it replaces what the public sees, so take the snapshot
+first and look at the comparison before anything else. Restoring is a folder
+swap; the nginx block a rebuild keeps does not change.
+
+compare ignores what every rebuild changes: the version and date in each page's
+archive note, and .archive/wget.log. Files that are the same inode in both (the
+hard-linked uploads) are equal without being read.
+"""
+import difflib, glob, os, re, shutil, subprocess, sys, threading, time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+TOOL = os.path.join(os.path.dirname(os.path.dirname(HERE)), 'wp-static-archive')
+NGINX_DIR = os.environ.get('NGINX_DIR', '/etc/nginx')
+SCHEME = os.environ.get('SCHEME', 'https')
+TEXT = {'.html', '.htm', '.css', '.js', '.txt', '.json', '.xml', '.tsv', '.svg'}
+IGNORED = {'.archive/wget.log'}
+STAMPS = [
+    (re.compile(rb'wp-static-archive \d{4}\.\d{2}\.\d{2}(?:\.\d+)?'), rb'wp-static-archive VERSION'),
+    (re.compile(rb'(Archived(?: by [^\n<]+?)? on )\d{4}-\d{2}-\d{2}'), rb'\1DATE'),
+    (re.compile(rb'(wp-static-archive VERSION, )\d{4}-\d{2}-\d{2}'), rb'\1DATE'),
+    (re.compile(rb'(# Static archive made by wp-static-archive on )\d{4}-\d{2}-\d{2}'), rb'\1DATE'),
+]
+# Report files whose line count says something about the build's quality.
+REPORTS = ['unpublished.txt', 'missing.txt', 'php-links.txt', 'soft404.txt', 'offsite.txt',
+           'fixes.txt', 'modernize.txt', 'videos.txt', 'protected.txt', 'redirects.tsv']
+
+
+def archives():
+    """(host, url path, install, live archive dir) for every archive nginx serves."""
+    for conf in sorted(glob.glob(os.path.join(NGINX_DIR, 'snippets', 'static-archive-*.conf'))):
+        host = re.search(r'static-archive-(.+)\.conf$', conf).group(1)
+        text = open(conf, encoding='utf-8').read()
+        for m in re.finditer(r'# BEGIN static-archive (\S+)\n(.*?)# END static-archive', text, re.S):
+            path, body = m.group(1), m.group(2)
+            wp = re.search(r' from (/\S+?)\.?$', body, re.M)
+            root = re.search(r'^\s*root\s+(\S+);', body, re.M)
+            if wp and root:
+                yield host, path, wp.group(1), os.path.join(root.group(1), path.strip('/'))
+
+
+def name(host, path):
+    return host + path.rstrip('/')
+
+
+def chosen(wanted):
+    found = list(archives())
+    if not found:
+        sys.exit(f'no archives in {NGINX_DIR}/snippets/static-archive-*.conf')
+    wanted = [w.strip('/') for w in wanted]
+    unknown = set(wanted) - {name(h, p) for h, p, *_ in found}
+    if unknown:
+        sys.exit('not an archive nginx serves: ' + ', '.join(sorted(unknown)))
+    return [a for a in found if not wanted or name(a[0], a[1]) in wanted]
+
+
+def snap_dir(base, host, path):
+    return os.path.join(base, host, path.strip('/'))
+
+
+# ------------------------------------------------------------------ snapshot
+
+def snapshot(base, wanted):
+    if os.path.exists(base) and os.listdir(base):
+        sys.exit(f'{base} is not empty; take each snapshot into a new folder')
+    for host, path, wp, live in chosen(wanted):
+        dest = snap_dir(base, host, path)
+        os.makedirs(os.path.dirname(dest), exist_ok=True)
+        subprocess.run(['cp', '-al', live, dest], check=True)
+        print(f'{name(host, path)}: {live} -> {dest}')
+    for conf in glob.glob(os.path.join(NGINX_DIR, 'snippets', 'static-archive-*.conf')):
+        shutil.copy(conf, base)                  # the blocks as they were, for reference
+
+
+# ------------------------------------------------------------------ rebuild
+
+def rebuild(wanted):
+    sites = chosen(wanted)
+    subprocess.run(['sudo', '-v'], check=True)   # ask once, up front
+    stop = threading.Event()
+
+    def keep_sudo():
+        while not stop.wait(60):
+            subprocess.run(['sudo', '-n', '-v'], capture_output=True)
+    threading.Thread(target=keep_sudo, daemon=True).start()
+    logs = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),
+                        'wp-static-archive', 'regress')
+    os.makedirs(logs, exist_ok=True)
+    results = []
+    try:
+        for host, path, wp, live in sites:
+            n = name(host, path)
+            log = os.path.join(logs, n.replace('/', '_') + '.log')
+            print(f'=== {n} ({log})', flush=True)
+            start = time.time()
+            with open(log, 'w', encoding='utf-8') as fh:
+                p = subprocess.run([TOOL, '--deploy', f'{SCHEME}://{host}{path}', wp, live],
+                                   stdout=fh, stderr=subprocess.STDOUT)
+            took = f'{time.time() - start:.0f}s'
+            tail = open(log, encoding='utf-8', errors='replace').read().splitlines()[-3:]
+            results.append((n, p.returncode, took))
+            print(f'    {"ok" if p.returncode == 0 else "FAILED (exit %d)" % p.returncode}, {took}')
+            if p.returncode:
+                print('    ' + '\n    '.join(tail))
+    finally:
+        stop.set()
+    failed = [r for r in results if r[1]]
+    print(f'\n{len(results) - len(failed)} rebuilt, {len(failed)} failed'
+          + (': ' + ', '.join(r[0] for r in failed) if failed else ''))
+    sys.exit(1 if failed else 0)
+
+
+# ------------------------------------------------------------------ compare
+
+def files(root):
+    out = {}
+    for d, dirs, names in os.walk(root):
+        for f in names:
+            p = os.path.join(d, f)
+            rel = os.path.relpath(p, root).replace(os.sep, '/')
+            if rel not in IGNORED:
+                out[rel] = p
+    return out
+
+
+def normalized(p):
+    data = open(p, 'rb').read()
+    if os.path.splitext(p)[1].lower() in TEXT:
+        for rx, sub in STAMPS:
+            data = rx.sub(sub, data)
+    return data
+
+
+def same(a, b):
+    sa, sb = os.stat(a), os.stat(b)
+    if (sa.st_dev, sa.st_ino) == (sb.st_dev, sb.st_ino):
+        return True
+    if os.path.splitext(a)[1].lower() not in TEXT and sa.st_size != sb.st_size:
+        return False
+    return normalized(a) == normalized(b)
+
+
+def lines(p):
+    return len(open(p, encoding='utf-8', errors='replace').read().splitlines()) if os.path.isfile(p) else None
+
+
+def compare(base, wanted):
+    outdir = os.path.join(base, 'compare')
+    os.makedirs(outdir, exist_ok=True)
+    rows = []
+    for host, path, wp, live in chosen(wanted):
+        n = name(host, path)
+        snap = snap_dir(base, host, path)
+        if not os.path.isdir(snap):
+            print(f'{n}: no snapshot in {snap}, skipped', file=sys.stderr)
+            continue
+        old, new = files(snap), files(live)
+        added = sorted(new.keys() - old.keys())
+        removed = sorted(old.keys() - new.keys())
+        changed = sorted(f for f in old.keys() & new.keys() if not same(old[f], new[f]))
+        pages = lambda fs: [f for f in fs if not f.startswith('.archive/') and f.endswith(('.html', '.htm'))]
+        other = lambda fs: [f for f in fs if not f.startswith('.archive/') and not f.endswith(('.html', '.htm'))]
+        report = lambda fs: [f for f in fs if f.startswith('.archive/')]
+        deltas = []
+        for r in REPORTS:
+            a, b = lines(os.path.join(snap, '.archive', r)), lines(os.path.join(live, '.archive', r))
+            if a != b:
+                deltas.append(f'{r} {a if a is not None else "-"}->{b if b is not None else "-"}')
+        rows.append((n, len(pages(changed)), len(pages(added)), len(pages(removed)),
+                     len(other(changed)) + len(other(added)) + len(other(removed)), deltas))
+        detail = os.path.join(outdir, n.replace('/', '_') + '.txt')
+        with open(detail, 'w', encoding='utf-8') as fh:
+            fh.write(f'# {n}: live {live} vs snapshot {snap}\n')
+            for title, fs in (('ADDED', added), ('REMOVED', removed), ('CHANGED', changed)):
+                fh.write(f'\n## {title} ({len(fs)})\n' + ''.join(f'{f}\n' for f in fs))
+            fh.write('\n## REPORT LINE COUNTS\n' + ''.join(f'{d}\n' for d in deltas))
+            fh.write('\n## DIFFS (changed text files, first 60 lines each)\n')
+            for f in changed:
+                if os.path.splitext(f)[1].lower() not in TEXT or f in IGNORED:
+                    continue
+                a = normalized(old[f]).decode('utf-8', 'replace').splitlines()
+                b = normalized(new[f]).decode('utf-8', 'replace').splitlines()
+                diff = list(difflib.unified_diff(a, b, f'snapshot/{f}', f'live/{f}', lineterm='', n=1))
+                fh.write('\n'.join(diff[:60]) + ('\n...\n' if len(diff) > 60 else '\n'))
+    if not rows:
+        sys.exit('nothing compared')
+    w = max(len(r[0]) for r in rows)
+    print(f'{"archive":<{w}}  pages changed  added  removed  other files  report lines')
+    for n, ch, ad, rm, ot, deltas in rows:
+        print(f'{n:<{w}}  {ch:>13}  {ad:>5}  {rm:>7}  {ot:>11}  {", ".join(deltas) or "-"}')
+    print(f'\nDetails and diffs: {outdir}/<host>_<path>.txt')
+
+
+# ------------------------------------------------------------------ restore
+
+def restore(base, wanted):
+    if len(wanted) != 1:
+        sys.exit('restore takes exactly one SITE')
+    (host, path, wp, live), = chosen(wanted)
+    snap = snap_dir(base, host, path)
+    if not os.path.isdir(snap):
+        sys.exit(f'no snapshot in {snap}')
+    kept = f'{live}.regressed-{time.strftime("%Y%m%d-%H%M%S")}'
+    os.rename(live, kept)
+    subprocess.run(['cp', '-al', snap, live], check=True)
+    print(f'{name(host, path)}: snapshot put back in {live}; the rebuilt copy is in {kept}')
+
+
+def main():
+    a = sys.argv[1:]
+    if not a or a[0] not in ('list', 'snapshot', 'rebuild', 'compare', 'restore'):
+        sys.exit(__doc__)
+    cmd, rest = a[0], a[1:]
+    if cmd == 'list':
+        for host, path, wp, live in chosen(rest):
+            print(f'{name(host, path)}\t{wp}\t{live}')
+    elif cmd == 'rebuild':
+        rebuild(rest)
+    else:
+        if not rest:
+            sys.exit(f'{cmd} needs DIR')
+        {'snapshot': snapshot, 'compare': compare, 'restore': restore}[cmd](
+            os.path.abspath(rest[0]), rest[1:])
+
+
+if __name__ == '__main__':
+    main()
