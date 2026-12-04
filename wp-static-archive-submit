@@ -14,7 +14,9 @@ documents.
 
 Pages behind the archive's login (password-protected in WordPress) are never
 submitted: they are found in each archive's .archive/protected.txt and in the
-nginx block's auth_basic locations.
+nginx block's auth_basic locations. An archive whose build left files awaiting
+review (report.json deploy.review, see lib/inventory.py) is not submitted at
+all: a capture can't be taken back.
 
 It finds the archives from the nginx blocks wp-static-archive wrote, like
 wp-static-archive-verify. It keeps a record in
@@ -149,10 +151,18 @@ for host, path, root, locked in archives():
     name = f'{host}{path}'.rstrip('/')
     if wanted and name not in wanted:
         continue
+    try:
+        review = (json.load(open(os.path.join(root, '.archive', 'report.json'), encoding='utf-8'))
+                  .get('deploy') or {}).get('review') or []
+    except (OSError, ValueError):
+        review = []
+    if review:
+        print(f'{name}: skipped, {len(review)} files await review (.archive/inventory.txt)')
+        continue
     pages, files = targets(host, path, root, locked)
     work.append((name, pages, files))
     print(f'{name}: {len(pages)} pages' + (f', {len(files)} linked files' if a.files else ''))
-missing = set(wanted) - {n for n, _, _ in work}
+missing = set(wanted) - {n for n, _, _ in work} - {f'{h}{p}'.rstrip('/') for h, p, *_ in archives()}
 if missing:
     sys.exit(f'not found among the archives nginx serves: {", ".join(sorted(missing))}')
 # Every archive's pages before any linked file: the files (full-size photos,

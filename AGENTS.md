@@ -38,6 +38,7 @@ This file adds the rules for changing the tool itself.
 | `lib/modernize.py` | Removes scripts that need WordPress or outside services and replaces them with native HTML/CSS; copies Google Fonts in; adds the photo viewer; adds theme CSS. Runs before link repair. Each transformation is a named rule in `RULES`, which a fix list can turn off (`skip:`). |
 | `lib/viewer.js` | The `<dialog>` photo viewer, saved in each archive as `archive-lightbox.js`. No dependencies. |
 | `lib/links.py` | Checks links to other sites, looks up Wayback Machine snapshots, and keeps, annotates or rewrites the links per `EXTERNAL_LINKS` and the per-host rules. Runs after link repair; writes `external.txt`. |
+| `lib/inventory.py` | Classifies every archived file by name (left out: dumps, keys, credentials; held for review: archives, documents, "backup" names); `allow:`/`remove:` in the fix list decide. `--deploy` and submit refuse while anything awaits review. |
 | `lib/routes.py` | Writes `.archive/routes.json` (redirects, basic-auth paths, plain-permalink and pagination mapping, Flash links), which does not depend on the server, and generates the nginx rules from it. |
 | `lib/wp-helper.php` | Run with `wp eval-file`: public URLs, legacy shortcode renders, data for verify. Read-only. |
 | `themes/<slug>.css` | CSS added to every page that loads `themes/<slug>/`. For what modern WordPress styles break in old themes. |

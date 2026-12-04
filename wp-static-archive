@@ -60,7 +60,7 @@ set -euo pipefail
 
 # Version of this tool (everything in this repository). Bump it when the output
 # changes; every archived page names the version that built it.
-VERSION=2026.12.04.5
+VERSION=2026.12.04.6
 
 CONFIG_DIR=${WP_STATIC_ARCHIVE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/wp-static-archive}
 if [[ -f $CONFIG_DIR/config ]]; then
@@ -157,8 +157,8 @@ STATIC_ROOT=${OUT%"$SUB"}
 HERE=$(dirname "$(readlink -f "$0")")
 LIB="$HERE/lib"
 FIXUP="$LIB/fixup.py"; MODERNIZE="$LIB/modernize.py"; HELPER="$LIB/wp-helper.php"; LINKS="$LIB/links.py"
-ROUTES="$LIB/routes.py"
-for f in "$FIXUP" "$MODERNIZE" "$HELPER" "$LINKS" "$ROUTES" "$LIB/viewer.js"; do
+ROUTES="$LIB/routes.py"; INVENTORY="$LIB/inventory.py"
+for f in "$FIXUP" "$MODERNIZE" "$HELPER" "$LINKS" "$ROUTES" "$INVENTORY" "$LIB/viewer.js"; do
   [[ -f $f ]] || die "$f not found (keep lib/ next to $0)"
 done
 if [[ -n $SUB ]]; then
@@ -782,6 +782,17 @@ if [[ $EXTERNAL_LINKS != off ]]; then
   (( ${EXT_PENDING:-0} )) &&
     echo "note: $EXT_PENDING Wayback lookups did not fit in $LINK_LOOKUP_MINUTES minutes; the next build continues them" >&2
 fi
+# 3e5. File inventory (lib/inventory.py): database dumps, keys and credentials
+#      leave the archive; archives, office documents and names like "backup"
+#      stay but need a decision in the fix list (allow: or remove:) before
+#      --deploy publishes the archive. See .archive/inventory.txt.
+log "taking inventory of the files"
+INVOUT=$(python3 -I "$INVENTORY" --site "$SITE" --reports "$WORK" --fixes "$FIXES_FILE") ||
+  die "lib/inventory.py failed (see above)"
+eval "$(grep -E '^INV_[A-Z_]+=[0-9]+$' <<< "$INVOUT")"
+(( INV_EXCLUDED )) && echo "warning: $INV_EXCLUDED files look like database dumps, keys or credentials and were left out (see .archive/inventory.txt)" >&2
+(( INV_PENDING )) && echo "warning: $INV_PENDING files need a decision before --deploy publishes this (allow: or remove: in the fix list; .archive/inventory.txt suggests the lines)" >&2
+
 # 3f. Mark every page: an HTML comment plus a generator meta tag that replaces
 #     WordPress's own. Check with: curl -s <url> | grep generator
 STAMP=$(date +%Y-%m-%d)
@@ -826,7 +837,7 @@ NOTFOUND=$(grep -c ' ERROR 404' "$WORK/wget.log" || true)
 # 3h. Move into place, keeping the previous copy until the new one is live.
 if [[ -e $OUT ]]; then PREV="$OUT.prev-$(date +%Y%m%d-%H%M%S)"; mv "$OUT" "$PREV"; SWAPPED=1; fi
 mkdir -p "$SITE/.archive"
-cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected.txt,redirects.tsv,routes.json,videos.txt,restored.txt,fixes.txt,sitefixes.txt,rotation.txt,modernize.txt,external.txt,unpublished.txt,urls.txt} "$SITE/.archive/" 2>/dev/null || true
+cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected.txt,redirects.tsv,routes.json,videos.txt,restored.txt,fixes.txt,sitefixes.txt,rotation.txt,modernize.txt,external.txt,unpublished.txt,urls.txt,inventory.txt,inventory-pending.txt,inventory-excluded.txt} "$SITE/.archive/" 2>/dev/null || true
 [[ -f $FIXES_FILE ]] && cp "$FIXES_FILE" "$SITE/.archive/fix-list.txt"
 mv "$SITE" "$OUT"
 # Hard-linked files share permissions with the live install, so leave those alone.
@@ -855,6 +866,8 @@ report_json() {
   C_protected_not_unlocked=$PROTECT_FAILED C_protected_skipped=$PROTECT_SKIPPED C_search_forms_removed=$SEARCH C_flash_videos=$VIDEOS \
   C_flash_videos_failed=$VIDEO_FAILED C_flash_players=${FLASH:-0} C_shortcodes_restored=${RESTORED:-0} \
   C_shortcodes_failed=${RESTORE_FAILED:-0} C_wordpress_links_left=$LEFT C_unmarked_pages=$UNMARKED \
+  C_files=$INV_FILES C_files_unreferenced=$INV_UNREFERENCED C_files_excluded=$INV_EXCLUDED \
+  C_files_allowed=$INV_ALLOWED C_files_pending_review=$INV_PENDING \
   python3 -I - <<'PY'
 import json, os
 e = os.environ
@@ -880,12 +893,15 @@ for key, what in (('missing', 'broken local links (missing.txt)'),
         warnings.append(f'{c(key)} {what}')
 if unused:
     warnings.append(f'{len(unused)} fix rules matched nothing (sitefixes.txt)')
+if c('files_excluded'):
+    warnings.append(f"{c('files_excluded')} files left out as dumps, keys or credentials (inventory.txt)")
+review = [f'{p}: allow: or remove: in the fix list (inventory.txt)' for p in lines('inventory-pending.txt')]
 report = {
     'schema_version': 1,
     'tool': 'wp-static-archive', 'version': e['VERSION'], 'status': e['STATUS'],
     'url': e['URL'], 'output': e['OUT'], 'fix_list': e['FIXES_FILE'] if os.path.isfile(e['FIXES_FILE']) else None,
     'copy_mode': e['COPY_MODE'], 'protected_content': e['PROTECTED_CONTENT'],
-    'deploy': {'ready': not errors, 'errors': errors, 'warnings': warnings, 'review': []},
+    'deploy': {'ready': not errors and not review, 'errors': errors, 'warnings': warnings, 'review': review},
     'counts': dict(sorted(counts.items())),
     'unpublished': lines('unpublished.txt'), 'missing': lines('missing.txt'),
     'php_links': lines('php-links.txt'), 'unused_fix_rules': unused,
@@ -927,6 +943,7 @@ report() {
   echo "  search forms removed: $SEARCH pages"
   echo "  Flash videos -> .mp4: $VIDEOS ($VIDEO_FAILED failed)   (.archive/videos.txt)"
   echo "  Flash players replaced: ${FLASH:-0}, lost shortcodes restored on ${RESTORED:-0} pages (${RESTORE_FAILED:-0} failed)"
+  echo "  files:                $INV_FILES ($INV_UNREFERENCED linked from no page; $INV_EXCLUDED left out as dumps/keys; $INV_ALLOWED allowed, $INV_PENDING awaiting review)   (.archive/inventory.txt)"
   echo "  pages still naming wp-json/xmlrpc/feed: $LEFT"
   echo "  pages without the static-archive marker: $UNMARKED"
 }
@@ -963,6 +980,14 @@ if [[ $UNPUBLISHED -gt 0 && -z ${ALLOW_MISSING:-} ]]; then
   report refused
   die "$UNPUBLISHED published posts/pages are missing from the copy (see $OUT/.archive/unpublished.txt).
        nginx was not changed. Check them, or rerun with ALLOW_MISSING=1 to publish anyway."
+fi
+
+# Files that need a person's decision: permissive while building, not when
+# publishing. The fix list allows or removes each (inventory.txt suggests how).
+if [[ $INV_PENDING -gt 0 ]]; then
+  report refused
+  die "$INV_PENDING files need a decision before this is published (see $OUT/.archive/inventory.txt).
+       Add allow: or remove: for each to $FIXES_FILE and rebuild. nginx was not changed."
 fi
 
 # Password-protected pages are served behind basic auth; without the password

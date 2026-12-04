@@ -93,11 +93,15 @@ next site cheap to adapt.
   passwords are never read. `archive` unlocks the content and puts it behind
   basic auth, as before. Verify knows the difference. The files such a page
   links to (uploads) are as public as they were on the live site.
-- [ ] **File inventory.** After step 3c, list every copied file that is neither
-  an upload nor referenced by a page. Flag suspicious types and names
-  (archives, office documents, `.env`, `*key*`, `*backup*`, database dumps)
-  and stop until a fix list accepts or removes each one (`allow: path` /
-  `remove: path`).
+- [x] **File inventory.** `lib/inventory.py` after link repair: every file
+  by its name, wherever it is and whether a page links to it: dumps, keys
+  and credentials are left out; archives, office documents, CSV and names
+  like "backup" are held for review; the rest is listed, unreferenced files
+  counted. Permissive while building, conservative when publishing: the
+  build completes, `--deploy` and the Wayback submission refuse until the
+  fix list says `allow:` or `remove:` for each, verify reports them, and
+  `regress compare` counts them. `regress inventory` runs it read-only over
+  every live archive, for a one-time review with suggested fix-list lines.
 - [x] **Copy mode.** `COPY_MODE=hardlink|copy`, defaulting to `copy`, for
   the uploads, converted videos and fix-list restores. Hard links save the
   disk on large archive sets, but they make "the install is never modified"

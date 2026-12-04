@@ -16,6 +16,9 @@ replace:
 why: old copy of the theme, not used by any page
 remove: theme-backup-old
 
+why: the press kit was a public download
+allow: downloads/presskit.zip
+
 why: the voting page was only hidden by its address
 protect: secret-voting-page/
 
@@ -31,6 +34,7 @@ files: gallery/**
 | `regex: yes` | Treat `find:` as a Python regular expression (and `replace:` may use `\1`). |
 | `files:` | Glob of files to apply to, relative to the archive root. Default `**/*.html` (for `skip:`, every file). |
 | `remove:` | Glob of files or folders to leave out of the archive. |
+| `allow:` | A file the inventory holds for review (an archive, an office document, a name with "backup" in it; see `.archive/inventory.txt`) that may be published. Also overrides the inventory leaving out a file that looks like a dump or key. Name the file: a glob like `**/*.zip` would also allow a backup someone zips up later. |
 | `skip:` | A modernize rule (below) not to run, on every page or on the pages `files:` names. The report counts the files it was skipped on. |
 | `protect:` | A page folder (e.g. `secret-voting-page/`) to put behind the archive's basic-auth login, like pages that were password-protected in WordPress. The script adds the nginx rule. |
 | `restore:` / `from:` | Put a file the site links to but the server lost back into the archive. `restore:` is the path the page links to, relative to the archive root. `from:` is an absolute path on the server where a copy survives (another site's install or uploads). The file is copied (hard-linked with `COPY_MODE=hardlink`, so it costs no disk). An `.flv`/`.f4v` is converted to `.mp4` like the rest. |

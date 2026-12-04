@@ -23,6 +23,8 @@ wp-static-archive-submit --files            # also the photos, video and documen
   `--files` a gallery's thumbnails are saved but not the photos they open.
 - Never the password-protected pages: they are skipped using each archive's
   `.archive/protected.txt` and the nginx block's basic-auth locations.
+- Never an archive with files awaiting review (`deploy.review` in its
+  `.archive/report.json`): a capture can't be taken back.
 
 ## Keys
 
