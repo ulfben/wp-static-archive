@@ -87,6 +87,35 @@ class Modernize(ArchiveFixture):
         self.modernize()
         self.assert_expected('public-editor.html', 'no-editor.html')
 
+    def test_fix_list_skips_rules(self):
+        fixes = self.work / 'fixes.txt'
+        fixes.write_text('# turned off for one page\n'
+                         'why: the page still needs jQuery\n'
+                         'skip: jquery\n'
+                         'files: jquery-data.html\n'
+                         '\n'
+                         'why: no photo viewer on this site\n'
+                         'skip: lightbox\n'
+                         '\n'
+                         'why: matches no file\n'
+                         'skip: fonts\n'
+                         'files: nowhere/**\n', encoding='utf-8')
+        self.run_tool('--cache', self.cache, '--themes', self.fixture / 'themes', '--fixes', fixes)
+        self.assertIn('jquery.min', slurp(self.site / 'jquery-data.html'))
+        self.assertFalse((self.site / 'archive-lightbox.js').exists())
+        counts = dict(l.split('\t') for l in slurp(self.reports / 'modernize-skips.tsv').splitlines())
+        self.assertEqual({'2', '6', '9'}, set(counts))       # each rule by its first line
+        self.assertEqual('1', counts['2'])
+        self.assertGreater(int(counts['6']), 1)
+        self.assertEqual('0', counts['9'])
+
+    def test_fix_list_names_an_unknown_rule(self):
+        fixes = self.work / 'fixes.txt'
+        fixes.write_text('why: typo\nskip: jqeury\n', encoding='utf-8')
+        with self.assertRaises(SystemExit) as raised:
+            self.run_tool('--cache', self.cache, '--fixes', fixes)
+        self.assertIn('skip: jqeury is not a modernize rule', str(raised.exception.code))
+
     def test_second_run_reports_no_changes(self):
         self.assertGreater(int(self.modernize()['MODERNIZED']), 0)
         self.assertEqual('0', self.modernize()['MODERNIZED'])

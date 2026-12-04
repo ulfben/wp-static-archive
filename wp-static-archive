@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# wp-static-archive: turn one WordPress install into a static HTML copy and serve it
-# with nginx in WordPress's place.
+# wp-static-archive: turn one WordPress install into a static HTML copy and, with
+# --deploy, serve it with nginx in WordPress's place.
 #
-# usage: wp-static-archive [--build-only] <site-url/> <wp-install-dir> [output-dir]
+# usage: wp-static-archive [--deploy] <site-url/> <wp-install-dir> [output-dir]
 #   e.g. wp-static-archive https://example.org/2015/ /srv/example.org/public_html/2015
 #   output-dir defaults to <site-dir>/static/<path>, here /srv/example.org/static/2015
 #   WordPress must live in a sub-path of the site (/2015/), next to its siblings.
 #
-# Default mode. Run it yourself in an SSH session; it asks for your sudo password once.
+# Default: step 3 only, no sudo. Builds the copy, touches nothing outside the output
+# folder, and prints the nginx block instead of installing it. (--build-only, the
+# old name for this, is still accepted.)
+#
+# --deploy: all five steps. Run it yourself in an SSH session; it asks for your sudo
+# password once.
 #   1. Pre-flight: refuses if the site config has rules that would override the archive.
 #   2. Rebuild: if the path is already served from a static archive, swaps its nginx
 #      block for a temporary one that routes the path to WordPress (with the site's
@@ -23,8 +28,6 @@
 #   Any failure in steps 2-5 puts the previous nginx files and the previous archive
 #   folder back and reloads; a failed build is kept as <output-dir>.failed-<time>.
 #   The WordPress install is never touched, so rollback is removing the block.
-#
-# --build-only: step 3 only, no sudo. Prints the nginx block instead of installing it.
 #
 # Settings, from the environment or from ~/.config/wp-static-archive/config (a
 # shell file of NAME=value lines; the environment wins):
@@ -42,7 +45,7 @@ set -euo pipefail
 
 # Version of this tool (everything in this repository). Bump it when the output
 # changes; every archived page names the version that built it.
-VERSION=2026.12.03.3
+VERSION=2026.12.04
 
 CONFIG_DIR=${WP_STATIC_ARCHIVE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/wp-static-archive}
 if [[ -f $CONFIG_DIR/config ]]; then
@@ -62,10 +65,17 @@ export USER_AGENT="wp-static-archive/$VERSION"   # also used by lib/fixup.py
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "[$(date +%H:%M:%S)] $*"; }
-usage="usage: $0 [--build-only] <site-url/> <wp-install-dir> [output-dir]"
+usage="usage: $0 [--deploy] <site-url/> <wp-install-dir> [output-dir]"
 
-BUILD_ONLY=0
-[[ ${1:-} == --build-only ]] && { BUILD_ONLY=1; shift; }
+BUILD_ONLY=1
+while [[ ${1:-} == --* ]]; do
+  case $1 in
+    --deploy) BUILD_ONLY=0 ;;
+    --build-only) BUILD_ONLY=1 ;;
+    *) die "unknown option $1; $usage" ;;
+  esac
+  shift
+done
 [[ $# -eq 2 || $# -eq 3 ]] || die "$usage"
 URL=$1; WP=${2%/}
 [[ $URL =~ ^https?://([^/]+)(/.*/)$ ]] || die "site URL must end in /"
@@ -283,9 +293,9 @@ if [[ -n $PFX ]] && (cd "$WP" && wp db query "SELECT 1 FROM ${PFX}redirection_it
 fi
 if [[ $BUILD_ONLY -eq 1 ]]; then
   [[ $WAS_STATIC -eq 1 ]] && die "$URLPATH is served from a static archive already;
-       a rebuild needs the nginx step, so run without --build-only"
+       a rebuild needs the nginx step, so run with --deploy"
 else
-  $SUDO true || die "needs sudo for the nginx step (or use --build-only)"
+  $SUDO true || die "needs sudo for the nginx step (or leave out --deploy to only build)"
 fi
 BK=$(mktemp -d)
 mkdir -p "$(dirname "$OUT")"
@@ -625,7 +635,7 @@ fi
 #      link repair, so the new files are checked too. See .archive/modernize.txt.
 log "modernizing scripts"
 MODOUT=$(python3 -I "$MODERNIZE" --site "$SITE" --sub "$SUB" --url "$URL" --reports "$WORK" \
-          --cache "$CACHE_DIR/fonts" --themes "$HERE/themes") ||
+          --cache "$CACHE_DIR/fonts" --themes "$HERE/themes" --fixes "$FIXES_FILE") ||
   die "lib/modernize.py failed (see above)"
 eval "$(grep -E '^MODERNIZED=[0-9]+$' <<< "$MODOUT")"
 
@@ -732,7 +742,48 @@ mv "$SITE" "$OUT"
 find "$OUT" -type d -exec chmod u=rwx,g=rx,o=rx {} +
 find "$OUT" -type f -links 1 -exec chmod u=rw,g=r,o=r {} +
 
+# The summary below, as .archive/report.json for scripts and agents: the same
+# counts under stable names, the report files they come from, and the lists a
+# build is judged by. status: built, refused (not deployed, see the error) or live.
+report_json() {
+  STATUS=$1 VERSION=$VERSION URL=$URL OUT=$OUT FIXES_FILE=$FIXES_FILE \
+  C_pages=$HTML C_unpublished=$UNPUBLISHED C_wget_404=$NOTFOUND C_missing=$MISSING \
+  C_php_links=$PHPLINKS C_soft_404=$SOFT404 C_offsite=$OFFSITE C_links_repaired=$FIXES \
+  C_rotation_fixed=${ROTATED:-0} C_modernized=${MODERNIZED:-0} \
+  C_external_links=${EXT_LINKS:-0} C_external_hosts=${EXT_HOSTS:-0} C_external_bad=${EXT_BAD:-0} \
+  C_external_undecided=${EXT_UNDECIDED:-0} C_external_annotated=${EXT_ANNOTATED:-0} \
+  C_external_wayback=${EXT_WAYBACK:-0} C_external_rewritten=${EXT_REWRITTEN:-0} \
+  C_external_pending=${EXT_PENDING:-0} C_query_variants_dropped=$VARIANTS C_query_loop_pages=$PAGED \
+  C_moved_redirects=$MOVED_REDIRECTS C_fix_rules=$SITE_RULES C_fix_rules_unused=$SITE_UNUSED \
+  C_redirects_kept=$REDIRECTS C_protected_paths=${#PROTECT_PATHS[@]} C_protected_in_wordpress=$PROTECTED \
+  C_protected_not_unlocked=$PROTECT_FAILED C_search_forms_removed=$SEARCH C_flash_videos=$VIDEOS \
+  C_flash_videos_failed=$VIDEO_FAILED C_flash_players=${FLASH:-0} C_shortcodes_restored=${RESTORED:-0} \
+  C_shortcodes_failed=${RESTORE_FAILED:-0} C_wordpress_links_left=$LEFT C_unmarked_pages=$UNMARKED \
+  python3 -I - <<'PY'
+import datetime, json, os
+e = os.environ
+arch = os.path.join(e['OUT'], '.archive')
+def lines(name):
+    p = os.path.join(arch, name)
+    return open(p, encoding='utf-8', errors='replace').read().splitlines() if os.path.isfile(p) else []
+counts = {k[2:].lower(): int(v) for k, v in e.items() if k.upper().startswith('C_') and v.isdigit()}
+report = {
+    'tool': 'wp-static-archive', 'version': e['VERSION'], 'status': e['STATUS'],
+    'built': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
+    'url': e['URL'], 'output': e['OUT'], 'fix_list': e['FIXES_FILE'] if os.path.isfile(e['FIXES_FILE']) else None,
+    'counts': dict(sorted(counts.items())),
+    'unpublished': lines('unpublished.txt'), 'missing': lines('missing.txt'),
+    'php_links': lines('php-links.txt'), 'unused_fix_rules': [l.strip() for l in lines('sitefixes.txt') if 'NO MATCH' in l],
+    'reports': sorted(f for f in os.listdir(arch) if f != 'report.json'),
+}
+with open(os.path.join(arch, 'report.json'), 'w', encoding='utf-8') as fh:
+    json.dump(report, fh, indent=2, ensure_ascii=False)
+    fh.write('\n')
+PY
+}
+
 report() {
+  report_json "$1"
   echo
   echo "archived $URL -> $OUT"
   echo "  pages:                $HTML"
@@ -761,9 +812,9 @@ report() {
 }
 
 if [[ $BUILD_ONLY -eq 1 ]]; then
-  report
+  report built
   echo
-  echo "--build-only: nginx untouched. To serve it, run again without --build-only,"
+  echo "built only: nginx untouched. To serve it, run again with --deploy,"
   echo "or add this to $SNIP and include that snippet in: ${CONFS[*]}"
   echo
   new_block
@@ -774,7 +825,7 @@ fi
 
 # Do not replace a live site with a copy that lacks published content.
 if [[ $UNPUBLISHED -gt 0 && -z ${ALLOW_MISSING:-} ]]; then
-  report
+  report refused
   die "$UNPUBLISHED published posts/pages are missing from the copy (see $OUT/.archive/unpublished.txt).
        nginx was not changed. Check them, or rerun with ALLOW_MISSING=1 to publish anyway."
 fi
@@ -782,7 +833,7 @@ fi
 # Password-protected pages are served behind basic auth; without the password
 # file nginx would answer them with 500.
 if (( ${#PROTECT_PATHS[@]} )) && ! $SUDO test -s "$NGINX_DIR/htpasswd-$HOST"; then
-  report
+  report refused
   die "${#PROTECT_PATHS[@]} pages were password-protected in WordPress and need
        $NGINX_DIR/htpasswd-$HOST, which does not exist. Create it once with
          sudo htpasswd -c $NGINX_DIR/htpasswd-$HOST <user>
@@ -829,5 +880,5 @@ if [[ -z ${SKIP_LIVE_CHECK:-} ]]; then
 fi
 DIRTY=0; SWAPPED=0
 [[ -n $PREV ]] && rm -rf "$PREV"
-report
+report live
 echo "  live:                 yes (nginx block in $SNIP)"
