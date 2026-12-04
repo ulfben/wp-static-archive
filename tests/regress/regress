@@ -10,17 +10,31 @@ On the server that serves the archives, with the new version checked out:
                                           wp-static-archive --deploy for each archive, one
                                           after another; needs sudo (asks once, keeps it
                                           alive); a failed deploy rolls itself back
-  tests/regress/regress compare DIR [SITE ...]
+  tests/regress/regress compare [--strict] DIR [SITE ...]
                                           the live archives against the snapshot: a table
                                           per site, details in DIR/compare/<host>_<path>.txt
-  tests/regress/regress restore DIR SITE  put the snapshot of one archive back in place
-                                          (the regressed copy is kept next to it)
+                                          --strict: exit 1 if an archive has no snapshot,
+                                          lost a file, or a report list grew
+  tests/regress/regress restore DIR SITE  put the snapshot of one archive back in place,
+                                          and its nginx block as it was (needs sudo when
+                                          the block changed); the regressed copy is kept
+                                          next to it
 
 SITE is <host>/<path>, e.g. example.org/2015. Without SITE, every archive.
 
 A rebuild is a deploy: it replaces what the public sees, so take the snapshot
-first and look at the comparison before anything else. Restoring is a folder
-swap; the nginx block a rebuild keeps does not change.
+first and look at the comparison before anything else. Restoring stages the
+snapshot next to the live folder, swaps the two (swapping back if the second
+step fails), then puts back the block for that path from the snippet saved with
+the snapshot, checked with nginx -t (the old snippet goes back if it fails).
+
+compare without --strict only reports: every rebuild changes some pages (random
+gallery order, plugin ids), so changed pages never fail it. --strict is for a
+script or agent that must stop when a rebuild lost something.
+
+Snapshots and restored archives are hard links into the live archive, like the
+archive is into the install: correct only while nothing writes through a file
+in place (AGENTS.md). The tool replaces files, so this holds for its own builds.
 
 compare ignores what every rebuild changes: the version and date in each page's
 archive note, and .archive/wget.log. Files that are the same inode in both (the
@@ -163,7 +177,8 @@ def lines(p):
     return len(open(p, encoding='utf-8', errors='replace').read().splitlines()) if os.path.isfile(p) else None
 
 
-def compare(base, wanted):
+def compare(base, wanted, strict=False):
+    problems = []
     outdir = os.path.join(base, 'compare')
     os.makedirs(outdir, exist_ok=True)
     rows = []
@@ -172,6 +187,7 @@ def compare(base, wanted):
         snap = snap_dir(base, host, path)
         if not os.path.isdir(snap):
             print(f'{n}: no snapshot in {snap}, skipped', file=sys.stderr)
+            problems.append(f'{n}: no snapshot')
             continue
         old, new = files(snap), files(live)
         added = sorted(new.keys() - old.keys())
@@ -185,6 +201,11 @@ def compare(base, wanted):
             a, b = lines(os.path.join(snap, '.archive', r)), lines(os.path.join(live, '.archive', r))
             if a != b:
                 deltas.append(f'{r} {a if a is not None else "-"}->{b if b is not None else "-"}')
+                if (b or 0) > (a or 0):
+                    problems.append(f'{n}: .archive/{r} grew from {a or 0} to {b} lines')
+        lost = [f for f in removed if not f.startswith('.archive/')]
+        if lost:
+            problems.append(f'{n}: {len(lost)} files gone, e.g. {lost[0]}')
         rows.append((n, len(pages(changed)), len(pages(added)), len(pages(removed)),
                      len(other(changed)) + len(other(added)) + len(other(removed)), deltas))
         detail = os.path.join(outdir, n.replace('/', '_') + '.txt')
@@ -208,22 +229,74 @@ def compare(base, wanted):
     for n, ch, ad, rm, ot, deltas in rows:
         print(f'{n:<{w}}  {ch:>13}  {ad:>5}  {rm:>7}  {ot:>11}  {", ".join(deltas) or "-"}')
     print(f'\nDetails and diffs: {outdir}/<host>_<path>.txt')
+    if strict and problems:
+        print('\nstrict: failed\n  ' + '\n  '.join(problems), file=sys.stderr)
+        sys.exit(1)
 
 
 # ------------------------------------------------------------------ restore
+
+BLOCK = r'# BEGIN static-archive {path}\n.*?# END static-archive {path}(?:\n|\Z)'
+
+
+def saved_block(text, path):
+    m = re.search(BLOCK.format(path=re.escape(path)), text, re.S)
+    return m.group(0) if m else None
+
 
 def restore(base, wanted):
     if len(wanted) != 1:
         sys.exit('restore takes exactly one SITE')
     (host, path, wp, live), = chosen(wanted)
+    n = name(host, path)
     snap = snap_dir(base, host, path)
     if not os.path.isdir(snap):
         sys.exit(f'no snapshot in {snap}')
-    kept = f'{live}.regressed-{time.strftime("%Y%m%d-%H%M%S")}'
-    os.rename(live, kept)
-    subprocess.run(['cp', '-al', snap, live], check=True)
-    print(f'{name(host, path)}: snapshot put back in {live}; the rebuilt copy is in {kept}')
+    snippet = os.path.join(NGINX_DIR, 'snippets', f'static-archive-{host}.conf')
+    saved = os.path.join(base, os.path.basename(snippet))
+    old_block = saved_block(open(saved, encoding='utf-8').read(), path) if os.path.isfile(saved) else None
+    if old_block is None:
+        print(f'{n}: no saved nginx block in {saved}; the block stays as it is', file=sys.stderr)
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    staged, kept = f'{live}.restoring-{stamp}', f'{live}.regressed-{stamp}'
 
+    # 1. Stage the snapshot next to the live folder; the live site is untouched
+    #    until this has worked.
+    try:
+        subprocess.run(['cp', '-al', snap, staged], check=True)
+    except (subprocess.CalledProcessError, OSError) as e:
+        shutil.rmtree(staged, ignore_errors=True)
+        sys.exit(f'{n}: could not stage the snapshot ({e}); nothing changed')
+    # 2. Swap. Two renames in one folder; if the second fails, undo the first.
+    os.rename(live, kept)
+    try:
+        os.rename(staged, live)
+    except OSError as e:
+        os.rename(kept, live)
+        sys.exit(f'{n}: could not put the snapshot in place ({e}); the live archive is back, '
+                 f'the staged copy is in {staged}')
+    print(f'{n}: snapshot put back in {live}; the rebuilt copy is in {kept}')
+
+    # 3. The nginx block for this path, as it was when the snapshot was taken.
+    #    Other paths in the same snippet keep what they have now.
+    if old_block is None:
+        return
+    current = open(snippet, encoding='utf-8').read()
+    if saved_block(current, path) == old_block:
+        print(f'{n}: nginx block unchanged')
+        return
+    if saved_block(current, path) is None:
+        sys.exit(f'{n}: {snippet} has no block for {path} now; put it back by hand from {saved}')
+    new = re.sub(BLOCK.format(path=re.escape(path)), lambda m: old_block, current, count=1, flags=re.S)
+    def write(text):
+        subprocess.run(['sudo', 'tee', snippet], input=text.encode(), stdout=subprocess.DEVNULL, check=True)
+    write(new)
+    if subprocess.run(['sudo', 'nginx', '-t', '-q']).returncode != 0:
+        write(current)
+        sys.exit(f'{n}: the saved block fails nginx -t, so the current one was put back and nginx '
+                 f'not reloaded. The archive folder is restored; compare {saved} with {snippet} by hand')
+    subprocess.run(['sudo', 'systemctl', 'reload', 'nginx'], check=True)
+    print(f'{n}: nginx block put back as it was in {saved}, nginx reloaded')
 
 def main():
     a = sys.argv[1:]
@@ -235,10 +308,16 @@ def main():
             print(f'{name(host, path)}\t{wp}\t{live}')
     elif cmd == 'rebuild':
         rebuild(rest)
+    elif cmd == 'compare':
+        strict = '--strict' in rest
+        rest = [r for r in rest if r != '--strict']
+        if not rest:
+            sys.exit('compare needs DIR')
+        compare(os.path.abspath(rest[0]), rest[1:], strict)
     else:
         if not rest:
             sys.exit(f'{cmd} needs DIR')
-        {'snapshot': snapshot, 'compare': compare, 'restore': restore}[cmd](
+        {'snapshot': snapshot, 'restore': restore}[cmd](
             os.path.abspath(rest[0]), rest[1:])
 
 

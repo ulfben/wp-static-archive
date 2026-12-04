@@ -114,6 +114,35 @@ if [[ $locked_page == *'Protected archive text.'* ]]; then
   fail 'WordPress fixture served protected text without a password'
 fi
 
+echo '=== Build anywhere, without nginx config, and refuse unsafe output dirs ==='
+only_build() { timeout --kill-after=5s 90s ./wp-static-archive "$url" "$install" "$@"; }
+# A build reads WordPress over HTTP: no matching nginx config, and an output dir
+# that does not end in the URL path (the README's first example).
+mkdir -p /tmp/no-nginx
+NGINX_DIR=/tmp/no-nginx only_build /tmp/out > /tmp/anywhere.log 2>&1 ||
+  { cat /tmp/anywhere.log; fail 'a build without nginx config into /tmp/out failed'; }
+grep -Fq 'Original page content.' /tmp/out/about/index.html || fail '/tmp/out lacks the About page'
+grep -Fq 'no nginx block to print' /tmp/anywhere.log || fail 'a build into /tmp/out printed an nginx block'
+python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["status"] == "built"' \
+  /tmp/out/.archive/report.json || fail '/tmp/out report.json is wrong'
+# Refused before anything is written: inside the install (by a relative path
+# with ..), around it, and a folder that is not an archive.
+mkdir -p /tmp/precious && echo keep > /tmp/precious/notes.txt
+for bad in "$install/../2015/wp-content/x" "$(dirname "$install")" /tmp/precious; do
+  if only_build "$bad" > /tmp/refused.log 2>&1; then fail "built into $bad"; fi
+  grep -Eq 'inside it|holds the install|is not an archive' /tmp/refused.log ||
+    { cat /tmp/refused.log; fail "$bad refused for another reason"; }
+done
+[[ $(cat /tmp/precious/notes.txt) == keep && ! -e $install/wp-content/x ]] ||
+  fail 'a refused build changed something'
+ln -s "$install" /tmp/install-link
+if only_build /tmp/install-link/out > /tmp/refused.log 2>&1; then fail 'built through a symlink into the install'; fi
+grep -Fq 'inside it' /tmp/refused.log || { cat /tmp/refused.log; fail 'symlinked output refused for another reason'; }
+# A second build replaces its own earlier archive.
+NGINX_DIR=/tmp/no-nginx only_build /tmp/out > /tmp/anywhere.log 2>&1 ||
+  { cat /tmp/anywhere.log; fail 'rebuilding /tmp/out failed'; }
+rm -rf /tmp/out /tmp/precious /tmp/install-link
+
 echo '=== Go live, protect the page, and verify ==='
 build "$out" || {
   tail -n 25 /var/log/nginx/access.log

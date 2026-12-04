@@ -13,7 +13,10 @@
 #
 # Default: step 3 only, no sudo. Builds the copy, touches nothing outside the output
 # folder, and prints the nginx block instead of installing it. (--build-only, the
-# old name for this, is still accepted.)
+# old name for this, is still accepted.) A build needs no nginx config, and its
+# output dir can be anywhere (e.g. /tmp/out); only an output dir that ends in the
+# URL path gets an nginx block printed. The output dir is replaced, so it must be
+# empty or an earlier archive (it has .archive/), and outside the install.
 #
 # --deploy: all five steps. Run it yourself in an SSH session; it asks for your sudo
 # password once.
@@ -98,9 +101,16 @@ for t in "${NEEDS[@]}"; do command -v "$t" >/dev/null || MISSING_TOOLS+=("$t"); 
 command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null ||
   echo "warning: ffmpeg/ffprobe not installed; Flash video, if any, stays unplayable" >&2
 
-# Document root (what nginx has as `root`) and output dir.
-[[ $WP == *"$SUB" ]] || die "$WP does not end in $SUB, so the document root is unclear"
-DOCROOT=${WP%"$SUB"}
+# Document root (what nginx has as `root`) and output dir. Only --deploy needs the
+# install and the archive to follow nginx's layout (<root>/<path>); a build can
+# read any install and write anywhere.
+if [[ $WP == *"$SUB" ]]; then
+  DOCROOT=${WP%"$SUB"}
+else
+  [[ $BUILD_ONLY -eq 1 ]] || die "$WP does not end in $SUB, so nginx's document root is unclear"
+  [[ $# -eq 3 ]] || die "$WP does not end in $SUB: give an output dir"
+  DOCROOT=""                                            # no nginx config to look for
+fi
 if [[ -n $SUB ]]; then
   OUT=${3:-$(dirname "$DOCROOT")/static$SUB}
 else
@@ -108,9 +118,25 @@ else
   # in a shared static/ folder where sub-path archives of other sites live.
   OUT=${3:-$(dirname "$DOCROOT")/static-$(basename "$DOCROOT")}
 fi
-OUT=${OUT%/}
-[[ -n $OUT && $OUT != "$WP" && $OUT != "$WP"/* ]] || die "output dir must be outside the install ($WP)"
-[[ $OUT == *"$SUB" ]] || die "output dir must end in $SUB so nginx can serve it"
+# Absolute and without .. (symlinks kept: nginx serves the path as given).
+OUT=$(realpath -ms -- "$OUT")
+# The build replaces OUT and deletes what was there, so check what it really is:
+# never the install, inside it or around it (with symlinks resolved), and never
+# a folder of something else.
+WP_REAL=$(realpath -e -- "$WP"); OUT_REAL=$(realpath -m -- "$OUT")
+within() { [[ $1 == "$2" || $1 == "$2"/* || $2 == / ]]; }
+within "$OUT_REAL" "$WP_REAL" && die "output dir $OUT is the install or inside it ($WP_REAL)"
+within "$WP_REAL" "$OUT_REAL" && die "output dir $OUT holds the install ($WP_REAL)"
+if [[ -e $OUT || -L $OUT ]]; then
+  [[ -d $OUT ]] || die "output dir $OUT exists and is not a folder"
+  [[ -d $OUT/.archive || -z $(ls -A -- "$OUT") ]] ||
+    die "output dir $OUT is not empty and is not an archive (no .archive/ in it).
+       A build replaces the whole folder: move it away or pick another output dir."
+fi
+# nginx serves the archive with root <dir> and location <path>, so OUT must end
+# in the path. A build-only copy elsewhere is fine; routes.json describes it.
+SERVABLE=1; [[ $OUT == *"$SUB" ]] || SERVABLE=0
+[[ $SERVABLE -eq 1 || $BUILD_ONLY -eq 1 ]] || die "output dir must end in $SUB so nginx can serve it"
 STATIC_ROOT=${OUT%"$SUB"}
 
 # Helpers (lib/ next to this script) and the site's fix list.
@@ -202,7 +228,9 @@ without_block() { awk -v b="$BEGIN" -v e="$END" '$0==b{on=1;next} $0==e{on=0;nex
 # Site configs (real paths) whose server blocks serve DOCROOT.
 site_confs() {
   local c
+  [[ -n $DOCROOT ]] || return 0
   for c in "$NGINX_DIR"/sites-enabled/*; do
+    [[ -f $c ]] || continue
     grep -qE "^\s*root\s+${DOCROOT//./\\.}/?\s*;" "$c" && readlink -f "$c"
   done | sort -u
 }
@@ -275,7 +303,8 @@ sys.stdout.write(chr(10).join(lines[:i]) + chr(10) + os.environ["RULES"] + chr(1
 
 # ---------------------------------------------------------------- 1. pre-flight
 mapfile -t CONFS < <(site_confs)
-[[ ${#CONFS[@]} -gt 0 ]] || die "no enabled nginx site has 'root $DOCROOT;'"
+# Only --deploy needs them; a build reads WordPress over HTTP however it is served.
+[[ ${#CONFS[@]} -gt 0 || $BUILD_ONLY -eq 1 ]] || die "no enabled nginx site has 'root $DOCROOT;'"
 for c in "${CONFS[@]}"; do
   # 'location = /x/' wins over the archive's block; 'location /x/' or '^~ /x/'
   # is a duplicate of it and fails nginx -t.
@@ -288,7 +317,9 @@ for c in "${CONFS[@]}"; do
 done
 WAS_STATIC=0; block_present && WAS_STATIC=1
 # The site's PHP backend (a socket or host:port), for the rebuild block above.
-PHP_PASS=$(grep -hoE '^\s*fastcgi_pass\s+[^;]+' "${CONFS[@]}" | awk '{print $2}' | head -n1 || true)
+PHP_PASS=""
+(( ${#CONFS[@]} )) &&
+  PHP_PASS=$(grep -hoE '^\s*fastcgi_pass\s+[^;]+' "${CONFS[@]}" | awk '{print $2}' | head -n1 || true)
 
 # Plain permalinks (/path/?page_id=5) are the site's real page addresses, so they
 # must be mirrored, and nginx must map the query back to the saved file. With
@@ -831,17 +862,22 @@ report() {
 if [[ $BUILD_ONLY -eq 1 ]]; then
   report built
   echo
-  if [[ -n $SUB ]]; then
+  SERVERS=${CONFS[*]:-the server block for $HOST}
+  if [[ $SERVABLE -eq 0 ]]; then
+    echo "built only: nginx untouched. $OUT does not end in $SUB, so there is no"
+    echo "nginx block to print; .archive/routes.json says what a server must do to"
+    echo "serve it at $URLPATH. Build into a folder ending in $SUB for an nginx block."
+  elif [[ -n $SUB ]]; then
     echo "built only: nginx untouched. To serve it, run again with --deploy,"
-    echo "or add this to $SNIP and include that snippet in: ${CONFS[*]}"
+    echo "or add this to $SNIP and include that snippet in: $SERVERS"
   else
     echo "built only: nginx untouched. --deploy does not handle a root install yet."
-    echo "To serve it, replace the site's own 'location / { ... }' in ${CONFS[*]}"
+    echo "To serve it, replace the site's own 'location / { ... }' in $SERVERS"
     echo "with this block (nginx refuses both at once). The WordPress install stays"
     echo "as it is, so putting the old location back undoes it."
   fi
   echo
-  new_block
+  [[ $SERVABLE -eq 0 ]] || new_block
   # Nothing is served from a build-only copy, so the previous one isn't needed.
   SWAPPED=0; [[ -n $PREV ]] && rm -rf "$PREV"
   exit 0

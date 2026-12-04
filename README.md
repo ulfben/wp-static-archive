@@ -93,7 +93,10 @@ wp-static-archive-submit --dry-run
 ```
 
 Without `--deploy` the tool only builds: no sudo, and nothing outside the
-output folder changes. Archive one site at a time and build a few times before
+output folder changes. A build needs no nginx config and can write anywhere;
+an output folder that ends in the URL path (`.../2015`) also gets the nginx
+block printed. The output folder is replaced, so the tool refuses one that
+is inside or around the install, or not empty and not an earlier archive. Archive one site at a time and build a few times before
 you deploy: [docs/workflow.md](docs/workflow.md) walks through reading the
 reports, checking the pages and fixing what you find.
 
