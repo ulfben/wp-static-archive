@@ -20,8 +20,8 @@ re-applied on every rebuild.
 ## What it does
 
 - Mirrors every published page, post, category and tag (wget, plus wp-cli for
-  pages no menu links to) and hard-links the uploads, so the archive costs
-  almost no disk.
+  pages no menu links to) and copies the uploads, or hard-links them with
+  `COPY_MODE=hardlink`, so the archive costs almost no disk.
 - Repairs links: absolute self links, `?p=N` short links, wrong letter case,
   links without `http://`, files that exist but were not mirrored.
 - Removes what cannot work without WordPress or outside services: Flash video
@@ -96,9 +96,14 @@ Without `--deploy` the tool only builds: no sudo, and nothing outside the
 output folder changes. A build needs no nginx config and can write anywhere;
 an output folder that ends in the URL path (`.../2015`) also gets the nginx
 block printed. The output folder is replaced, so the tool refuses one that
-is inside or around the install, or not empty and not an earlier archive. Archive one site at a time and build a few times before
-you deploy: [docs/workflow.md](docs/workflow.md) walks through reading the
+is inside or around the install, or not empty and not an earlier archive.
+Archive one site at a time and build a few times before you deploy: [docs/workflow.md](docs/workflow.md) walks through reading the
 reports, checking the pages and fixing what you find.
+
+To serve an archive with something other than nginx, follow
+`.archive/routes.json` (see `lib/routes.py`), and never publish `.archive/`
+itself: it holds the build reports, with local paths and the fix list.
+Copy the archive without it: `rsync -a --exclude=.archive archive/ dest/`.
 
 ## Using it with an AI agent
 
@@ -127,6 +132,7 @@ installs for yourself.
 | `EXTERNAL_LINKS` | `keep` | Links to other sites: `keep` (report only), `annotate`, `wayback` or `off`; see [docs/external-links.md](docs/external-links.md) |
 | `LINK_HOSTS` | `~/.config/wp-static-archive/link-hosts.txt` | Per-host decisions for those links |
 | `LINK_LOOKUP_MINUTES` | `5` | Time per build for Wayback Machine lookups; `0` for no limit. The next build continues the rest. |
+| `COPY_MODE` | `copy` | `copy`: the archive's files are its own. `hardlink`: uploads, converted videos and fix-list restores are hard links into the install or cache (no extra disk; nothing may write through them) |
 | `NGINX_DIR` | `/etc/nginx` | Where nginx blocks are written |
 
 ## Tests

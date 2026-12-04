@@ -47,17 +47,20 @@
 #   LINK_HOSTS    per-host decisions for those links (default CONFIG_DIR/link-hosts.txt)
 #   LINK_LOOKUP_MINUTES  time per build for Wayback Machine lookups (default 5,
 #                 0 for no limit); the next build continues where this one stopped
+#   COPY_MODE     copy (default): the archive's files are its own; hardlink: files
+#                 from the install, the video cache and fix-list restores are hard
+#                 links (no extra disk, but nothing may write through them)
 #   NGINX_DIR, SUDO, NGINX_TEST, NGINX_RELOAD, SKIP_LIVE_CHECK (tests)
 set -euo pipefail
 
 # Version of this tool (everything in this repository). Bump it when the output
 # changes; every archived page names the version that built it.
-VERSION=2026.12.04.3
+VERSION=2026.12.04.4
 
 CONFIG_DIR=${WP_STATIC_ARCHIVE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/wp-static-archive}
 if [[ -f $CONFIG_DIR/config ]]; then
   # shellcheck disable=SC1091
-  ENV_BEFORE=$(declare -p ARCHIVED_BY TOOL_URL FIXES_DIR CACHE_DIR NGINX_DIR SUDO EXTERNAL_LINKS LINK_HOSTS LINK_LOOKUP_MINUTES 2>/dev/null || true)
+  ENV_BEFORE=$(declare -p ARCHIVED_BY TOOL_URL FIXES_DIR CACHE_DIR NGINX_DIR SUDO EXTERNAL_LINKS LINK_HOSTS LINK_LOOKUP_MINUTES COPY_MODE 2>/dev/null || true)
   . "$CONFIG_DIR/config"
   eval "$ENV_BEFORE"                                   # the environment wins
 fi
@@ -68,6 +71,8 @@ CACHE_DIR=${CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/wp-static-archive}
 EXTERNAL_LINKS=${EXTERNAL_LINKS:-keep}
 LINK_HOSTS=${LINK_HOSTS:-$CONFIG_DIR/link-hosts.txt}
 LINK_LOOKUP_MINUTES=${LINK_LOOKUP_MINUTES:-5}
+COPY_MODE=${COPY_MODE:-copy}
+export COPY_MODE                                  # also used by lib/fixup.py
 export USER_AGENT="wp-static-archive/$VERSION"   # also used by lib/fixup.py
 
 die() { echo "error: $*" >&2; exit 1; }
@@ -91,6 +96,7 @@ SUB=${URLPATH%/}                                          # /2015 (or empty at t
 [[ -f $WP/wp-config.php ]] || die "no wp-config.php in $WP"
 [[ $EXTERNAL_LINKS =~ ^(keep|annotate|wayback|off)$ ]] ||
   die "EXTERNAL_LINKS must be keep, annotate, wayback or off (is: $EXTERNAL_LINKS)"
+[[ $COPY_MODE =~ ^(copy|hardlink)$ ]] || die "COPY_MODE must be copy or hardlink (is: $COPY_MODE)"
 [[ $LINK_LOOKUP_MINUTES =~ ^[0-9]+([.][0-9]+)?$ ]] ||
   die "LINK_LOOKUP_MINUTES must be a number of minutes, 0 for no limit (is: $LINK_LOOKUP_MINUTES)"
 NEEDS=(wp wget rsync curl perl python3)
@@ -522,13 +528,18 @@ eval "$(grep -E '^RESTORE[A-Z_]*=[0-9]+$' <<< "$RESTOUT")"
 
 # 3c. Every non-code file of the install: uploads, but also NextGEN galleries,
 #     video folders, press kits and other files people dropped in by hand that
-#     pages reach only through Flash, JavaScript or direct links. Hard links, so
-#     gigabytes of video cost no extra disk and survive deleting the install.
+#     pages reach only through Flash, JavaScript or direct links. Real copies by
+#     default; with COPY_MODE=hardlink, hard links, so gigabytes of video cost no
+#     extra disk and still survive deleting the install.
 #     Code, backups, logs, dotfiles and WordPress internals stay out.
-log "copying site files (hard links)"
+log "copying site files (COPY_MODE=$COPY_MODE)"
 printf '%s
 ' /wp-admin/ /wp-includes/ /wp-content/plugins/ /wp-content/themes/   /wp-content/mu-plugins/ /wp-content/languages/ '/wp-content/upgrade*/' /wp-content/cache/   '/wp-content/backup*/' /wp-content/ngg/ /wp-content/uploads/redux/   /readme.html /license.txt /wp-config-sample.php   '*.php' '*.phtml' '*.phar' '.*' '*.sql' '*.sql.*' '*.log' '*.bak' > "$WORK/exclude.txt"
-rsync -a --link-dest="$WP" --exclude-from="$WORK/exclude.txt" "$WP/" "$SITE/" 2> "$WORK/rsync.err" || true
+if [[ $COPY_MODE == hardlink ]]; then
+  rsync -a --link-dest="$WP" --exclude-from="$WORK/exclude.txt" "$WP/" "$SITE/" 2> "$WORK/rsync.err" || true
+else
+  rsync -a --exclude-from="$WORK/exclude.txt" "$WP/" "$SITE/"
+fi
 # Hard links to files owned by someone else (www-data uploads) are refused by
 # the kernel; rsync then reports them, so copy those few for real.
 if [[ -s $WORK/rsync.err ]]; then
@@ -569,8 +580,8 @@ fi
 #      - .f4v that is already H.264/AAC with its index first is just renamed (it is
 #        an MP4 inside; the archive's hard link gets the new name, no extra disk);
 #      - other H.264 is remuxed, anything else (VP6 in old .flv) re-encoded.
-#      Remuxed and encoded files are kept in a cache (CACHE_DIR/video) and hard-
-#      linked in, so a rebuild doesn't encode again. The .flv/.f4v leave the archive.
+#      Remuxed and encoded files are kept in a cache (CACHE_DIR/video) and copied
+#      in (hard-linked with COPY_MODE=hardlink), so a rebuild doesn't encode again. The .flv/.f4v leave the archive.
 VIDEOS=0; VIDEO_FAILED=0; : > "$WORK/videos.txt"
 mapfile -d '' FLASHVIDS < <(find "$SITE" -type f \( -iname '*.flv' -o -iname '*.f4v' \) -print0)
 if (( ${#FLASHVIDS[@]} )) && ! command -v ffmpeg >/dev/null; then
@@ -625,7 +636,8 @@ for src in "${FLASHVIDS[@]}"; do
   else
     how="$how (cached)"
   fi
-  ln "$cached" "$out" 2>/dev/null || cp "$cached" "$out"
+  if [[ $COPY_MODE == hardlink ]]; then ln "$cached" "$out" 2>/dev/null || cp "$cached" "$out"
+  else cp "$cached" "$out"; fi
   rm -f "$src"; echo "$rel: $how" >> "$WORK/videos.txt"; VIDEOS=$((VIDEOS + 1))
 done
 
@@ -793,9 +805,12 @@ find "$OUT" -type f -links 1 -exec chmod u=rw,g=r,o=r {} +
 # The summary below, as .archive/report.json for scripts and agents: the same
 # counts under stable names, the report files they come from, and the lists a
 # build is judged by. status: built, refused (not deployed, see the error) or live.
+# deploy: whether --deploy would publish it. errors: it refuses; warnings: worth
+# a look first; review: decisions a person must make. Bump schema_version when a
+# field changes meaning or goes away; adding one is fine.
 # No timestamp: a rebuild of an unchanged site must give the same files (e2e).
 report_json() {
-  STATUS=$1 VERSION=$VERSION URL=$URL OUT=$OUT FIXES_FILE=$FIXES_FILE \
+  STATUS=$1 VERSION=$VERSION URL=$URL OUT=$OUT FIXES_FILE=$FIXES_FILE ALLOW_MISSING=${ALLOW_MISSING:-} \
   C_pages=$HTML C_unpublished=$UNPUBLISHED C_wget_404=$NOTFOUND C_missing=$MISSING \
   C_php_links=$PHPLINKS C_soft_404=$SOFT404 C_offsite=$OFFSITE C_links_repaired=$FIXES \
   C_rotation_fixed=${ROTATED:-0} C_modernized=${MODERNIZED:-0} \
@@ -816,12 +831,32 @@ def lines(name):
     p = os.path.join(arch, name)
     return open(p, encoding='utf-8', errors='replace').read().splitlines() if os.path.isfile(p) else []
 counts = {k[2:].lower(): int(v) for k, v in e.items() if k.upper().startswith('C_') and v.isdigit()}
+c = lambda k: counts.get(k, 0)
+unused = [l.strip() for l in lines('sitefixes.txt') if 'NO MATCH' in l]
+errors, warnings = [], []
+if c('unpublished') and not e.get('ALLOW_MISSING'):
+    errors.append(f"{c('unpublished')} published posts/pages missing (unpublished.txt)")
+for key, what in (('missing', 'broken local links (missing.txt)'),
+                  ('php_links', 'links to PHP scripts (php-links.txt)'),
+                  ('wordpress_links_left', 'pages still naming wp-json, xmlrpc or feed'),
+                  ('unmarked_pages', 'pages without the archive note'),
+                  ('protected_not_unlocked', 'protected pages not unlocked (protected.txt)'),
+                  ('flash_videos_failed', 'Flash videos not converted (videos.txt)'),
+                  ('shortcodes_failed', 'lost shortcodes not restored'),
+                  ('external_undecided', 'link hosts without a decision (external.txt)')):
+    if c(key):
+        warnings.append(f'{c(key)} {what}')
+if unused:
+    warnings.append(f'{len(unused)} fix rules matched nothing (sitefixes.txt)')
 report = {
+    'schema_version': 1,
     'tool': 'wp-static-archive', 'version': e['VERSION'], 'status': e['STATUS'],
     'url': e['URL'], 'output': e['OUT'], 'fix_list': e['FIXES_FILE'] if os.path.isfile(e['FIXES_FILE']) else None,
+    'copy_mode': e['COPY_MODE'],
+    'deploy': {'ready': not errors, 'errors': errors, 'warnings': warnings, 'review': []},
     'counts': dict(sorted(counts.items())),
     'unpublished': lines('unpublished.txt'), 'missing': lines('missing.txt'),
-    'php_links': lines('php-links.txt'), 'unused_fix_rules': [l.strip() for l in lines('sitefixes.txt') if 'NO MATCH' in l],
+    'php_links': lines('php-links.txt'), 'unused_fix_rules': unused,
     'reports': sorted(f for f in os.listdir(arch) if f != 'report.json'),
 }
 with open(os.path.join(arch, 'report.json'), 'w', encoding='utf-8') as fh:
@@ -876,6 +911,9 @@ if [[ $BUILD_ONLY -eq 1 ]]; then
     echo "with this block (nginx refuses both at once). The WordPress install stays"
     echo "as it is, so putting the old location back undoes it."
   fi
+  echo "Serving it with something else: .archive/ holds the build reports, with local"
+  echo "paths and the fix list. The nginx block denies it; another server must too,"
+  echo "or copy the archive without it (rsync -a --exclude=.archive $OUT/ ...)."
   echo
   [[ $SERVABLE -eq 0 ]] || new_block
   # Nothing is served from a build-only copy, so the previous one isn't needed.

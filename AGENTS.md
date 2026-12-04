@@ -13,8 +13,8 @@ This file adds the rules for changing the tool itself.
   to the person, or ask first.
 - **Never delete or modify the WordPress install or its database.** The tool
   only reads them. The install is the rollback.
-- **Never write through a hard link.** The archive hard-links most files to the
-  install (rsync `--link-dest`, step 3c), so writing to an archive file in
+- **Never write through a hard link.** With `COPY_MODE=hardlink` the archive
+  hard-links most files to the install (rsync `--link-dest`, step 3c), so writing to an archive file in
   place changes WordPress's copy too. Python code writes archive files only
   through `put()` (lib/fixup.py) or `save()` (lib/modernize.py), which unlink
   a linked file first. Shell steps use tools that replace the file (`sed -i`,

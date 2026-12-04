@@ -97,10 +97,14 @@ next site cheap to adapt.
   (archives, office documents, `.env`, `*key*`, `*backup*`, database dumps)
   and stop until a fix list accepts or removes each one (`allow: path` /
   `remove: path`).
-- [ ] **Copy mode.** `COPY_MODE=hardlink|copy`, defaulting to `copy`.
-  Hard links save the disk on large archive sets, but they make "the install
-  is never modified" depend on every later tool replacing files rather than
-  writing through them. Large archive sets set `hardlink` in their config.
+- [x] **Copy mode.** `COPY_MODE=hardlink|copy`, defaulting to `copy`, for
+  the uploads, converted videos and fix-list restores. Hard links save the
+  disk on large archive sets, but they make "the install is never modified"
+  depend on every later tool replacing files rather than writing through
+  them. Large archive sets set `hardlink` in their config.
+- [x] **Reports stay private.** `routes.json` lists `deny: dotfiles, php`;
+  the build and the README say not to publish `.archive/` (local paths,
+  the fix list) with any other server.
 
 ### Phase 2: Reach
 
@@ -133,6 +137,11 @@ next site cheap to adapt.
 - [x] **Machine-readable report.** `.archive/report.json`: the summary's
   counts under stable names, the lists a build is judged by, and a status
   (`built`, `refused`, `live`).
+- [x] **Schema versions and a deploy verdict.** `schema_version` in
+  `report.json` and `routes.json`; `report.json` `deploy` says whether
+  `--deploy` would publish the build (`errors`), what to look at first
+  (`warnings`) and what needs a person's decision (`review`). `routes.json`
+  documents which rules are required and which only keep old links working.
 - [x] **README wording and positioning.** A toolkit for retiring WordPress;
   verify "catches missing pages, text, comments and files" rather than
   proving nothing was lost.

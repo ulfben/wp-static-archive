@@ -8,6 +8,10 @@ files, kept in one file that does not depend on the server.
   lib/routes.py nginx --routes ROUTES.json --htpasswd FILE
 
 `write` collects, from what wp-static-archive found:
+  schema_version         1; bumped when a field changes meaning or goes away
+  deny                   what must never be served: "dotfiles" (any path part
+                         starting with a dot, above all .archive/ with the build
+                         reports, local paths and the fix list) and "php"
   plain_permalinks       /2015/?page_id=5 is a real page address, saved as
                          index.html@page_id=5.html
   query_loop_pagination  /news/?query-15-page=2 was saved as
@@ -19,6 +23,11 @@ files, kept in one file that does not depend on the server.
                          (old addresses WordPress itself redirected)
   protected              paths behind the archive's login (basic auth)
 and prints REDIRECTS=N and MOVED_REDIRECTS=N for the calling script.
+
+Required for a faithful and safe copy: deny, plain_permalinks (the pages have
+no other address), query_loop_pagination and protected. Compatibility only:
+redirects and flash_to_mp4 keep old links working; without them the archive
+is complete but some old addresses give 404.
 
 `nginx` turns that file into the rules of the nginx block, printed as
 NUL-terminated pieces: the plain-permalink rule, the Redirection rules, then
@@ -60,7 +69,9 @@ def write(a):
             continue
         redirects.append({'from': frm, 'to': to, 'code': 301, 'source': 'moved'})
     routes = {
+        'schema_version': 1,
         'path': a.path,
+        'deny': ['dotfiles', 'php'],
         'plain_permalinks': a.plain_permalinks,
         'query_loop_pagination': a.query_loop_pages,
         'flash_to_mp4': a.flash_to_mp4,
