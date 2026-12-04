@@ -60,7 +60,7 @@ set -euo pipefail
 
 # Version of this tool (everything in this repository). Bump it when the output
 # changes; every archived page names the version that built it.
-VERSION=2026.12.04.6
+VERSION=2026.12.05.1
 
 CONFIG_DIR=${WP_STATIC_ARCHIVE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/wp-static-archive}
 if [[ -f $CONFIG_DIR/config ]]; then
@@ -478,6 +478,22 @@ if grep -q 'Static archive of' "$SITE/index.html"; then
        $SNIPNAME serves $URLPATH statically."
 fi
 
+# 3b1. Random order: shortcodes that show their items in a new order on every
+#      page view ([gallery orderby="rand"], sliders). The mirror caught one
+#      order; every rebuild catches another. Listed in .archive/random-order.txt
+#      with the address to edit each, so it can be fixed at the source.
+{ (cd "$WP" && wp eval-file "$HELPER" random-order 2>/dev/null) ||
+  (cd "$WP" && wp eval-file "$HELPER" random-order --skip-themes 2>/dev/null) || true; } |
+  python3 -I -c 'import json, sys
+for l in sys.stdin:
+    try:
+        r = json.loads(l)
+    except ValueError:
+        continue
+    print("%(where)s  %(url)s\n    edit: %(edit)s\n    %(shortcode)s" % r)' > "$WORK/random-order.txt"
+RANDOM_ORDER=$(grep -c '^    edit: ' "$WORK/random-order.txt" || true)
+(( RANDOM_ORDER )) && echo "warning: $RANDOM_ORDER shortcodes show things in random order, so each build differs (see .archive/random-order.txt)" >&2
+
 # 3b2. Password-protected pages. The mirror only got WordPress's password box,
 #      which can't work statically.
 #      PROTECTED_CONTENT=skip: the page stays, with a note in place of the box;
@@ -837,7 +853,7 @@ NOTFOUND=$(grep -c ' ERROR 404' "$WORK/wget.log" || true)
 # 3h. Move into place, keeping the previous copy until the new one is live.
 if [[ -e $OUT ]]; then PREV="$OUT.prev-$(date +%Y%m%d-%H%M%S)"; mv "$OUT" "$PREV"; SWAPPED=1; fi
 mkdir -p "$SITE/.archive"
-cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected.txt,redirects.tsv,routes.json,videos.txt,restored.txt,fixes.txt,sitefixes.txt,rotation.txt,modernize.txt,external.txt,unpublished.txt,urls.txt,inventory.txt,inventory-pending.txt,inventory-excluded.txt} "$SITE/.archive/" 2>/dev/null || true
+cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected.txt,redirects.tsv,routes.json,videos.txt,restored.txt,fixes.txt,sitefixes.txt,rotation.txt,modernize.txt,external.txt,unpublished.txt,urls.txt,random-order.txt,inventory.txt,inventory-pending.txt,inventory-excluded.txt} "$SITE/.archive/" 2>/dev/null || true
 [[ -f $FIXES_FILE ]] && cp "$FIXES_FILE" "$SITE/.archive/fix-list.txt"
 mv "$SITE" "$OUT"
 # Hard-linked files share permissions with the live install, so leave those alone.
@@ -867,7 +883,7 @@ report_json() {
   C_flash_videos_failed=$VIDEO_FAILED C_flash_players=${FLASH:-0} C_shortcodes_restored=${RESTORED:-0} \
   C_shortcodes_failed=${RESTORE_FAILED:-0} C_wordpress_links_left=$LEFT C_unmarked_pages=$UNMARKED \
   C_files=$INV_FILES C_files_unreferenced=$INV_UNREFERENCED C_files_excluded=$INV_EXCLUDED \
-  C_files_allowed=$INV_ALLOWED C_files_pending_review=$INV_PENDING \
+  C_files_allowed=$INV_ALLOWED C_files_pending_review=$INV_PENDING C_random_order=$RANDOM_ORDER \
   python3 -I - <<'PY'
 import json, os
 e = os.environ
@@ -888,7 +904,8 @@ for key, what in (('missing', 'broken local links (missing.txt)'),
                   ('protected_not_unlocked', 'protected pages not unlocked (protected.txt)'),
                   ('flash_videos_failed', 'Flash videos not converted (videos.txt)'),
                   ('shortcodes_failed', 'lost shortcodes not restored'),
-                  ('external_undecided', 'link hosts without a decision (external.txt)')):
+                  ('external_undecided', 'link hosts without a decision (external.txt)'),
+                  ('random_order', 'shortcodes in random order, so rebuilds differ (random-order.txt)')):
     if c(key):
         warnings.append(f'{c(key)} {what}')
 if unused:
@@ -944,6 +961,7 @@ report() {
   echo "  Flash videos -> .mp4: $VIDEOS ($VIDEO_FAILED failed)   (.archive/videos.txt)"
   echo "  Flash players replaced: ${FLASH:-0}, lost shortcodes restored on ${RESTORED:-0} pages (${RESTORE_FAILED:-0} failed)"
   echo "  files:                $INV_FILES ($INV_UNREFERENCED linked from no page; $INV_EXCLUDED left out as dumps/keys; $INV_ALLOWED allowed, $INV_PENDING awaiting review)   (.archive/inventory.txt)"
+  echo "  random order:         $RANDOM_ORDER shortcodes   (a new order on every build; .archive/random-order.txt says where to edit)"
   echo "  pages still naming wp-json/xmlrpc/feed: $LEFT"
   echo "  pages without the static-archive marker: $UNMARKED"
 }

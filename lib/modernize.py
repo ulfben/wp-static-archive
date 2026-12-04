@@ -618,6 +618,36 @@ def lightbox(page, t, done):
     return t.replace('</head>', f'<script src="{ref_from(page, dest)}" defer></script>\n</head>', 1)
 
 
+# ------------------------------------------------------------------ render noise
+# What changes on every page view of the live site without anyone changing the
+# content, so a rebuild of an unchanged site gives the same files: NextGEN's
+# random slideshow ids (ngg-slideshow-<hash>-9085678650) become -1, -2, ... in
+# the order they appear on the page, and caching plugins' timestamps go.
+NGG_ID = re.compile(r'\b(ngg-slideshow-[0-9a-f]{32})-(\d{6,})\b')
+STAMPS = [
+    (re.compile(r'/\*\s*Cached: [A-Z][a-z]+ \d{1,2}, \d{4} at \d{1,2}:\d{2}\s*[ap]m\s*\*/[ \t]*\n?'), 'a cache timestamp'),
+    (re.compile(r'<!-- #tablepress-[\w-]+ from cache -->\n?'), 'a TablePress cache note'),
+]
+
+
+def render_noise(page, t, done):
+    seen = {}
+
+    def renumber(m):
+        key = m.group(0)
+        if key not in seen:
+            seen[key] = f'{m.group(1)}-{len(seen) + 1}'
+        return seen[key]
+    t2 = NGG_ID.sub(renumber, t)
+    if t2 != t:
+        done.add('NextGEN slideshow ids numbered instead of random')
+    for rx, what in STAMPS:
+        t2, n = rx.subn('', t2)
+        if n:
+            done.add(f'{what} removed')
+    return t2
+
+
 # ------------------------------------------------------------------ run
 # The rules, in the order they run. A fix list's skip: names them, so keep the
 # names stable. Each takes (file, text, done) and returns the new text.
@@ -631,6 +661,7 @@ RULES = [
     ('jquery', drop_unused_jquery),
     ('lightbox', lightbox),
     ('styles', styles),
+    ('render-noise', render_noise),
 ]
 CSS_RULES = [('fonts', lambda f, t, done: fonts(f, t, done, is_css=True))]
 NAMES = [n for n, _ in RULES]

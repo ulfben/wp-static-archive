@@ -64,6 +64,7 @@ shows which step changed what on each page.
 | `jquery` | Drops jQuery from pages where nothing left uses it |
 | `lightbox` | Photo links open in the archive's own `<dialog>` viewer |
 | `styles` | Adds the theme's CSS fixes from `themes/<slug>.css` |
+| `render-noise` | Removes what changes on every page view without the content changing: NextGEN's random slideshow ids become `-1`, `-2`, …; caching plugins' `Cached:` timestamps and TablePress's `from cache` notes go |
 
 ## Reports
 
