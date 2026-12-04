@@ -117,7 +117,9 @@ in the Redirection table.
 For changes that alter the output of real sites, the regression run on the
 server (`tests/regress/regress`, see its docstring) snapshots every live
 archive, rebuilds them all and lists what changed per site. Its rebuild step
-deploys, so it is the person's to run.
+deploys, so it is the person's to run, and so is `restore` when the nginx
+block changed (sudo). `compare --strict` exits 1 when an archive lost a file
+or a report list grew, for a script that must stop there.
 
 Then on real archives, safely:
 

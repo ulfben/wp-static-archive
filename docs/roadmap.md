@@ -78,6 +78,16 @@ next site cheap to adapt.
 - [x] **Build by default, deploy on request.** `--deploy` runs the nginx steps;
   without it nothing outside the output folder changes. `--build-only` is
   still accepted.
+- [x] **Safe output folder.** The output and the install are compared with
+  symlinks and `..` resolved; the output can't be inside the install or hold
+  it, and a non-empty folder without `.archive/` is never replaced.
+- [x] **Build without nginx.** A build needs no matching nginx config and
+  can write anywhere (`/tmp/out`); only `--deploy` needs the install and the
+  output to follow nginx's `<root>/<path>` layout.
+- [x] **Safer regression restore.** `restore` stages the snapshot before
+  swapping folders (swapping back on failure) and puts the path's nginx
+  block back as it was. `compare --strict` fails on a missing snapshot, a
+  lost file or a report list that grew.
 - [ ] **Protected content is opt-in.** A setting such as
   `PROTECTED=archive|skip`. In a build without `--deploy`, unlocked pages go
   under a clearly marked folder, with a warning that the output must not be
