@@ -132,7 +132,10 @@ if a.stage == 'restore' and a.wp and os.path.isfile(helper):
         swaps.setdefault(item['url'], []).append(item)
 
     def fetch_raw(url):
-        req = urllib.request.Request(url, headers={'User-Agent': os.environ.get('USER_AGENT', 'wp-static-archive')})
+        headers = {'User-Agent': os.environ.get('USER_AGENT', 'wp-static-archive')}
+        if os.environ.get('ARCHIVE_TOKEN'):     # WordPress answers a rebuild only with it
+            headers['X-WP-Static-Archive'] = os.environ['ARCHIVE_TOKEN']
+        req = urllib.request.Request(url, headers=headers)
         return urllib.request.urlopen(req, timeout=60).read().decode('utf-8', 'surrogateescape')
 
     written = set()

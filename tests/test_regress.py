@@ -44,9 +44,9 @@ class Regress(unittest.TestCase):
             shutil.copytree(os.path.join(self.static, year), os.path.join(self.base, 'example.org', year))
         shutil.copy(self.snippet, self.base)
 
-    def compare(self, *wanted, strict=False):
+    def compare(self, *wanted, strict=False, candidates=False):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            regress.compare(self.base, list(wanted), strict)
+            regress.compare(self.base, list(wanted), strict, candidates)
 
     def test_saved_block_is_one_path_even_without_a_final_newline(self):
         text = block('/2015/', '/s') + block('/2016/', '/s').rstrip('\n')
@@ -79,6 +79,43 @@ class Regress(unittest.TestCase):
         self.compare()
         with self.assertRaises(SystemExit):
             self.compare(strict=True)
+
+    def test_candidates_are_compared_with_the_live_archive(self):
+        self.snapshot()                                 # the candidates: same as live
+        shutil.rmtree(os.path.join(self.static, '2015', 'about'))
+        self.compare(strict=True, candidates=True)      # a page only the candidate has
+        with open(os.path.join(self.base, 'compare', 'example.org_2015.txt'), encoding='utf-8') as fh:
+            text = fh.read()
+        self.assertIn('candidate ' + os.path.join(self.base, 'example.org', '2015'), text)
+        self.assertIn('## ADDED (1)\nabout/index.html', text)
+
+    def test_strict_fails_on_a_page_the_candidate_lost(self):
+        self.snapshot()
+        shutil.rmtree(os.path.join(self.base, 'example.org', '2015', 'about'))
+        with self.assertRaises(SystemExit):
+            self.compare(strict=True, candidates=True)
+
+    def test_candidates_build_next_to_the_live_archives(self):
+        calls = []
+
+        class Done:
+            returncode = 0
+
+        def run(cmd, **kw):
+            calls.append(cmd)
+            return Done()
+        old, regress.subprocess.run = regress.subprocess.run, run
+        self.addCleanup(setattr, regress.subprocess, 'run', old)
+        os.environ['XDG_STATE_HOME'], env = self.tmp, os.environ.get('XDG_STATE_HOME')
+        self.addCleanup(lambda: os.environ.pop('XDG_STATE_HOME') if env is None
+                        else os.environ.__setitem__('XDG_STATE_HOME', env))
+        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as e:
+            regress.candidates(self.base, ['example.org/2016'])
+        self.assertEqual(e.exception.code, 0)
+        self.assertEqual(calls[0], ['sudo', '-v'])
+        self.assertEqual(calls[1][1:], ['--candidate', 'https://example.org/2016/', '/srv/wp/2016',
+                                         os.path.join(self.base, 'example.org', '2016')])
+        self.assertEqual(sorted(os.listdir(self.static)), ['2015', '2016'])
 
     @unittest.skipUnless(shutil.which('cp'), 'no cp')
     def test_restore_swaps_the_folder_and_keeps_the_rebuilt_copy(self):
