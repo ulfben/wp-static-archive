@@ -35,8 +35,11 @@ The run ends with a summary like:
 
 ## 2. Read the reports
 
-Every build writes its reports to `.archive/` inside the archive (nginx refuses
-to serve that folder):
+Every build writes its reports to `.archive/` inside the archive (the nginx
+block refuses to serve it; any other server must too, or leave it out, since
+it holds local paths and the fix list). `report.json` sums them up, and its
+`deploy` part says whether `--deploy` would publish the build and what to
+look at first:
 
 | File | What to look for |
 |---|---|

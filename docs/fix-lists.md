@@ -33,7 +33,7 @@ files: gallery/**
 | `remove:` | Glob of files or folders to leave out of the archive. |
 | `skip:` | A modernize rule (below) not to run, on every page or on the pages `files:` names. The report counts the files it was skipped on. |
 | `protect:` | A page folder (e.g. `secret-voting-page/`) to put behind the archive's basic-auth login, like pages that were password-protected in WordPress. The script adds the nginx rule. |
-| `restore:` / `from:` | Put a file the site links to but the server lost back into the archive. `restore:` is the path the page links to, relative to the archive root. `from:` is an absolute path on the server where a copy survives (another site's install or uploads). The file is hard-linked, so it costs no disk. An `.flv`/`.f4v` is converted to `.mp4` like the rest. |
+| `restore:` / `from:` | Put a file the site links to but the server lost back into the archive. `restore:` is the path the page links to, relative to the archive root. `from:` is an absolute path on the server where a copy survives (another site's install or uploads). The file is copied (hard-linked with `COPY_MODE=hardlink`, so it costs no disk). An `.flv`/`.f4v` is converted to `.mp4` like the rest. |
 
 Example:
 

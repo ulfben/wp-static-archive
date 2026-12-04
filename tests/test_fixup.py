@@ -171,3 +171,19 @@ class Fixup(ArchiveFixture):
                 self.assertNotEqual(before, (self.site / name).read_bytes())
         self.assertEqual((self.fixture / 'install/styles/copied.css').read_bytes(),
                          (self.install / 'styles/copied.css').read_bytes())
+
+    def test_restore_copies_unless_copy_mode_is_hardlink(self):
+        source = self.work / 'elsewhere' / 'lost.mp4'
+        source.parent.mkdir()
+        source.write_bytes(b'video')
+        with open(self.fixes, 'a', encoding='utf-8') as fh:
+            fh.write(f'\nwhy: the page links to a video the server lost\n'
+                     f'restore: wp-content/movie/lost.mp4\nfrom: {source}\n')
+        restored = self.site / 'wp-content/movie/lost.mp4'
+        no_shortcodes = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, '', '')
+        for mode, links in (('copy', 1), ('hardlink', 2)):
+            with self.subTest(mode=mode), patch.dict(os.environ, {'COPY_MODE': mode}):
+                restored.unlink(missing_ok=True)
+                self.fixup('--stage', 'restore', wp=no_shortcodes)
+                self.assertEqual(b'video', restored.read_bytes())
+                self.assertEqual(links, source.stat().st_nlink)

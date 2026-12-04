@@ -208,8 +208,9 @@ if a.stage == 'restore' and a.wp and os.path.isfile(helper):
 rules = parse_fixes(a.fixes) if a.fixes and os.path.isfile(a.fixes) else []
 
 # Files the fix list puts back where pages expect them ("restore: wp-content/movie/x.mp4"
-# "from: /srv/blog/public_html/wp-content/uploads/2010/x.mp4"): hard-linked, so
-# the archive keeps them whatever happens to the source.
+# "from: /srv/blog/public_html/wp-content/uploads/2010/x.mp4"): copied, or
+# hard-linked with COPY_MODE=hardlink, so the archive keeps them whatever happens
+# to the source.
 def restore_target(r):
     return os.path.join(SITE, r['restore'].lstrip('/'))
 
@@ -225,6 +226,8 @@ if a.stage == 'restore':
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         if not os.path.exists(dest):
             try:
+                if os.environ.get('COPY_MODE') != 'hardlink':
+                    raise OSError('copy mode')
                 os.link(src, dest)
             except OSError:
                 shutil.copy2(src, dest)

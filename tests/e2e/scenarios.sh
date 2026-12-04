@@ -166,13 +166,17 @@ python3 - "$out/.archive/report.json" <<'PY' || fail 'report.json does not descr
 import json, sys
 r = json.load(open(sys.argv[1]))
 assert r['status'] == 'live', r['status']
+assert r['schema_version'] == 1 and r['copy_mode'] == 'copy', r
+assert r['deploy']['ready'] and not r['deploy']['errors'], r['deploy']
 assert r['counts']['pages'] > 0 and r['counts']['unpublished'] == 0, r['counts']
 assert r['counts']['protected_paths'] == 1, r['counts']
 assert 'modernize.txt' in r['reports'], r['reports']
 PY
+[[ $(status "${url}.archive/report.json") == 403 ]] || fail 'nginx served .archive/'
 python3 - "$out/.archive/routes.json" <<'PY' || fail 'routes.json does not list the protected page and redirects'
 import json, sys
 r = json.load(open(sys.argv[1]))
+assert r['schema_version'] == 1 and r['deny'] == ['dotfiles', 'php'], r
 assert r['path'] == '/2015/' and r['protected'] == ['/2015/protected/'], r
 assert {x['from'] for x in r['redirects'] if x['source'] == 'redirection'} >= \
     {'/2015/old-about/', '/2015/old-gallery/'}, r['redirects']
