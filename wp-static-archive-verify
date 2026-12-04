@@ -25,8 +25,9 @@ galleries) is expected and not reported. Theme parts outside the post content
 (menus, sidebars, widgets) are not compared; the build's link check covers
 their links.
 
-Reports go to ~/.local/state/wp-static-archive/verify/<host>_<path>.txt, the summary to stdout. Exit
-status 1 if anything was lost.
+Reports go to ~/.local/state/wp-static-archive/verify/<host>_<path>.txt, the
+same counts and the problem lines as <host>_<path>.json for scripts and
+agents, and the summary to stdout. Exit status 1 if anything was lost.
 """
 import fnmatch
 import glob
@@ -273,6 +274,7 @@ class Site:
         self.name = host + path.rstrip('/')
         self.url = f'https://{host}{path}'
         self.lines, self.problems, self.counts = [], 0, {}
+        self.problem_lines = []
         fl = os.path.join(root, '.archive', 'fix-list.txt')
         self.fixlist = open(fl, encoding='utf-8', errors='replace').read() if os.path.isfile(fl) else ''
         self.fixnorm = norm(re.sub(r'<[^>]+>', ' ', self.fixlist))
@@ -289,6 +291,17 @@ class Site:
         self.lines.append(line)
         if problem:
             self.problems += 1
+            self.problem_lines.append(line)
+
+    def as_json(self):
+        """The report for scripts and agents: the counts under stable names
+        (spaces become underscores) and every problem line. No timestamp, so
+        verifying an unchanged archive twice writes the same file."""
+        return {'tool': 'wp-static-archive-verify', 'archive': self.name,
+                'url': self.url, 'root': str(self.root), 'install': str(self.wp),
+                'ok': not self.problems, 'problems': self.problems,
+                'counts': {k.replace(' ', '_'): v for k, v in sorted(self.counts.items())},
+                'problem_lines': self.problem_lines}
 
     # -- where a WordPress URL lives in the archive
     def rel_of(self, url):
@@ -584,6 +597,9 @@ def main():
             fh.write(f'# {name}: archive {root} vs install {wp}\n')
             fh.write('# ' + ', '.join(f'{k}: {v}' for k, v in sorted(s.counts.items())) + '\n\n')
             fh.write('\n'.join(s.lines) + '\n')
+        with open(rep[:-4] + '.json', 'w', encoding='utf-8', errors='surrogateescape') as fh:
+            json.dump(s.as_json(), fh, indent=2, ensure_ascii=False)
+            fh.write('\n')
         sites.append(s)
     if not sites:
         sys.exit('no archives matched')

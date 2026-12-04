@@ -160,6 +160,12 @@ verify_problem() {
   local report="$XDG_STATE_HOME/wp-static-archive/verify/example.org_2015.txt"
   grep -F "$1  page $about $url"'about/' "$report" ||
     fail "verify did not report $1 for About"
+  python3 - "${report%.txt}.json" "$1" <<'PY' || fail "verify's JSON report does not list $1"
+import json, sys
+r = json.load(open(sys.argv[1]))
+assert not r['ok'] and r['problems'] >= 1, r
+assert any(l.startswith(sys.argv[2]) for l in r['problem_lines']), r['problem_lines']
+PY
 }
 mv "$out/about/index.html" /tmp/about.html
 verify_problem 'MISSING PAGE'

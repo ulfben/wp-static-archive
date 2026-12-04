@@ -112,8 +112,8 @@ next site cheap to adapt.
 - [x] **README wording and positioning.** A toolkit for retiring WordPress;
   verify "catches missing pages, text, comments and files" rather than
   proving nothing was lost.
-- [ ] **Verify writes JSON too.** The same idea as `report.json` for
-  `wp-static-archive-verify`.
+- [x] **Verify writes JSON too.** The same idea as `report.json` for
+  `wp-static-archive-verify`: `<host>_<path>.json` next to its text report.
 
 ### Phase 4: Browser checks
 

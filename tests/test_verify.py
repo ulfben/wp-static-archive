@@ -39,6 +39,17 @@ class VerifyReferences(unittest.TestCase):
         self.check_references('<a href="example.net">Download</a>')
         self.assertEqual(self.site.counts.get('files lost'), 1)
 
+    def test_json_report_lists_problems(self):
+        self.assertTrue(self.site.as_json()['ok'])
+        (self.wp / 'example.net').touch()
+        self.check_references('<a href="example.net">Download</a>')
+        r = self.site.as_json()
+        self.assertFalse(r['ok'])
+        self.assertEqual(1, r['problems'])
+        self.assertEqual(1, r['counts']['files_lost'])
+        self.assertEqual(self.site.problem_lines, r['problem_lines'])
+        self.assertEqual(1, len(r['problem_lines']))
+
     def test_url_with_spaces_does_not_add_a_truncated_reference(self):
         # The truncated path exists in WordPress, so the bogus reference
         # would report FILE LOST even though the linked PDF survived.
