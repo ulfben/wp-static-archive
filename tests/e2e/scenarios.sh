@@ -122,7 +122,8 @@ mkdir -p /tmp/no-nginx
 NGINX_DIR=/tmp/no-nginx only_build /tmp/out > /tmp/anywhere.log 2>&1 ||
   { cat /tmp/anywhere.log; fail 'a build without nginx config into /tmp/out failed'; }
 grep -Fq 'Original page content.' /tmp/out/about/index.html || fail '/tmp/out lacks the About page'
-grep -Fq 'no nginx block to print' /tmp/anywhere.log || fail 'a build into /tmp/out printed an nginx block'
+grep -Fq 'routes.json says what a server must do' /tmp/anywhere.log && ! grep -Fq 'location ^~' /tmp/anywhere.log ||
+  { cat /tmp/anywhere.log; fail 'a build into /tmp/out printed an nginx block'; }
 python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["status"] == "built"' \
   /tmp/out/.archive/report.json || fail '/tmp/out report.json is wrong'
 # Refused before anything is written: inside the install (by a relative path
