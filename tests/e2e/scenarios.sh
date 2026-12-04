@@ -123,6 +123,13 @@ assert r['counts']['pages'] > 0 and r['counts']['unpublished'] == 0, r['counts']
 assert r['counts']['protected_paths'] == 1, r['counts']
 assert 'modernize.txt' in r['reports'], r['reports']
 PY
+python3 - "$out/.archive/routes.json" <<'PY' || fail 'routes.json does not list the protected page and redirects'
+import json, sys
+r = json.load(open(sys.argv[1]))
+assert r['path'] == '/2015/' and r['protected'] == ['/2015/protected/'], r
+assert {x['from'] for x in r['redirects'] if x['source'] == 'redirection'} >= \
+    {'/2015/old-about/', '/2015/old-gallery/'}, r['redirects']
+PY
 ./wp-static-archive-verify example.org/2015 | tee /tmp/verify.log || {
   cat "${XDG_STATE_HOME:-$HOME/.local/state}/wp-static-archive/verify/example.org_2015.txt" || true
   fail 'verify found problems'

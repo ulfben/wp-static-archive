@@ -45,7 +45,7 @@ set -euo pipefail
 
 # Version of this tool (everything in this repository). Bump it when the output
 # changes; every archived page names the version that built it.
-VERSION=2026.12.04
+VERSION=2026.12.04.1
 
 CONFIG_DIR=${WP_STATIC_ARCHIVE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/wp-static-archive}
 if [[ -f $CONFIG_DIR/config ]]; then
@@ -105,7 +105,8 @@ STATIC_ROOT=${OUT%"$SUB"}
 HERE=$(dirname "$(readlink -f "$0")")
 LIB="$HERE/lib"
 FIXUP="$LIB/fixup.py"; MODERNIZE="$LIB/modernize.py"; HELPER="$LIB/wp-helper.php"; LINKS="$LIB/links.py"
-for f in "$FIXUP" "$MODERNIZE" "$HELPER" "$LINKS" "$LIB/viewer.js"; do
+ROUTES="$LIB/routes.py"
+for f in "$FIXUP" "$MODERNIZE" "$HELPER" "$LINKS" "$ROUTES" "$LIB/viewer.js"; do
   [[ -f $f ]] || die "$f not found (keep lib/ next to $0)"
 done
 FIXES_FILE="$FIXES_DIR/$HOST/$(echo "${SUB#/}" | tr / -).txt"
@@ -261,35 +262,20 @@ PHP_PASS=$(grep -hoE '^\s*fastcgi_pass\s+[^;]+' "${CONFS[@]}" | awk '{print $2}'
 PERMA=$(cd "$WP" && wp option get permalink_structure --skip-plugins --skip-themes 2>/dev/null || true)
 if [[ -z $PERMA ]]; then
   REJECT_QUERY='[?&](replytocom|share|color)='
-  QUERY_RULE="
-    # Plain permalinks: /path/?page_id=5 was saved as index.html@page_id=5.html
-    location = $URLPATH {
-        try_files ${URLPATH}index.html@\$args.html ${URLPATH}index.html =404;
-    }"
 else
   REJECT_QUERY='[?&](p|page_id|attachment_id|replytocom|share|color)='
-  QUERY_RULE=""
 fi
 
 # Redirects from the Redirection plugin stop working without WordPress, so plain
-# (non-regex) URL redirects under this path become nginx rules in the block.
-REDIRECTS=0; REDIRECT_RULES=""
+# (non-regex) URL redirects under this path become rules in the block (routes,
+# step 3e4). Read now, while the database is certain to be there.
+REDIRECTION_TSV=""
 PFX=$(cd "$WP" && wp db prefix --skip-plugins --skip-themes 2>/dev/null || true)
 if [[ -n $PFX ]] && (cd "$WP" && wp db query "SELECT 1 FROM ${PFX}redirection_items LIMIT 1" \
       --skip-plugins --skip-themes >/dev/null 2>&1); then
-  while IFS=$'\t' read -r from to code; do
-    [[ -z $from ]] && continue                      # blank line from wp db query
-    [[ $from == "$URLPATH"* && $from != *[[:space:]\;\{\}]* && $to != *[[:space:]\;\{\}]* ]] || {
-      echo "warning: skipped redirect '$from' -> '$to' (outside $URLPATH or odd characters)" >&2; continue; }
-    [[ $code =~ ^30[1278]$ ]] || code=301
-    REDIRECT_RULES+="
-    location = $from { return $code $to; }"
-    REDIRECTS=$((REDIRECTS + 1))
-  done < <(cd "$WP" && wp db query "SELECT url, action_data, action_code FROM ${PFX}redirection_items
+  REDIRECTION_TSV=$(cd "$WP" && wp db query "SELECT url, action_data, action_code FROM ${PFX}redirection_items
              WHERE status='enabled' AND regex=0 AND action_type='url' AND match_type='url'" \
-             --skip-column-names --skip-plugins --skip-themes 2>/dev/null)
-  [[ -n $REDIRECT_RULES ]] && REDIRECT_RULES="
-    # Redirects carried over from the Redirection plugin$REDIRECT_RULES"
+             --skip-column-names --skip-plugins --skip-themes 2>/dev/null || true)
 fi
 if [[ $BUILD_ONLY -eq 1 ]]; then
   [[ $WAS_STATIC -eq 1 ]] && die "$URLPATH is served from a static archive already;
@@ -647,32 +633,26 @@ log "repairing and checking links"
 FIXOUT=$(python3 -I "$FIXUP" --site "$SITE" --sub "$SUB" --url "$URL" --wp "$WP" --idmap "$WORK/idmap.tsv" --fixes "$FIXES_FILE" --reports "$WORK") ||
   die "lib/fixup.py failed (see above)"
 eval "$(grep -E '^[A-Z_]+=[0-9]+$' <<< "$FIXOUT")"
-# Rules that depend on what the mirror found, added to new blocks and merged into
-# a kept block on rebuilds (each is added only if its first line is missing).
-EXTRA_RULES=()
-if (( PAGED )); then
-  EXTRA_RULES+=("    # Query Loop pagination: /news/?query-15-page=2 was saved as news/index.html@query-15-page=2.html
-    if (\$args ~ \"^query-[0-9]+-page=[0-9]+\$\") { rewrite ^(.*/)\$ \$1index.html@\$args.html last; }")
-fi
-MOVED_REDIRECTS=0
-while IFS=$'	' read -r from to; do
-  [[ -z $from || $from == *[[:space:]\;\{\}\"]* || $to == *[[:space:]\;\{\}\"]* ]] && continue
-  EXTRA_RULES+=("    location = $from { return 301 $to; }    # WordPress redirected this old address")
-  MOVED_REDIRECTS=$((MOVED_REDIRECTS + 1))
-done < "$WORK/redirects.tsv"
-if (( VIDEOS )); then
-  # Old links from elsewhere (other sites, old posts) still name the Flash
-  # files; send them to the .mp4 the build made in their place.
-  EXTRA_RULES+=("    location ~* \\.(flv|f4v)\$ {                # Flash video became .mp4
-        if (!-f \$request_filename) { rewrite ^(.*)\\.[^./]+\$ \$1.mp4 permanent; }
-    }")
-fi
-for p in "${PROTECT_PATHS[@]}"; do
-  EXTRA_RULES+=("    location ^~ $p {                       # behind the archive login
-        auth_basic \"Archive\";
-        auth_basic_user_file $NGINX_DIR/htpasswd-$HOST;
-    }")
-done
+# 3e4. Routes (lib/routes.py): what the server must do beyond serving files, in
+#      .archive/routes.json, which does not depend on the server: plain
+#      permalinks, Query Loop pagination, Flash links to the .mp4, redirects,
+#      basic-auth paths. The nginx rules are generated from it. QUERY_RULE and
+#      REDIRECT_RULES go only into a new block; EXTRA_RULES are also merged into
+#      a kept block on rebuilds (each only if its first line is missing).
+printf '%s\n' "$REDIRECTION_TSV" > "$WORK/redirection.tsv"
+ROUTE_FLAGS=()
+[[ -z $PERMA ]] && ROUTE_FLAGS+=(--plain-permalinks)
+(( PAGED )) && ROUTE_FLAGS+=(--query-loop-pages)
+(( VIDEOS )) && ROUTE_FLAGS+=(--flash-to-mp4)    # old links still name the Flash files
+ROUTEOUT=$(python3 -I "$ROUTES" write --out "$WORK/routes.json" --path "$URLPATH" "${ROUTE_FLAGS[@]}" \
+             --redirection "$WORK/redirection.tsv" --moved "$WORK/redirects.tsv" \
+             --protect "${PROTECT_PATHS[@]}") || die "lib/routes.py write failed"
+eval "$(grep -E '^[A-Z_]+=[0-9]+$' <<< "$ROUTEOUT")"
+mapfile -d '' RULE_PIECES < <(python3 -I "$ROUTES" nginx --routes "$WORK/routes.json" \
+                                --htpasswd "$NGINX_DIR/htpasswd-$HOST")
+(( ${#RULE_PIECES[@]} >= 2 )) || die "lib/routes.py nginx failed"
+QUERY_RULE=${RULE_PIECES[0]}; REDIRECT_RULES=${RULE_PIECES[1]}
+EXTRA_RULES=("${RULE_PIECES[@]:2}")
 [[ $SITE_UNUSED -gt 0 ]] && echo "warning: $SITE_UNUSED site-fix rules matched nothing (see .archive/sitefixes.txt)" >&2
 
 # 3e4. Links to other sites (lib/links.py): check each one, look up Wayback
@@ -735,7 +715,7 @@ NOTFOUND=$(grep -c ' ERROR 404' "$WORK/wget.log" || true)
 # 3h. Move into place, keeping the previous copy until the new one is live.
 if [[ -e $OUT ]]; then PREV="$OUT.prev-$(date +%Y%m%d-%H%M%S)"; mv "$OUT" "$PREV"; SWAPPED=1; fi
 mkdir -p "$SITE/.archive"
-cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected.txt,redirects.tsv,videos.txt,restored.txt,fixes.txt,sitefixes.txt,rotation.txt,modernize.txt,external.txt,unpublished.txt,urls.txt} "$SITE/.archive/" 2>/dev/null || true
+cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected.txt,redirects.tsv,routes.json,videos.txt,restored.txt,fixes.txt,sitefixes.txt,rotation.txt,modernize.txt,external.txt,unpublished.txt,urls.txt} "$SITE/.archive/" 2>/dev/null || true
 [[ -f $FIXES_FILE ]] && cp "$FIXES_FILE" "$SITE/.archive/fix-list.txt"
 mv "$SITE" "$OUT"
 # Hard-linked files share permissions with the live install, so leave those alone.
