@@ -10,7 +10,22 @@ out=/srv/archive/2015
 config=/etc/nginx/sites-enabled/example.org
 snippet=/etc/nginx/snippets/static-archive-example.org.conf
 wp() { command wp --path="$install" "$@"; }
-fail() { echo "FAIL: $*" >&2; exit 1; }
+fail() {
+  echo "FAIL: $*" >&2
+  # nginx has twice stopped accepting connections right after a reload, with
+  # nothing in the error log at its default level. Leave evidence next time.
+  {
+    echo '--- processes: pid state name (Z = exited, not reaped) ---'
+    for s in /proc/[0-9]*/stat; do read -r pid comm state _ < "$s" && echo "$pid $state $comm"; done 2>/dev/null
+    echo '--- listening TCP ports ---'
+    while read -r _ local _ st _; do
+      [[ $st == 0A ]] && echo $(( 16#${local#*:} ))
+    done < <(tail -n +2 /proc/net/tcp /proc/net/tcp6 2>/dev/null | grep -v '^==>')
+    echo '--- nginx error.log ---'
+    tail -n 40 /var/log/nginx/error.log
+  } >&2 || true
+  exit 1
+}
 status() { curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "$1"; }
 await_page() {
   local page attempt
@@ -86,6 +101,8 @@ chmod 640 /etc/nginx/htpasswd-example.org
 
 # Avoid one worker per host CPU on shared runners.
 sed -i 's/^worker_processes auto;/worker_processes 2;/' /etc/nginx/nginx.conf
+# Log reloads and worker exits too, for the evidence fail() prints.
+sed -i -e '/^\s*error_log /d' -e '1i error_log /var/log/nginx/error.log notice;' /etc/nginx/nginx.conf
 rm /etc/nginx/sites-enabled/default
 cp "$fixture/nginx.conf" "$config"
 php-fpm --daemonize
