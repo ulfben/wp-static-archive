@@ -69,9 +69,9 @@ def parse_fixes(path):
             if cur:
                 rules.append(cur); cur = {}
             continue
-        m = re.match(r'^(why|files|find|replace|regex|remove|protect|restore|from|skip):\s?(.*)$', line)
+        m = re.match(r'^(why|files|find|replace|regex|remove|allow|protect|restore|from|skip):\s?(.*)$', line)
         if not m:
-            sys.exit(f'{path}:{n}: expected why:, files:, find:, replace:, regex:, remove:, protect:, restore:, from: or skip:, got: {line}')
+            sys.exit(f'{path}:{n}: expected why:, files:, find:, replace:, regex:, remove:, allow:, protect:, restore:, from: or skip:, got: {line}')
         cur.setdefault('line', n)
         cur[m.group(1)] = m.group(2)
     if cur:
@@ -79,9 +79,9 @@ def parse_fixes(path):
     for r in rules:
         if not r.get('why'):
             sys.exit(f'{path}:{r["line"]}: every rule needs a why:')
-        if not ('remove' in r or 'protect' in r or 'skip' in r or ('restore' in r and 'from' in r)
+        if not ('remove' in r or 'allow' in r or 'protect' in r or 'skip' in r or ('restore' in r and 'from' in r)
                 or ('find' in r and 'replace' in r)):
-            sys.exit(f'{path}:{r["line"]}: a rule needs remove:, protect:, skip:, restore: plus from:, or find: plus replace:')
+            sys.exit(f'{path}:{r["line"]}: a rule needs remove:, allow:, protect:, skip:, restore: plus from:, or find: plus replace:')
     return rules
 
 
@@ -278,6 +278,11 @@ for r in rules:
         r['total'] = modernize_skips.get(r['line'], 0)
     if 'protect' in r:                       # basic auth; the shell script adds the nginx rule
         r['total'] = int(os.path.isfile(os.path.join(SITE, r['protect'].strip('/'), 'index.html')))
+    if 'allow' in r:                         # lib/inventory.py reads it; count what it names
+        pat = r['allow'].strip().strip('/')
+        r['total'] = sum(1 for d, _, fs in os.walk(SITE) for n in fs
+                         if fnmatch.fnmatch(rel_to_site(os.path.join(d, n)), pat)
+                         or rel_to_site(os.path.join(d, n)).startswith(pat + '/'))
     if 'remove' in r:                        # drop junk files/folders from the archive
         pat = r['remove'].rstrip('/')
         for d, dirs, files in os.walk(SITE, topdown=True):

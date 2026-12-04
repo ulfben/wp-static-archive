@@ -282,6 +282,18 @@ class Site:
         self.finds = [f for f in (norm(re.sub(r'<[^>]+>', ' ', m))
                                   for m in re.findall(r'^find:\s*(.+?)\s*$', self.fixlist, re.M)) if len(f) >= 5]
         self.removes = re.findall(r'^remove:\s*(.+?)\s*$', self.fixlist, re.M)
+        # Built with PROTECTED_CONTENT=skip: password-protected pages hold a note,
+        # not their content. Archives from before the setting kept the content.
+        rj = os.path.join(root, '.archive', 'report.json')
+        try:
+            report = json.load(open(rj, encoding='utf-8'))
+        except (OSError, ValueError):
+            report = {}
+        self.protected_skipped = report.get('protected_content') == 'skip'
+        # Files the build's inventory left for a person to decide on.
+        self.unreviewed = (report.get('deploy') or {}).get('review') or []
+        ie = os.path.join(root, '.archive', 'inventory-excluded.txt')
+        self.excluded = set(open(ie, encoding='utf-8').read().split('\n')) - {''} if os.path.isfile(ie) else set()
         self.pagecache = {}
 
     def count(self, key, n=1):
@@ -372,6 +384,9 @@ class Site:
         if not any(i.get('kind') == 'site' for i in items):
             self.say(f'!! wp-cli gave nothing usable: {out.stderr.strip()[:300]}', True)
             return self
+        for r in self.unreviewed:
+            self.say(f'UNREVIEWED FILE  {r}', True)
+            self.count('files awaiting review')
         posts = [i for i in items if i['kind'] == 'post']
         terms = [i for i in items if i['kind'] == 'term']
         self.check_posts(posts)
@@ -398,6 +413,10 @@ class Site:
                 else:
                     self.say(f'TITLE MISSING  {label}: {want_title!r}', True)
                     self.count('titles missing')
+            if p.get('protected') and self.protected_skipped:
+                self.say(f'  password-protected, left out (PROTECTED_CONTENT=skip)  {label}')
+                self.count('pages protected and left out')
+                continue
             lines, _ = text_lines(p['content'])
             pings, said = set(), set()
             for c in p['comments']:
@@ -537,6 +556,9 @@ class Site:
                      or fnmatch.fnmatch(rel, g.strip('/') + '/*') for g in self.removes):
                 self.say(f'  left out by the fix list  {rel}')
                 self.count('disk removed by fix list')
+            elif rel in self.excluded:
+                self.say(f'  left out as a dump, key or credentials  {rel}')
+                self.count('disk left out by the inventory')
             elif os.path.isfile(here):
                 if ext in TEXT_EXT:
                     self.count('disk text rewritten')

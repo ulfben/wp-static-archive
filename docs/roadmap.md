@@ -88,15 +88,20 @@ next site cheap to adapt.
   swapping folders (swapping back on failure) and puts the path's nginx
   block back as it was. `compare --strict` fails on a missing snapshot, a
   lost file or a report list that grew.
-- [ ] **Protected content is opt-in.** A setting such as
-  `PROTECTED=archive|skip`. In a build without `--deploy`, unlocked pages go
-  under a clearly marked folder, with a warning that the output must not be
-  served by a server that isn't set up for it.
-- [ ] **File inventory.** After step 3c, list every copied file that is neither
-  an upload nor referenced by a page. Flag suspicious types and names
-  (archives, office documents, `.env`, `*key*`, `*backup*`, database dumps)
-  and stop until a fix list accepts or removes each one (`allow: path` /
-  `remove: path`).
+- [x] **Protected content is opt-in.** `PROTECTED_CONTENT=skip|archive`,
+  default `skip`: the page keeps a note in place of the password box and the
+  passwords are never read. `archive` unlocks the content and puts it behind
+  basic auth, as before. Verify knows the difference. The files such a page
+  links to (uploads) are as public as they were on the live site.
+- [x] **File inventory.** `lib/inventory.py` after link repair: every file
+  by its name, wherever it is and whether a page links to it: dumps, keys
+  and credentials are left out; archives, office documents, CSV and names
+  like "backup" are held for review; the rest is listed, unreferenced files
+  counted. Permissive while building, conservative when publishing: the
+  build completes, `--deploy` and the Wayback submission refuse until the
+  fix list says `allow:` or `remove:` for each, verify reports them, and
+  `regress compare` counts them. `regress inventory` runs it read-only over
+  every live archive, for a one-time review with suggested fix-list lines.
 - [x] **Copy mode.** `COPY_MODE=hardlink|copy`, defaulting to `copy`, for
   the uploads, converted videos and fix-list restores. Hard links save the
   disk on large archive sets, but they make "the install is never modified"

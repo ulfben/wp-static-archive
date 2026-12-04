@@ -22,6 +22,9 @@ re-applied on every rebuild.
 - Mirrors every published page, post, category and tag (wget, plus wp-cli for
   pages no menu links to) and copies the uploads, or hard-links them with
   `COPY_MODE=hardlink`, so the archive costs almost no disk.
+- Takes inventory of the files: database dumps, keys and credentials stay
+  out; archives, documents and "backup" files wait for a decision in the fix
+  list before anything is published.
 - Repairs links: absolute self links, `?p=N` short links, wrong letter case,
   links without `http://`, files that exist but were not mirrored.
 - Removes what cannot work without WordPress or outside services: Flash video
@@ -38,7 +41,9 @@ re-applied on every rebuild.
 - Writes a summary of every build, and the same as `.archive/report.json` for
   scripts and agents.
 - With `--deploy`: writes the nginx block, tests and reloads nginx, and checks
-  the live site. Password-protected pages go behind basic auth.
+  the live site. Password-protected pages are left out, with a note in their
+  place; with `PROTECTED_CONTENT=archive` they keep their content behind
+  basic auth instead.
 - `wp-static-archive-verify` compares each archive with its install to catch
   missing pages, text, comments and files.
 - `wp-static-archive-submit` asks the Wayback Machine to capture every live
@@ -132,6 +137,7 @@ installs for yourself.
 | `EXTERNAL_LINKS` | `keep` | Links to other sites: `keep` (report only), `annotate`, `wayback` or `off`; see [docs/external-links.md](docs/external-links.md) |
 | `LINK_HOSTS` | `~/.config/wp-static-archive/link-hosts.txt` | Per-host decisions for those links |
 | `LINK_LOOKUP_MINUTES` | `5` | Time per build for Wayback Machine lookups; `0` for no limit. The next build continues the rest. |
+| `PROTECTED_CONTENT` | `skip` | Password-protected pages: `skip` (a note in place of the password box; the passwords are never read) or `archive` (unlocked with their WordPress passwords and kept behind basic auth; only serve such an archive with `--deploy` or a server set up for `routes.json`'s `protected` paths) |
 | `COPY_MODE` | `copy` | `copy`: the archive's files are its own. `hardlink`: uploads, converted videos and fix-list restores are hard links into the install or cache (no extra disk; nothing may write through them) |
 | `NGINX_DIR` | `/etc/nginx` | Where nginx blocks are written |
 
