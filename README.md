@@ -51,7 +51,9 @@ re-applied on every rebuild.
 - bash, wget, rsync, curl, perl, python3 (3.10 or newer, standard library only)
 - [wp-cli](https://wp-cli.org/), the `wp` command
 - ffmpeg, only for sites with Flash video (`.flv`, `.f4v`)
-- WordPress in a sub-path of the site (`https://example.org/2015/`), not at the root
+- WordPress in a sub-path of the site (`https://example.org/2015/`) to build and
+  deploy; WordPress at the root of a site (`https://example.org/`) to build only,
+  when no other WordPress installs live below it
 
 The script checks for these when it starts and names any that are missing.
 

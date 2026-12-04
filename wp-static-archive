@@ -5,7 +5,11 @@
 # usage: wp-static-archive [--deploy] <site-url/> <wp-install-dir> [output-dir]
 #   e.g. wp-static-archive https://example.org/2015/ /srv/example.org/public_html/2015
 #   output-dir defaults to <site-dir>/static/<path>, here /srv/example.org/static/2015
-#   WordPress must live in a sub-path of the site (/2015/), next to its siblings.
+#   WordPress in a sub-path of the site (/2015/, next to its siblings) can be built
+#   and deployed. WordPress at the root of a site (https://example.org/, e.g. in
+#   /var/www/blog) can be built; output-dir then defaults to /var/www/static-blog.
+#   Deploying a root install is not supported yet: the build prints the nginx
+#   block and writes .archive/routes.json, so it can be served by hand.
 #
 # Default: step 3 only, no sudo. Builds the copy, touches nothing outside the output
 # folder, and prints the nginx block instead of installing it. (--build-only, the
@@ -45,7 +49,7 @@ set -euo pipefail
 
 # Version of this tool (everything in this repository). Bump it when the output
 # changes; every archived page names the version that built it.
-VERSION=2026.12.04.1
+VERSION=2026.12.04.2
 
 CONFIG_DIR=${WP_STATIC_ARCHIVE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/wp-static-archive}
 if [[ -f $CONFIG_DIR/config ]]; then
@@ -78,9 +82,9 @@ while [[ ${1:-} == --* ]]; do
 done
 [[ $# -eq 2 || $# -eq 3 ]] || die "$usage"
 URL=$1; WP=${2%/}
-[[ $URL =~ ^https?://([^/]+)(/.*/)$ ]] || die "site URL must end in /"
-HOST=${BASH_REMATCH[1]}; URLPATH=${BASH_REMATCH[2]}      # example.org, /2015/
-SUB=${URLPATH%/}                                          # /2015
+[[ $URL =~ ^https?://([^/]+)(/(.*/)?)$ ]] || die "site URL must end in /"
+HOST=${BASH_REMATCH[1]}; URLPATH=${BASH_REMATCH[2]}      # example.org, /2015/ (or /)
+SUB=${URLPATH%/}                                          # /2015 (or empty at the root)
 [[ -f $WP/wp-config.php ]] || die "no wp-config.php in $WP"
 [[ $EXTERNAL_LINKS =~ ^(keep|annotate|wayback|off)$ ]] ||
   die "EXTERNAL_LINKS must be keep, annotate, wayback or off (is: $EXTERNAL_LINKS)"
@@ -97,7 +101,15 @@ command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null ||
 # Document root (what nginx has as `root`) and output dir.
 [[ $WP == *"$SUB" ]] || die "$WP does not end in $SUB, so the document root is unclear"
 DOCROOT=${WP%"$SUB"}
-OUT=${3:-$(dirname "$DOCROOT")/static$SUB}; OUT=${OUT%/}
+if [[ -n $SUB ]]; then
+  OUT=${3:-$(dirname "$DOCROOT")/static$SUB}
+else
+  # At the root, the archive is the whole document root: next to the install, not
+  # in a shared static/ folder where sub-path archives of other sites live.
+  OUT=${3:-$(dirname "$DOCROOT")/static-$(basename "$DOCROOT")}
+fi
+OUT=${OUT%/}
+[[ -n $OUT && $OUT != "$WP" && $OUT != "$WP"/* ]] || die "output dir must be outside the install ($WP)"
 [[ $OUT == *"$SUB" ]] || die "output dir must end in $SUB so nginx can serve it"
 STATIC_ROOT=${OUT%"$SUB"}
 
@@ -109,7 +121,11 @@ ROUTES="$LIB/routes.py"
 for f in "$FIXUP" "$MODERNIZE" "$HELPER" "$LINKS" "$ROUTES" "$LIB/viewer.js"; do
   [[ -f $f ]] || die "$f not found (keep lib/ next to $0)"
 done
-FIXES_FILE="$FIXES_DIR/$HOST/$(echo "${SUB#/}" | tr / -).txt"
+if [[ -n $SUB ]]; then
+  FIXES_FILE="$FIXES_DIR/$HOST/$(echo "${SUB#/}" | tr / -).txt"
+else
+  FIXES_FILE="$FIXES_DIR/$HOST/_root.txt"              # no path name to use
+fi
 
 # nginx locations and helpers.
 SUDO=${SUDO-sudo}
@@ -120,6 +136,24 @@ SNIPNAME="static-archive-$HOST.conf"
 SNIP="$NGINX_DIR/snippets/$SNIPNAME"
 BEGIN="# BEGIN static-archive $URLPATH"
 END="# END static-archive $URLPATH"
+
+# WordPress at the site root: build only, and only when it is the one site there.
+# Other WordPress installs below its folder, or archives of other paths on the
+# host, would be crawled and copied into it (it holds every path), and their
+# links taken for its own.
+if [[ -z $SUB ]]; then
+  [[ $BUILD_ONLY -eq 1 ]] || die "deploying WordPress at the root of a site is not supported yet.
+       Build without --deploy; it prints the nginx block, and .archive/routes.json
+       lists the redirects and protected paths, so you can serve it by hand."
+  NESTED=$(find "$WP" -mindepth 2 -name wp-config.php -not -path '*/wp-content/*' -printf '  %h\n' 2>/dev/null || true)
+  [[ -z $NESTED ]] || die "other WordPress installs live below $WP:
+$NESTED
+       Archiving a root install with others below it is not supported yet."
+  if [[ -f $SNIP ]] && awk -v b="$BEGIN" '/^# BEGIN static-archive / && $0 != b { f = 1 } END { exit !f }' "$SNIP"; then
+    die "$SNIP already serves archives of other paths on $HOST.
+       Archiving the root with other archives on the host is not supported yet."
+  fi
+fi
 
 WORK=""; BK=""; DIRTY=0; SWAPPED=0; PREV=""
 cleanup() {
@@ -286,7 +320,10 @@ fi
 BK=$(mktemp -d)
 mkdir -p "$(dirname "$OUT")"
 WORK=$(mktemp -d "$OUT.work.XXXX")
-SITE="$WORK$SUB"                                     # where wget puts the pages
+# The mirror gets a folder of its own: at the site root the archive is all of
+# it, and the build's own files (logs, lists) must not end up in the archive.
+MIRROR="$WORK/mirror"; mkdir "$MIRROR"
+SITE="$MIRROR$SUB"                                   # where wget puts the pages
 
 # ---------------------------------------------------------------- 2. rebuild: take block out
 KEPT_BLOCK=""
@@ -384,11 +421,11 @@ rm -f "$WORK/probe.html"
 #     cookie jar.
 log "mirroring"
 rc=0
-(cd "$WORK" && wget --mirror --no-parent --page-requisites --convert-links \
+(cd "$MIRROR" && wget --mirror --no-parent --page-requisites --convert-links \
     --adjust-extension --restrict-file-names=windows -e robots=off -nH \
     --no-cookies --no-verbose --user-agent="$USER_AGENT" \
     --reject-regex "(/wp-json|xmlrpc\.php|/feed/|/feed\$|wp-login\.php|/wp-admin|$REJECT_QUERY|/trackback/?\$|/embed/?\$|\{\{|%7[Bb]%7[Bb]|%60%60|@[^/?]*/|@[A-Za-z][-A-Za-z0-9.]*\.[A-Za-z]{2,}\$|[^/:]/www\.[^/?]+\.[A-Za-z]{2,}(/|\$))" \
-    -o wget.log -i urls.txt) || rc=$?
+    -o "$WORK/wget.log" -i "$WORK/urls.txt") || rc=$?
 [[ $rc -eq 0 || $rc -eq 8 ]] || die "wget failed with exit $rc (see $WORK/wget.log)"
 [[ -f $SITE/index.html ]] || die "mirror has no index.html"
 if grep -q 'Static archive of' "$SITE/index.html"; then
@@ -417,11 +454,11 @@ while IFS=$'\t' read -r purl pdata; do
       --user-agent="$USER_AGENT" --post-file=postpass -O /dev/null \
       "${URL}wp-login.php?action=postpass") || true
   rm -f "$WORK/postpass"
-  (cd "$WORK" && wget -N --load-cookies pp.cookies --page-requisites --adjust-extension \
+  (cd "$MIRROR" && wget -N --load-cookies "$WORK/pp.cookies" --page-requisites --adjust-extension \
       --restrict-file-names=windows -e robots=off -nH -x --no-verbose \
-      --user-agent="$USER_AGENT" -a wget.log "$purl") || true
+      --user-agent="$USER_AGENT" -a "$WORK/wget.log" "$purl") || true
   rm -f "$WORK/pp.cookies"
-  pfile="$WORK${ppath}index.html"
+  pfile="$MIRROR${ppath}index.html"
   if [[ -f $pfile ]] && ! grep -q 'action=postpass' "$pfile"; then
     PROTECT_PATHS+=("$ppath")
   else
@@ -488,12 +525,12 @@ perl -ne 'print "$2\n" if m{ URL:(\S+) \[[^\]]*\] -> "(.*)" \[\d+\]$} &&
           $1 !~ m{^https?://(www\.)?'"$HOSTRE"'\Q'"$URLPATH"'\E}' "$WORK/wget.log" |
   # only files inside this archive that are still there: soft 404s are already
   # gone, and requisites from other paths on the host never move into the archive
-  (cd "$WORK" && while IFS= read -r f; do [[ $f == "${SUB#/}/"* && -f $f ]] && echo "$f"; done) \
+  (cd "$MIRROR" && while IFS= read -r f; do [[ ( -z $SUB || $f == "${SUB#/}/"* ) && -f $f ]] && echo "$f"; done) \
   > "$WORK/offsite.txt" || true
 OFFSITE=$(grep -c . "$WORK/offsite.txt" || true)
 if (( OFFSITE )); then
   log "$OFFSITE pages that redirected to another site"
-  (cd "$WORK" && tr '\n' '\0' < offsite.txt | xargs -0 rm -f)
+  (cd "$MIRROR" && tr '\n' '\0' < "$WORK/offsite.txt" | xargs -0 rm -f)
 fi
 
 # 3c4. Flash video (.flv, .f4v) -> .mp4 that browsers play natively. lib/fixup.py
@@ -694,7 +731,7 @@ LEFT=$(grep -rlE '(href|src|action)=["'"'"'][^"'"'"']*(wp-json|xmlrpc\.php|/feed
 UNMARKED=$(grep -rL 'Static archive of' "$SITE" --include='*.html' | wc -l || true)
 # Every post and page WordPress lists as published must exist in the copy,
 # whatever the theme's menus, pagination or archives happen to link to.
-python3 -I - "$WORK/urls.txt" "$WORK" > "$WORK/unpublished.txt" <<'PY'
+python3 -I - "$WORK/urls.txt" "$MIRROR" > "$WORK/unpublished.txt" <<'PY'
 import os, sys, urllib.parse
 urls, work = sys.argv[1:3]
 for u in open(urls).read().split():
@@ -794,8 +831,15 @@ report() {
 if [[ $BUILD_ONLY -eq 1 ]]; then
   report built
   echo
-  echo "built only: nginx untouched. To serve it, run again with --deploy,"
-  echo "or add this to $SNIP and include that snippet in: ${CONFS[*]}"
+  if [[ -n $SUB ]]; then
+    echo "built only: nginx untouched. To serve it, run again with --deploy,"
+    echo "or add this to $SNIP and include that snippet in: ${CONFS[*]}"
+  else
+    echo "built only: nginx untouched. --deploy does not handle a root install yet."
+    echo "To serve it, replace the site's own 'location / { ... }' in ${CONFS[*]}"
+    echo "with this block (nginx refuses both at once). The WordPress install stays"
+    echo "as it is, so putting the old location back undoes it."
+  fi
   echo
   new_block
   # Nothing is served from a build-only copy, so the previous one isn't needed.

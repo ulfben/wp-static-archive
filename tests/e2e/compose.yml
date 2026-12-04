@@ -27,6 +27,7 @@ services:
       XDG_STATE_HOME: /tmp/archive-state
     extra_hosts:
       - example.org:127.0.0.1
+      - root.example.org:127.0.0.1
     volumes:
       - ../..:/src:ro
 
