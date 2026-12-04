@@ -67,9 +67,14 @@ next site cheap to adapt.
 - [x] **Regression script.** `tests/regress/regress`: finds every live
   archive in the nginx snippets (no site names in the repo), takes a
   hard-linked snapshot, rebuilds each site with `--deploy`, and compares
-  the result with the snapshot, ignoring version and date stamps. A build
-  without `--deploy` can't do it: once a path is served statically, only
-  the deploy step routes it back to WordPress for the mirror.
+  the result with the snapshot, ignoring version and date stamps.
+- [x] **Compare before deploying.** `--candidate` rebuilds an archived path
+  into a folder next to the live one. For the mirror, the path's nginx block
+  gets a temporary route to WordPress that only requests with the run's
+  token take; everyone else keeps the archive, and the block is put back
+  exactly. Deploy rebuilds use the same route, so the public no longer sees
+  the old WordPress while a path is rebuilt. `regress candidates` and
+  `regress compare --candidates` do it for every archive.
 - [x] **Baseline.** A snapshot of every live archive, taken before the
   changes since the first public version were deployed.
 
@@ -128,8 +133,8 @@ next site cheap to adapt.
   clashes with the site's own `location /`, which has to go first. But
   WordPress must still answer while the build mirrors it, and a rollback
   must leave the site served. Likely: route `/` to WordPress with a
-  temporary block (as rebuilds already do), and treat that block, not the
-  bare site config, as the rollback state.
+  temporary token-gated route (as rebuilds already do), and treat that, not
+  the bare site config, as the rollback state.
 - [ ] **Root installs with others below them.** Exclude the other installs'
   paths, and archives of other paths on the host, from the crawl, the file
   copy and link repair, so their links count as links to another site.

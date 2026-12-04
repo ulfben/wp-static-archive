@@ -60,7 +60,7 @@ set -euo pipefail
 
 # Version of this tool (everything in this repository). Bump it when the output
 # changes; every archived page names the version that built it.
-VERSION=2026.12.05.1
+VERSION=2026.12.05.2
 
 CONFIG_DIR=${WP_STATIC_ARCHIVE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/wp-static-archive}
 if [[ -f $CONFIG_DIR/config ]]; then
@@ -83,17 +83,23 @@ export USER_AGENT="wp-static-archive/$VERSION"   # also used by lib/fixup.py
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "[$(date +%H:%M:%S)] $*"; }
-usage="usage: $0 [--deploy] <site-url/> <wp-install-dir> [output-dir]"
+usage="usage: $0 [--deploy | --candidate] <site-url/> <wp-install-dir> [output-dir]"
 
-BUILD_ONLY=1
+# Build (the default), --deploy (build, then serve it), or --candidate: build a
+# new copy of a path that is already static next to the live one (by default
+# <archive>.candidate), to compare before deploying. A candidate never touches
+# the live archive, and nginx ends as it was.
+BUILD_ONLY=1; CANDIDATE=0
 while [[ ${1:-} == --* ]]; do
   case $1 in
     --deploy) BUILD_ONLY=0 ;;
     --build-only) BUILD_ONLY=1 ;;
+    --candidate) CANDIDATE=1 ;;
     *) die "unknown option $1; $usage" ;;
   esac
   shift
 done
+[[ $CANDIDATE -eq 0 || $BUILD_ONLY -eq 1 ]] || die "--candidate and --deploy are two different runs; $usage"
 [[ $# -eq 2 || $# -eq 3 ]] || die "$usage"
 URL=$1; WP=${2%/}
 [[ $URL =~ ^https?://([^/]+)(/(.*/)?)$ ]] || die "site URL must end in /"
@@ -115,6 +121,17 @@ for t in "${NEEDS[@]}"; do command -v "$t" >/dev/null || MISSING_TOOLS+=("$t"); 
 command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null ||
   echo "warning: ffmpeg/ffprobe not installed; Flash video, if any, stays unplayable" >&2
 
+# nginx locations and helpers.
+SUDO=${SUDO-sudo}
+NGINX_DIR=${NGINX_DIR:-/etc/nginx}
+NGINX_TEST_SET=${NGINX_TEST:-}
+NGINX_TEST=${NGINX_TEST:-"$SUDO nginx -t -q"}
+NGINX_RELOAD=${NGINX_RELOAD:-"$SUDO systemctl reload nginx"}
+SNIPNAME="static-archive-$HOST.conf"
+SNIP="$NGINX_DIR/snippets/$SNIPNAME"
+BEGIN="# BEGIN static-archive $URLPATH"
+END="# END static-archive $URLPATH"
+
 # Document root (what nginx has as `root`) and output dir. Only --deploy needs the
 # install and the archive to follow nginx's layout (<root>/<path>); a build can
 # read any install and write anywhere.
@@ -132,6 +149,16 @@ else
   # in a shared static/ folder where sub-path archives of other sites live.
   OUT=${3:-$(dirname "$DOCROOT")/static-$(basename "$DOCROOT")}
 fi
+# A candidate goes next to the archive it may replace: the folder this path's
+# nginx block serves, or else the default one. Never into either.
+LIVE_OUTS=(); SERVED=""
+if [[ $CANDIDATE -eq 1 ]]; then
+  [[ -f $SNIP ]] && SERVED=$(awk -v b="$BEGIN" -v e="$END" '$0==b{on=1} $0==e{on=0}
+                              on && $1=="root" {sub(/;.*/, "", $2); print $2; exit}' "$SNIP")
+  [[ -n $SERVED ]] && LIVE_OUTS+=("$SERVED$SUB")
+  [[ -n $DOCROOT && -n $SUB ]] && LIVE_OUTS+=("$(dirname "$DOCROOT")/static$SUB")
+  [[ $# -eq 3 ]] || OUT="${LIVE_OUTS[0]:-$OUT}.candidate"
+fi
 # Absolute and without .. (symlinks kept: nginx serves the path as given).
 OUT=$(realpath -ms -- "$OUT")
 # The build replaces OUT and deletes what was there, so check what it really is:
@@ -141,6 +168,11 @@ WP_REAL=$(realpath -e -- "$WP"); OUT_REAL=$(realpath -m -- "$OUT")
 within() { [[ $1 == "$2" || $1 == "$2"/* || $2 == / ]]; }
 within "$OUT_REAL" "$WP_REAL" && die "output dir $OUT is the install or inside it ($WP_REAL)"
 within "$WP_REAL" "$OUT_REAL" && die "output dir $OUT holds the install ($WP_REAL)"
+for live in "${LIVE_OUTS[@]}"; do
+  [[ $(realpath -m -- "$live") == "$OUT_REAL" ]] &&
+    die "$OUT is the live archive of $URLPATH; a candidate goes next to it
+       (leave out the output dir for $live.candidate)"
+done
 if [[ -e $OUT || -L $OUT ]]; then
   [[ -d $OUT ]] || die "output dir $OUT exists and is not a folder"
   [[ -d $OUT/.archive || -z $(ls -A -- "$OUT") ]] ||
@@ -166,16 +198,6 @@ if [[ -n $SUB ]]; then
 else
   FIXES_FILE="$FIXES_DIR/$HOST/_root.txt"              # no path name to use
 fi
-
-# nginx locations and helpers.
-SUDO=${SUDO-sudo}
-NGINX_DIR=${NGINX_DIR:-/etc/nginx}
-NGINX_TEST=${NGINX_TEST:-"$SUDO nginx -t -q"}
-NGINX_RELOAD=${NGINX_RELOAD:-"$SUDO systemctl reload nginx"}
-SNIPNAME="static-archive-$HOST.conf"
-SNIP="$NGINX_DIR/snippets/$SNIPNAME"
-BEGIN="# BEGIN static-archive $URLPATH"
-END="# END static-archive $URLPATH"
 
 # WordPress at the site root: build only, and only when it is the one site there.
 # Other WordPress installs below its folder, or archives of other paths on the
@@ -272,25 +294,45 @@ $END
 EOF
 }
 
-# While a path that is already static is rebuilt, WordPress must answer it again.
-# The site config may no longer route the path to WordPress (its rules had to go
-# when the archive took over), so this block does it, using the site's own PHP
-# backend. It lives only until step 4 or a rollback replaces it.
-wp_block() {
+# While a path that is already static is rebuilt, WordPress must answer it again,
+# but only to this run: the public keeps the archive. The site config may no
+# longer route the path to WordPress (its rules had to go when the archive took
+# over), so the archive's block gets a private route added, using the site's own
+# PHP backend: requests with this run's token in a header go to WordPress, all
+# others to the archive as before. The checks run at server level, before nginx
+# picks a location, so the archive's own rules (no .php, basic auth) never see
+# them. It lives only until step 4, the end of a candidate or a rollback.
+# (wget sends the header to wherever a broken link redirects too; the token
+# only opens this path's old WordPress, and only for the length of the build.)
+TOKEN=""
+gated_block() {
+  local v rx
+  v="wpsa_$(printf '%s' "$SUB" | tr -c 'A-Za-z0-9' _)"
+  rx=$(printf '%s' "$URLPATH" | sed 's/[][\.*^$()+?{}|]/\\&/g')
+  head -n -1 <<< "$KEPT_BLOCK"
   cat <<EOF
-$BEGIN
-# Temporary: WordPress answers $URLPATH while wp-static-archive rebuilds it.
-location ^~ $URLPATH {
+# Temporary, while wp-static-archive rebuilds $URLPATH: requests with this run's
+# token reach WordPress, everyone else gets the archive above.
+set \$$v "";
+set \$${v}_script ${URLPATH}index.php;
+if (\$http_x_wp_static_archive = "$TOKEN") { set \$$v t; }
+if (\$uri ~ "^$rx") { set \$$v "\${$v}u"; }
+if (\$uri ~ "(\\.php|/)\$") { set \$$v "\${$v}p"; }
+if (\$uri ~ "\\.php\$") { set \$${v}_script \$uri; }
+if (\$$v = tup) { return 419; }
+if (\$$v = tu) { return 418; }
+error_page 418 = @${v}_file;
+error_page 419 = @${v}_php;
+location @${v}_file {
     root $DOCROOT;
-    index index.php index.html;
-    try_files \$uri \$uri/ ${URLPATH}index.php?\$args;
-
-    location ~ \\.php\$ {
-        try_files \$uri =404;
-        include fastcgi_params;
-        fastcgi_param SCRIPT_FILENAME \$document_root\$fastcgi_script_name;
-        fastcgi_pass $PHP_PASS;
-    }
+    try_files \$uri =404;
+}
+location @${v}_php {
+    root $DOCROOT;
+    include fastcgi_params;
+    fastcgi_param SCRIPT_FILENAME \$document_root\$${v}_script;
+    fastcgi_param SCRIPT_NAME \$${v}_script;
+    fastcgi_pass $PHP_PASS;
 }
 $END
 EOF
@@ -334,6 +376,13 @@ WAS_STATIC=0; block_present && WAS_STATIC=1
 PHP_PASS=""
 (( ${#CONFS[@]} )) &&
   PHP_PASS=$(grep -hoE '^\s*fastcgi_pass\s+[^;]+' "${CONFS[@]}" | awk '{print $2}' | head -n1 || true)
+if [[ $CANDIDATE -eq 1 && $WAS_STATIC -eq 1 ]]; then
+  [[ -n $PHP_PASS && -n $DOCROOT ]] ||
+    die "a candidate of $URLPATH needs WordPress to answer for it without the public seeing it,
+       through the site's PHP backend (fastcgi_pass in the server block with 'root $DOCROOT;').
+       None found${DOCROOT:+ in ${CONFS[*]:-the enabled sites}}."
+  [[ -n ${NGINX_TEST_SET:-} ]] || command -v nginx >/dev/null || die "not installed: nginx"
+fi
 
 # Plain permalinks (/path/?page_id=5) are the site's real page addresses, so they
 # must be mirrored, and nginx must map the query back to the saved file. With
@@ -356,11 +405,14 @@ if [[ -n $PFX ]] && (cd "$WP" && wp db query "SELECT 1 FROM ${PFX}redirection_it
              WHERE status='enabled' AND regex=0 AND action_type='url' AND match_type='url'" \
              --skip-column-names --skip-plugins --skip-themes 2>/dev/null || true)
 fi
-if [[ $BUILD_ONLY -eq 1 ]]; then
-  [[ $WAS_STATIC -eq 1 ]] && die "$URLPATH is served from a static archive already;
-       a rebuild needs the nginx step, so run with --deploy"
-else
+if [[ $BUILD_ONLY -eq 0 ]]; then
   $SUDO true || die "needs sudo for the nginx step (or leave out --deploy to only build)"
+elif [[ $CANDIDATE -eq 1 && $WAS_STATIC -eq 1 ]]; then
+  $SUDO true || die "needs sudo to let WordPress answer this run while the candidate is built"
+elif [[ $WAS_STATIC -eq 1 ]]; then
+  die "$URLPATH is served from a static archive already. Build a new copy next to it
+       with --candidate (the live archive stays as it is), or rebuild and publish it
+       with --deploy"
 fi
 BK=$(mktemp -d)
 mkdir -p "$(dirname "$OUT")"
@@ -375,14 +427,22 @@ KEPT_BLOCK=""
 if [[ $WAS_STATIC -eq 1 ]]; then
   KEPT_BLOCK=$(extract_block)
   backup "$SNIP"; DIRTY=1
-  if [[ -n $PHP_PASS ]]; then
-    log "already static: routing $URLPATH to WordPress while it is rebuilt"
-    { without_block; wp_block; } | write_root "$SNIP"
+  if [[ -n $PHP_PASS && -n $DOCROOT ]]; then
+    log "already static: WordPress answers $URLPATH to this run only while it is rebuilt"
+    TOKEN=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+    { without_block; gated_block; } | write_root "$SNIP"
   else
     log "already static: taking $URLPATH out of $SNIPNAME so WordPress answers again"
     without_block | write_root "$SNIP"
   fi
   apply_nginx
+fi
+
+# Own-site requests carry the token (step 2), if there is one.
+TOKEN_CURL=(); TOKEN_WGET=()
+if [[ -n $TOKEN ]]; then
+  TOKEN_CURL=(-H "X-WP-Static-Archive: $TOKEN"); TOKEN_WGET=("--header=X-WP-Static-Archive: $TOKEN")
+  export ARCHIVE_TOKEN=$TOKEN                       # lib/fixup.py
 fi
 
 # ---------------------------------------------------------------- 3. build the copy
@@ -412,7 +472,7 @@ log "$(wc -l < "$WORK/urls.txt") start URLs"
 answers() {                                    # prints "CODE REDIRECT-URL"
   local r
   r=$(curl -s -o "$WORK/probe.html" -w '%{http_code} %{redirect_url}' --max-time 60 \
-           --user-agent "$USER_AGENT" "$1") || r="000 "
+           --user-agent "$USER_AGENT" "${TOKEN_CURL[@]}" "$1") || r="000 "
   echo "$r"
 }
 for i in 1 2 3 4 5; do
@@ -468,7 +528,7 @@ log "mirroring"
 rc=0
 (cd "$MIRROR" && wget --mirror --no-parent --page-requisites --convert-links \
     --adjust-extension --restrict-file-names=windows -e robots=off -nH \
-    --no-cookies --no-verbose --user-agent="$USER_AGENT" \
+    --no-cookies --no-verbose --user-agent="$USER_AGENT" "${TOKEN_WGET[@]}" \
     --reject-regex "(/wp-json|[?&]rest_route=|xmlrpc\.php|/feed/|/feed\$|wp-login\.php|/wp-admin|$REJECT_QUERY|/trackback/?\$|/embed/?\$|\{\{|%7[Bb]%7[Bb]|%60%60|@[^/?]*/|@[A-Za-z][-A-Za-z0-9.]*\.[A-Za-z]{2,}\$|[^/:]/www\.[^/?]+\.[A-Za-z]{2,}(/|\$))" \
     -o "$WORK/wget.log" -i "$WORK/urls.txt") || rc=$?
 [[ $rc -eq 0 || $rc -eq 8 ]] || die "wget failed with exit $rc (see $WORK/wget.log)"
@@ -535,12 +595,12 @@ PY
   (umask 077; printf '%s' "$pdata" > "$WORK/postpass")
   rm -f "$WORK/pp.cookies"
   (cd "$WORK" && wget -q --save-cookies pp.cookies --keep-session-cookies --max-redirect=0 \
-      --user-agent="$USER_AGENT" --post-file=postpass -O /dev/null \
+      --user-agent="$USER_AGENT" "${TOKEN_WGET[@]}" --post-file=postpass -O /dev/null \
       "${URL}wp-login.php?action=postpass") || true
   rm -f "$WORK/postpass"
   (cd "$MIRROR" && wget -N --load-cookies "$WORK/pp.cookies" --page-requisites --adjust-extension \
       --restrict-file-names=windows -e robots=off -nH -x --no-verbose \
-      --user-agent="$USER_AGENT" -a "$WORK/wget.log" "$purl") || true
+      --user-agent="$USER_AGENT" "${TOKEN_WGET[@]}" -a "$WORK/wget.log" "$purl") || true
   rm -f "$WORK/pp.cookies"
   pfile="$MIRROR${ppath}index.html"
   if [[ -f $pfile ]] && ! grep -q 'action=postpass' "$pfile"; then
@@ -862,7 +922,8 @@ find "$OUT" -type f -links 1 -exec chmod u=rw,g=r,o=r {} +
 
 # The summary below, as .archive/report.json for scripts and agents: the same
 # counts under stable names, the report files they come from, and the lists a
-# build is judged by. status: built, refused (not deployed, see the error) or live.
+# build is judged by. status: built, candidate (built next to the live archive,
+# which is unchanged), refused (not deployed, see the error) or live.
 # deploy: whether --deploy would publish it. errors: it refuses; warnings: worth
 # a look first; review: decisions a person must make. Bump schema_version when a
 # field changes meaning or goes away; adding one is fine.
@@ -965,6 +1026,25 @@ report() {
   echo "  pages still naming wp-json/xmlrpc/feed: $LEFT"
   echo "  pages without the static-archive marker: $UNMARKED"
 }
+
+if [[ $CANDIDATE -eq 1 ]]; then
+  if [[ $DIRTY -eq 1 ]]; then
+    log "putting the nginx block for $URLPATH back as it was"
+    restore_nginx
+  fi
+  SWAPPED=0; [[ -n $PREV ]] && rm -rf "$PREV"
+  report candidate
+  echo
+  if [[ $WAS_STATIC -eq 1 ]]; then
+    echo "candidate only: the live archive${SERVED:+ in $SERVED$SUB} and nginx are as they were."
+  else
+    echo "candidate only: $URLPATH is not static yet, so this is a plain build; nginx untouched."
+  fi
+  echo "Compare it with the live archive, and check the deploy verdict in .archive/report.json."
+  echo "For every archive at once: tests/regress/regress candidates DIR, then"
+  echo "tests/regress/regress compare --candidates DIR. Publishing is a rebuild with --deploy."
+  exit 0
+fi
 
 if [[ $BUILD_ONLY -eq 1 ]]; then
   report built

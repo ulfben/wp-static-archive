@@ -75,6 +75,19 @@ Until you go live, the real site is still served by WordPress, so you can
 compare each archived page with the original side by side. (On a rebuild, the
 live site is the previous archive; compare with that.)
 
+To rebuild a path that is already an archive, build a candidate:
+
+```sh
+wp-static-archive --candidate https://example.org/2015/ /srv/example.org/public_html/2015
+```
+
+It goes next to the live archive (`<archive>.candidate`), whose folder and
+nginx block stay as they are. While it mirrors, a temporary nginx route lets
+WordPress answer only requests with this run's token, so it needs sudo, but the
+public never sees WordPress. Compare the candidate with the live archive, then
+deploy. For every archive at once, `tests/regress/regress candidates DIR` and
+`tests/regress/regress compare --candidates DIR`.
+
 ### Which pages
 
 You cannot look at every page, and you do not need to: pages built from the

@@ -10,7 +10,9 @@ This file adds the rules for changing the tool itself.
 - **Never `--deploy` unless told to.** `wp-static-archive <url> <install> <output-dir>`
   only builds: it needs no sudo and changes nothing outside the output folder.
   `--deploy` rewrites nginx config and changes what the public sees: leave it
-  to the person, or ask first.
+  to the person, or ask first. `--candidate` (a rebuild of an archived path
+  into a folder next to it) changes nothing the public sees, but it needs sudo
+  for a temporary nginx route: ask first too.
 - **Never delete or modify the WordPress install or its database.** The tool
   only reads them. The install is the rollback.
 - **Never write through a hard link.** With `COPY_MODE=hardlink` the archive
@@ -114,13 +116,16 @@ literal or percent-encoded spaces in file URLs. The Docker suite also
 compares two builds of the same archive, checks that verify rejects a
 missing page and truncated text, and tests nginx serving plain query
 permalinks, hand-edited rules carried across rebuilds, and redirects seeded
-in the Redirection table.
+in the Redirection table. It builds a candidate of an archived path while
+checking that the public only ever gets the archive.
 
 For changes that alter the output of real sites, the regression run on the
 server (`tests/regress/regress`, see its docstring) snapshots every live
 archive, rebuilds them all and lists what changed per site. Its rebuild step
 deploys, so it is the person's to run, and so is `restore` when the nginx
-block changed (sudo). `compare --strict` exits 1 when an archive lost a file
+block changed (sudo). `candidates` builds new copies next to the live ones
+instead, and `compare --candidates` shows what a rebuild would change before
+anything is deployed (sudo for the temporary route, nothing public changes). `compare --strict` exits 1 when an archive lost a file
 or a report list grew, for a script that must stop there.
 
 Then on real archives, safely:

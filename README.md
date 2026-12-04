@@ -41,7 +41,8 @@ re-applied on every rebuild.
 - Writes a summary of every build, and the same as `.archive/report.json` for
   scripts and agents.
 - With `--deploy`: writes the nginx block, tests and reloads nginx, and checks
-  the live site. Password-protected pages are left out, with a note in their
+  the live site. With `--candidate`: builds a new copy of an archived path next
+  to the live one, to compare before deploying. Password-protected pages are left out, with a note in their
   place; with `PROTECTED_CONTENT=archive` they keep their content behind
   basic auth instead.
 - `wp-static-archive-verify` compares each archive with its install to catch
@@ -102,6 +103,13 @@ output folder changes. A build needs no nginx config and can write anywhere;
 an output folder that ends in the URL path (`.../2015`) also gets the nginx
 block printed. The output folder is replaced, so the tool refuses one that
 is inside or around the install, or not empty and not an earlier archive.
+Once a path is served from an archive, a plain build refuses it, because
+WordPress no longer answers there. `--candidate` builds a new copy next to
+the live one (`<archive>.candidate`): for the length of the mirror, nginx
+lets WordPress answer requests that carry a token only this run has, so the
+public keeps the archive, and nginx ends as it was. It needs sudo for that
+route. A rebuild with `--deploy` uses the same route.
+
 Archive one site at a time and build a few times before you deploy: [docs/workflow.md](docs/workflow.md) walks through reading the
 reports, checking the pages and fixing what you find.
 

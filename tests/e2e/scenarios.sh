@@ -246,6 +246,45 @@ awk '/^# BEGIN static-archive /,/^# END static-archive /' "$snippet" > /tmp/rebu
 cmp /tmp/first-block /tmp/rebuilt-block || fail 'rebuild changed the hand-edited nginx block'
 [[ $(status "${url}hand-edited/") == 204 ]] || fail 'nginx did not serve the hand-edited rule'
 
+echo '=== Build a candidate next to the live archive ==='
+# Only a candidate or a deploy may rebuild a path that is already static.
+if ./wp-static-archive "$url" "$install" /tmp/plain > /tmp/plain.log 2>&1; then
+  fail 'a plain build rebuilt a static path'
+fi
+grep -Fq -- '--candidate' /tmp/plain.log || { cat /tmp/plain.log; fail 'plain build refused for another reason'; }
+if ./wp-static-archive --candidate "$url" "$install" "$out" > /tmp/into-live.log 2>&1; then
+  fail 'a candidate was built into the live archive'
+fi
+grep -Fq 'is the live archive' /tmp/into-live.log || { cat /tmp/into-live.log; fail 'refused for another reason'; }
+wp post update "$about" --post_content='Candidate page content.'
+cp "$snippet" /tmp/before-candidate.conf
+PROTECTED_CONTENT=archive timeout --kill-after=5s 90s ./wp-static-archive --candidate "$url" "$install" \
+  > /tmp/candidate.log 2>&1 &
+pid=$!
+# While it builds, WordPress answers only the tool (with its token); the public
+# keeps the archive.
+gated=0; leaked=0
+while kill -0 "$pid" 2>/dev/null; do
+  grep -q 'requests with this run' "$snippet" && gated=1
+  page=$(curl -fsS --max-time 5 "${url}about/" 2>/dev/null) || page=
+  [[ -z $page || $page == *'Static archive of'* ]] || leaked=1
+  sleep 0.2
+done
+wait "$pid" || { cat /tmp/candidate.log; fail 'candidate build failed'; }
+(( leaked == 0 )) || fail 'the public got WordPress while a candidate was built'
+(( gated == 1 )) || fail 'never saw the temporary route for the candidate'
+cmp /tmp/before-candidate.conf "$snippet" || fail 'a candidate left the nginx snippet changed'
+grep -Fq 'Candidate page content.' "$out.candidate/about/index.html" || fail 'the candidate lacks the new content'
+grep -Fq 'Original page content.' "$out/about/index.html" || fail 'a candidate changed the live archive'
+await_page "${url}about/" 'Original page content.'
+python3 - "$out.candidate/.archive/report.json" <<'PY' || fail 'report.json does not describe a candidate'
+import json, sys
+r = json.load(open(sys.argv[1]))
+assert r['status'] == 'candidate' and r['deploy']['ready'], (r['status'], r['deploy'])
+PY
+wp post update "$about" --post_content='Original page content.'
+rm -rf "$out.candidate"
+
 echo '=== Verify detects a missing page and missing text ==='
 verify_problem() {
   local result=0
