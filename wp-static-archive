@@ -745,6 +745,7 @@ find "$OUT" -type f -links 1 -exec chmod u=rw,g=r,o=r {} +
 # The summary below, as .archive/report.json for scripts and agents: the same
 # counts under stable names, the report files they come from, and the lists a
 # build is judged by. status: built, refused (not deployed, see the error) or live.
+# No timestamp: a rebuild of an unchanged site must give the same files (e2e).
 report_json() {
   STATUS=$1 VERSION=$VERSION URL=$URL OUT=$OUT FIXES_FILE=$FIXES_FILE \
   C_pages=$HTML C_unpublished=$UNPUBLISHED C_wget_404=$NOTFOUND C_missing=$MISSING \
@@ -760,7 +761,7 @@ report_json() {
   C_flash_videos_failed=$VIDEO_FAILED C_flash_players=${FLASH:-0} C_shortcodes_restored=${RESTORED:-0} \
   C_shortcodes_failed=${RESTORE_FAILED:-0} C_wordpress_links_left=$LEFT C_unmarked_pages=$UNMARKED \
   python3 -I - <<'PY'
-import datetime, json, os
+import json, os
 e = os.environ
 arch = os.path.join(e['OUT'], '.archive')
 def lines(name):
@@ -769,7 +770,6 @@ def lines(name):
 counts = {k[2:].lower(): int(v) for k, v in e.items() if k.upper().startswith('C_') and v.isdigit()}
 report = {
     'tool': 'wp-static-archive', 'version': e['VERSION'], 'status': e['STATUS'],
-    'built': datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds'),
     'url': e['URL'], 'output': e['OUT'], 'fix_list': e['FIXES_FILE'] if os.path.isfile(e['FIXES_FILE']) else None,
     'counts': dict(sorted(counts.items())),
     'unpublished': lines('unpublished.txt'), 'missing': lines('missing.txt'),
