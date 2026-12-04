@@ -47,8 +47,13 @@ The same names in the environment work too, as does the `[s3]` section of the
 Save Page Now runs a few captures at a time per account, each taking from
 seconds to a minute or two, so a few thousand addresses take most of a day.
 Run it in `screen` or `tmux`. It prints progress once a minute, with an
-estimate of the time left, and stops cleanly at the daily limit; run it again
-the next day.
+estimate of the time left, and stops cleanly at the account's daily limit;
+run it again the next day.
+
+The limit that usually ends a day with `--files` is bandwidth, not the
+number of captures: full-size photos and videos are large. In one run, about
+1,500 addresses used up a day's bandwidth. So every archive's pages are
+submitted first, and the linked files after them.
 
 archive.org refuses connections from an address that sends it too many
 requests: for a few minutes at first, longer if it goes on. So every request,

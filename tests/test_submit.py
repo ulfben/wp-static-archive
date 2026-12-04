@@ -53,6 +53,20 @@ class Submit(Home):
         self.assertEqual(p.returncode, 0, p.stderr)
         return {l.strip() for l in p.stdout.splitlines() if l.startswith('  https://')}
 
+    def test_every_archives_pages_before_any_file(self):
+        # A second archive (the same files under another host): its pages come
+        # before the first archive's files, since a day's bandwidth may run out.
+        conf = slurp(os.path.join(self.home, 'nginx', 'snippets', 'static-archive-site.example.conf'))
+        with open(os.path.join(self.home, 'nginx', 'snippets', 'static-archive-other.example.conf'), 'w',
+                  encoding='utf-8') as fh:
+            fh.write(conf)
+        p = self.run_submit('--dry-run', '--list', '--files')
+        self.assertEqual(p.returncode, 0, p.stderr)
+        order = [l.strip() for l in p.stdout.splitlines() if l.startswith('  https://')]
+        files = [n for n, u in enumerate(order) if '/wp-content/uploads/' in u]
+        self.assertEqual(2 * len(FILES), len(files))
+        self.assertEqual(list(range(len(order) - len(files), len(order))), files, order)
+
     def test_pages_at_their_public_addresses(self):
         # index.html -> its folder, index.html@p=12.html -> ?p=12; leftovers and .archive/ are not pages
         self.assertEqual(self.listed(), PAGES)
@@ -100,11 +114,12 @@ class FakeSavePageNow:
     """Save Page Now on 127.0.0.1. `hang_up` requests are answered by closing the
     connection, as archive.org does to an address it has blocked; `fails` are
     addresses it cannot capture; `busy` submissions get Save Page Now's 429 for
-    too many captures running; `today` addresses were already captured today."""
+    too many captures running; `today` addresses were already captured today;
+    after `bandwidth` captures the account's daily bandwidth is used up."""
 
-    def __init__(self, hang_up=0, fails=(), busy=0, today=()):
+    def __init__(self, hang_up=0, fails=(), busy=0, today=(), bandwidth=None):
         self.requests, self.hang_up, self.fails, self.jobs = [], hang_up, set(fails), {}
-        self.busy, self.today = busy, set(today)
+        self.busy, self.today, self.bandwidth = busy, set(today), bandwidth
         fake = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -145,6 +160,9 @@ class FakeSavePageNow:
                                                    'Now sessions. Please wait for a minute and then try again.'},
                                        429)
                 url = dict(urllib.parse.parse_qsl(body))['url']
+                if fake.bandwidth is not None and len(fake.jobs) >= fake.bandwidth:
+                    return self.answer({'status': 'error', 'status_ext': 'error:max-daily-bandwidth',
+                                        'message': 'You have reached your daily bandwidth limit.'})
                 if url in fake.today:                  # the reply archive.org really sends
                     return self.answer({'status': 'error', 'status_ext': 'error:too-many-daily-captures',
                                         'message': 'This URL has been already captured 1 times today, which '
@@ -211,6 +229,14 @@ class Sending(Home):
         self.assertEqual({u: 'recent' if u == BASE else 'success' for u in PAGES}, self.saved())
         self.assertIn('done: 2 captured, 1 skipped', p.stdout)
         self.assertNotIn('daily capture limit', p.stdout)
+
+    def test_daily_bandwidth_ends_the_day_by_its_name(self):
+        fake = self.fake(bandwidth=1)
+        p = self.submit(fake.url)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIn('1 captured, 0 skipped (captured within 30d), 0 failed, 2 not submitted yet '
+                      '(the account reached its daily bandwidth limit', p.stdout)
+        self.assertEqual(1, len(self.saved()))           # the rest is left for tomorrow, not failed
 
     def test_too_many_running_waits_for_one_to_finish(self):
         # archive.org answered, so no "did not answer" and no minutes of backoff
