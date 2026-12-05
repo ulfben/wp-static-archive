@@ -57,9 +57,11 @@ shows which step changed what on each page.
 |---|---|
 | `slideshows` | jQuery slideshows and carousels (NextGEN and others) become a CSS crossfade |
 | `theme-widgets` | Script-driven theme parts become CSS or HTML: tooltips, a filter toggle (`<details>`), a sideways-scrolling post strip |
+| `eventum` | The Eventum theme's Bootstrap, countdown, counters, masonry and one-page nav scripts go; the mobile menu's collapse toggles and the sticky header become a few lines without jQuery; the countdown block (all zeros by now) is removed |
+| `visual-composer` | Visual Composer's front-end script goes: full-width rows get a few lines without jQuery, its flexslider galleries become a strip that scrolls and swipes with the theme's arrows, parallax rows scroll normally; pages with tabs, accordions, charts or grids are left alone |
 | `video-background` | A jQuery video background becomes a native `<video>` |
 | `widgets` | Social widgets, share buttons, dead embeds and Google Maps become plain links, quotes or an OpenStreetMap embed |
-| `scripts` | Removes scripts that cannot work without WordPress (comment-reply, media editor, Flash players, preloaders, NextGEN helpers) |
+| `scripts` | Removes scripts that cannot work without WordPress (comment-reply, media editor, Flash players, preloaders, NextGEN helpers), and the Dashicons and admin button styles on pages that use neither |
 | `fonts` | Copies Google Fonts into the archive (pages and stylesheets) |
 | `jquery` | Drops jQuery from pages where nothing left uses it |
 | `lightbox` | Photo links open in the archive's own `<dialog>` viewer |

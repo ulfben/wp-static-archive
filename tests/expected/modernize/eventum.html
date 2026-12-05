@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html><head>
+<link rel='stylesheet' id='js_composer_front-css' href='https://example.test/wp-content/plugins/js_composer/assets/css/js_composer.min.css?ver=5.4' type='text/css' media='all' />
+
+<style id="archive-modernize">.archive-strip>.slides{display:flex!important;overflow-x:auto;scroll-snap-type:x mandatory;scroll-behavior:smooth;scrollbar-width:none;width:auto!important;transform:none!important}.archive-strip>.slides::-webkit-scrollbar{display:none}.archive-strip>.slides>li{display:block!important;flex:0 0 100%;min-width:0;scroll-snap-align:start;float:none!important;width:auto!important;margin:0!important}@media (prefers-reduced-motion:reduce){.archive-strip>.slides{scroll-behavior:auto}}</style>
+</head>
+<body>
+<header id="masthead" class="site-header header"><div class="container">
+<button type="button" class="navbar-toggle collapsed" data-toggle="collapse" data-target=".navbar-collapse"><span class="icon-bar"></span></button>
+<div class="navbar-collapse collapse"><ul><li><a href="https://example.test/program/">Program</a>
+<span class="menu-toggler collapsed" data-toggle="collapse" data-target=".collapse-1"><i class="fa fa-angle-right"></i></span>
+<ul class="collapse collapse-1"><li><a href="https://example.test/schedule/">Schedule</a></li></ul></li></ul></div>
+</div></header>
+<div data-vc-full-width="true" data-vc-full-width-init="false" class="vc_row wpb_row vc_row-fluid"><div class="wpb_wrapper">
+<div class="shortcode-event-countdown">
+<h2 class="countdown-timer-title">The Conference</h2></div>
+</div></div><div class="vc_row-full-width vc_clearfix"></div>
+<div class="wpb_gallery wpb_content_element"><div class="wpb_wrapper"><div class="archive-strip wpb_gallery_slides wpb_flexslider flexslider_slide flexslider" data-interval="5" data-flex_fx="slide"><ul class="slides" tabindex="0"><li><img src="https://example.test/wp-content/uploads/a.jpg" alt="" /></li><li><img src="https://example.test/wp-content/uploads/b.jpg" alt="" /></li></ul><ul class="flex-direction-nav"><li><a class="flex-prev" href="#" role="button">Previous</a></li><li><a class="flex-next" href="#" role="button">Next</a></li></ul></div></div></div>
+<style>.site-header.sticky{background:#222}</style>
+<script id="archive-eventum">document.addEventListener('click',function(e){var b=e.target.closest('[data-toggle="collapse"]');if(!b)return;e.preventDefault();var o=false;document.querySelectorAll(b.getAttribute('data-target')).forEach(function(x){o=x.classList.toggle('in')});b.classList.toggle('collapsed',!o);b.setAttribute('aria-expanded',o)});(function(h){if(!h)return;function f(){var s=scrollY>60;['animated','fadeInDown','sticky'].forEach(function(c){h.classList.toggle(c,s)})}addEventListener('scroll',f,{passive:true});f()})(document.getElementById('masthead'));</script>
+<script id="archive-vc">(function(){var r=document.querySelectorAll('[data-vc-full-width]');function f(){var w=document.documentElement.clientWidth;r.forEach(function(e){var s=e.style;s.left=s.width=s.paddingLeft=s.paddingRight='';var b=e.getBoundingClientRect();s.position='relative';s.boxSizing='border-box';s.left=-b.left+'px';s.width=w+'px';if(!e.hasAttribute('data-vc-stretch-content')){s.paddingLeft=b.left+'px';s.paddingRight=w-b.right+'px'}})}if(r.length){f();addEventListener('resize',f);addEventListener('load',f)}document.addEventListener('click',function(e){var a=e.target.closest('.archive-strip .flex-prev,.archive-strip .flex-next');if(!a)return;e.preventDefault();var s=a.closest('.archive-strip').querySelector('.slides'),w=s.clientWidth,x=Math.round((s._x!=null?s._x:s.scrollLeft)/w)*w+(a.classList.contains('flex-next')?w:-w);if(x>s.scrollWidth-w+1)x=0;else if(x<-1)x=s.scrollWidth-w;s._x=x;s.scrollTo({left:x})});document.addEventListener('scroll',function(e){var s=e.target;if(s._x!=null&&Math.abs(s.scrollLeft-s._x)<2)s._x=null},true);['pointerdown','wheel'].forEach(function(n){document.addEventListener(n,function(e){var s=e.target.closest&&e.target.closest('.archive-strip .slides');if(s)s._x=null},{capture:true,passive:true})})})();</script>
+</body></html>
