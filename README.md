@@ -61,8 +61,8 @@ The tool has two halves:
 - **Manages many sites**: remembers every site it archived, so later commands
   take a short name, and can snapshot, compare, rebuild and restore many at
   once.
-- optionally **Submits** your archives to the Wayback Machine so a copy outlives your
-  server ([docs/wayback.md](docs/wayback.md)).
+- **Submits to the Wayback Machine**, if you choose to, so a copy of each
+  archive outlives your server ([docs/wayback.md](docs/wayback.md)).
 
 ## Requirements
 
