@@ -421,6 +421,12 @@ class Site:
                 elif re.search(r'flash player|adobe flash|macromedia|javascript (is )?(disabled|enabled)', line):
                     self.say(f'  Flash notice dropped  {label}: {line[:120]!r}')
                     self.count('text Flash notices')
+                elif line == 'view larger map' and 'class="archive-map"' in open(
+                        f, encoding='utf-8', errors='replace').read():
+                    # An old Google Maps frame's caption link: the modernizer's
+                    # OpenStreetMap figure has a link of its own in its place.
+                    self.say(f'  map link replaced by the OpenStreetMap figure  {label}')
+                    self.count('text map links replaced')
                 else:
                     self.say(f'TEXT MISSING  {label}: {line[:160]!r}', True)
                     self.count('text missing')
