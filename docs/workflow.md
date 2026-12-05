@@ -105,6 +105,13 @@ candidate is private: its top folder is `0700`, so only you (and root) can read
 it, and no web address reaches it. Look at it with a server of your own, as for
 a build (`python3 -m http.server --bind 127.0.0.1`, run as you).
 
+With `COPY_MODE=hardlink`, a candidate is not frozen: its uploads, converted
+videos and restored files are the same files as the install's (and the
+cache's), so a change written through one shows in the other, and in the live
+archive too. What you looked at stays what gets published only as long as
+nothing writes to those files. For a candidate that nothing else can change,
+build with `copy`, the default.
+
 ### Which pages
 
 You cannot look at every page, and you do not need to: pages built from the
@@ -218,7 +225,10 @@ wp-static-archive deploy 2015 2016                   # the ones that look right
 
 After a deploy, `compare --snapshot ~/snapshots/2026-12-06` shows what it
 changed, and `restore 2015 --snapshot ~/snapshots/2026-12-06` puts a site back
-as it was. Every page names the tool version that built it:
+as it was. A snapshot is hard links into the live archives (and, with
+`COPY_MODE=hardlink`, into the installs): a cheap way back that costs no disk,
+not a backup. A file changed in place changes in the snapshot too, and a disk
+that fails takes both. Keep backups of your own. Every page names the tool version that built it:
 
 ```sh
 curl -s https://example.org/2015/ | grep generator

@@ -6,6 +6,8 @@ files, kept in one file that does not depend on the server.
                 [--query-loop-pages] [--flash-to-mp4] [--redirection TSV]
                 [--moved TSV] [--protect PATH ...]
   lib/routes.py nginx --routes ROUTES.json --htpasswd FILE
+  lib/routes.py block --archive DIR --root ROOT --htpasswd FILE [--from WP]
+                [--kept BLOCKFILE]
 
 `write` collects, from what wp-static-archive found:
   schema_version         1; bumped when a field changes meaning or goes away
@@ -34,10 +36,18 @@ NUL-terminated pieces: the plain-permalink rule, the Redirection rules, then
 one piece per rule that a rebuild merges into a kept block. Another server's
 configuration could be generated from the same file.
 
+`block` prints the whole nginx block for an archive, from the archive alone
+(DIR/.archive/routes.json, and the install named in its report.json unless
+--from gives it), so publishing a build needs neither WordPress nor the run
+that made it. ROOT is the block's `root`: the folder DIR is in, with the
+URL path below it. With --kept, BLOCKFILE is the block nginx has now (hand
+edits and all): it is printed as it is, with the rules it lacks added before
+its closing brace.
+
 The file is written to .archive/routes.json in the archive. No timestamps:
 an unchanged site gives the same file on every build.
 """
-import argparse, json, re, sys
+import argparse, datetime, json, os, re, sys
 
 ODD = re.compile(r'[\s;{}"]')     # would break out of an nginx directive
 
@@ -85,8 +95,9 @@ def write(a):
     print(f'MOVED_REDIRECTS={sum(r["source"] == "moved" for r in redirects)}')
 
 
-def nginx(a):
-    r = json.load(open(a.routes, encoding='utf-8'))
+def rules(r, htpasswd):
+    """The nginx rules for routes r: the plain-permalink rule, the Redirection
+    rules, and a list of the rules a rebuild merges into a kept block."""
     path = r['path']
     query = ''
     if r['plain_permalinks']:
@@ -112,11 +123,90 @@ def nginx(a):
                      '    }')
     extra += [f'    location ^~ {p} {{                       # behind the archive login\n'
               f'        auth_basic "Archive";\n'
-              f'        auth_basic_user_file {a.htpasswd};\n'
+              f'        auth_basic_user_file {htpasswd};\n'
               f'    }}' for p in r['protected']]
+    return query, redirection, extra
+
+
+def out(text):
     # bytes, so no platform turns the newlines into anything else
-    sys.stdout.buffer.write(''.join(piece + '\0' for piece in [query, redirection] + extra)
-                            .encode('utf-8', 'surrogateescape'))
+    sys.stdout.buffer.write(text.encode('utf-8', 'surrogateescape'))
+
+
+def nginx(a):
+    query, redirection, extra = rules(json.load(open(a.routes, encoding='utf-8')), a.htpasswd)
+    out(''.join(piece + '\0' for piece in [query, redirection] + extra))
+
+
+def new_block(r, root, htpasswd, wp):
+    path = r['path']
+    query, redirection, extra = rules(r, htpasswd)
+    extra = ''.join('\n' + e for e in extra)
+    return f'''# BEGIN static-archive {path}
+# Static archive made by wp-static-archive on {datetime.date.today():%Y-%m-%d} from {wp}.
+# Lines between BEGIN and END survive rebuilds, so hand edits here are kept.
+location ^~ {path} {{
+    root {root};
+    index index.html;
+    try_files $uri $uri/ =404;
+
+    location ~ /\\.    {{ deny all; }}      # .archive/ holds the build logs
+    location ~ \\.php$ {{ return 404; }}    # nothing executes in an archive
+{query}{redirection}{extra}
+
+    # To put a page behind a password: sudo htpasswd -c {htpasswd} <user>
+    # location ^~ {path}some-page/ {{
+    #     auth_basic "Archive";
+    #     auth_basic_user_file {htpasswd};
+    # }}
+}}
+# END static-archive {path}
+'''
+
+
+def uncommented(text):
+    return '\n'.join(l for l in text.split('\n') if not re.match(r'\s*#', l))
+
+
+def merged_block(r, kept, htpasswd):
+    """The kept block with the rules it lacks (basic auth for protected pages,
+    moved redirects, pagination, Flash links) added before its closing brace.
+    A rule counts as there if its first real line, without its comment, is:
+    rewording a comment never makes the same location appear twice (nginx -t
+    would fail)."""
+    have = uncommented(kept)
+    add = ''
+    for rule in rules(r, htpasswd)[2]:
+        key = re.sub(r'\s*#[^"]*$', '', uncommented(rule).split('\n')[0]).lstrip()
+        if key not in have:
+            add += rule + '\n'
+    lines = kept.split('\n')
+    i = max(n for n, l in enumerate(lines) if l.strip() == '}')
+    return '\n'.join(lines[:i]) + '\n' + add + '\n'.join(lines[i:])
+
+
+def block(a):
+    arch = os.path.join(a.archive, '.archive')
+    try:
+        r = json.load(open(os.path.join(arch, 'routes.json'), encoding='utf-8'))
+    except (OSError, ValueError) as e:
+        sys.exit(f'no nginx block: {arch}/routes.json cannot be read ({e})')
+    if r.get('schema_version') != 1:
+        sys.exit(f"no nginx block: {arch}/routes.json has schema_version {r.get('schema_version')!r}; "
+                 'this version reads 1')
+    if a.kept:
+        kept = open(a.kept, encoding='utf-8', errors='surrogateescape').read()
+        if not kept.endswith('\n'):
+            kept += '\n'
+        out(merged_block(r, kept, a.htpasswd))
+        return
+    wp = a.wp
+    if not wp:
+        try:
+            wp = json.load(open(os.path.join(arch, 'report.json'), encoding='utf-8'))['install']
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            sys.exit(f'no nginx block: {arch}/report.json does not name the install ({e})')
+    out(new_block(r, a.root, a.htpasswd, wp))
 
 
 ap = argparse.ArgumentParser()
@@ -133,5 +223,11 @@ w.add_argument('--protect', nargs='*', default=[], help='paths behind basic auth
 n = sub.add_parser('nginx')
 n.add_argument('--routes', required=True)
 n.add_argument('--htpasswd', required=True)
+b = sub.add_parser('block')
+b.add_argument('--archive', required=True, help='the archive folder (the one holding .archive/)')
+b.add_argument('--root', required=True, help="the block's root: the folder the URL path is in")
+b.add_argument('--htpasswd', required=True)
+b.add_argument('--from', dest='wp', help='the install, for the comment (default: from report.json)')
+b.add_argument('--kept', metavar='BLOCKFILE', help='the block nginx has now, to keep with the missing rules added')
 a = ap.parse_args()
-write(a) if a.cmd == 'write' else nginx(a)
+{'write': write, 'nginx': nginx, 'block': block}[a.cmd](a)

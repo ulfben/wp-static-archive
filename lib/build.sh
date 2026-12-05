@@ -305,28 +305,11 @@ site_confs() {
     grep -qE "^\s*root\s+${DOCROOT//./\\.}/?\s*;" "$c" && readlink -f "$c"
   done | sort -u
 }
+# The path's nginx block, made from the archive in $OUT alone (lib/routes.py
+# block: its .archive/routes.json), so a published build needs nothing else.
 new_block() {
-  cat <<EOF
-$BEGIN
-# Static archive made by wp-static-archive on $(date +%Y-%m-%d) from $WP.
-# Lines between BEGIN and END survive rebuilds, so hand edits here are kept.
-location ^~ $URLPATH {
-    root $STATIC_ROOT;
-    index index.html;
-    try_files \$uri \$uri/ =404;
-
-    location ~ /\\.    { deny all; }      # .archive/ holds the build logs
-    location ~ \\.php\$ { return 404; }    # nothing executes in an archive
-$QUERY_RULE$REDIRECT_RULES$( (( ${#EXTRA_RULES[@]} )) && printf '\n%s' "${EXTRA_RULES[@]}")
-
-    # To put a page behind a password: sudo htpasswd -c $NGINX_DIR/htpasswd-$HOST <user>
-    # location ^~ ${URLPATH}some-page/ {
-    #     auth_basic "Archive";
-    #     auth_basic_user_file $NGINX_DIR/htpasswd-$HOST;
-    # }
-}
-$END
-EOF
+  python3 -I "$ROUTES" block --archive "$OUT" --root "$STATIC_ROOT" --from "$WP" \
+    --htpasswd "$NGINX_DIR/htpasswd-$HOST" || die "lib/routes.py block failed"
 }
 
 # While a path that is already static is rebuilt, WordPress must answer it again,
@@ -383,23 +366,13 @@ $END
 EOF
 }
 
-# A rebuild reuses the old block (hand edits survive); add the EXTRA_RULES it
-# lacks (basic auth for protected pages, redirects, pagination) before its
-# closing brace.
+# A rebuild reuses the old block (hand edits survive), with the rules from
+# routes.json it lacks (basic auth for protected pages, redirects, pagination)
+# added before its closing brace.
 kept_block_merged() {
-  local r key rules=""
-  for r in "${EXTRA_RULES[@]}"; do
-    # Compare the first real line without its comment, so rewording a comment
-    # never makes the same location appear twice (nginx -t would fail).
-    key=$(grep -v '^[[:space:]]*#' <<< "$r" | head -n1 | sed 's/[[:space:]]*#[^"]*$//; s/^[[:space:]]*//')
-    grep -v '^[[:space:]]*#' <<< "$KEPT_BLOCK" | grep -qF -- "$key" && continue
-    rules+="$r"$'
-'
-  done
-  RULES=$rules python3 -c 'import os, sys
-lines = sys.stdin.read().split(chr(10))
-i = max(n for n, l in enumerate(lines) if l.strip() == "}")
-sys.stdout.write(chr(10).join(lines[:i]) + chr(10) + os.environ["RULES"] + chr(10).join(lines[i:]))' <<< "$KEPT_BLOCK"
+  printf '%s\n' "$KEPT_BLOCK" > "$BK/kept-block"
+  python3 -I "$ROUTES" block --archive "$OUT" --root "$STATIC_ROOT" --kept "$BK/kept-block" \
+    --htpasswd "$NGINX_DIR/htpasswd-$HOST" || die "lib/routes.py block failed"
 }
 
 # ---------------------------------------------------------------- 1. pre-flight
@@ -887,9 +860,8 @@ eval "$(grep -E '^[A-Z_]+=[0-9]+$' <<< "$FIXOUT")"
 # 3e4. Routes (lib/routes.py): what the server must do beyond serving files, in
 #      .archive/routes.json, which does not depend on the server: plain
 #      permalinks, Query Loop pagination, Flash links to the .mp4, redirects,
-#      basic-auth paths. The nginx rules are generated from it. QUERY_RULE and
-#      REDIRECT_RULES go only into a new block; EXTRA_RULES are also merged into
-#      a kept block on rebuilds (each only if its first line is missing).
+#      basic-auth paths. The nginx block is generated from it (new_block,
+#      kept_block_merged), once the archive is in place.
 printf '%s\n' "$REDIRECTION_TSV" > "$WORK/redirection.tsv"
 ROUTE_FLAGS=()
 [[ -z $PERMA ]] && ROUTE_FLAGS+=(--plain-permalinks)
@@ -899,11 +871,6 @@ ROUTEOUT=$(python3 -I "$ROUTES" write --out "$WORK/routes.json" --path "$URLPATH
              --redirection "$WORK/redirection.tsv" --moved "$WORK/redirects.tsv" \
              --protect "${PROTECT_PATHS[@]}") || die "lib/routes.py write failed"
 eval "$(grep -E '^[A-Z_]+=[0-9]+$' <<< "$ROUTEOUT")"
-mapfile -d '' RULE_PIECES < <(python3 -I "$ROUTES" nginx --routes "$WORK/routes.json" \
-                                --htpasswd "$NGINX_DIR/htpasswd-$HOST")
-(( ${#RULE_PIECES[@]} >= 2 )) || die "lib/routes.py nginx failed"
-QUERY_RULE=${RULE_PIECES[0]}; REDIRECT_RULES=${RULE_PIECES[1]}
-EXTRA_RULES=("${RULE_PIECES[@]:2}")
 [[ $SITE_UNUSED -gt 0 ]] && echo "warning: $SITE_UNUSED site-fix rules matched nothing (see .archive/sitefixes.txt)" >&2
 
 # 3e4. Links to other sites (lib/links.py): check each one, look up Wayback

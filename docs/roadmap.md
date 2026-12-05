@@ -449,15 +449,17 @@ Steps:
 - [x] Candidates `0700` at the top until promoted; an e2e check that a
   candidate folder can't be reached over HTTP. (A deploy's build too, until
   the move into place; so is the build a refused deploy keeps.)
-- [ ] Generating the nginx block from an archive's `routes.json`, outside the
-  build.
+- [x] Generating the nginx block from an archive's `routes.json`, outside the
+  build. (`lib/routes.py block --archive DIR`; the build uses it too. On the
+  18 live sites it gives the blocks the build wrote, and merging into each
+  kept block adds nothing.)
 - [ ] A folder of its own for each published build, switched by the reload;
   then `deploy --candidate`, and `deploy` as candidate + promote. An e2e
   scenario: a page that is public in the live archive and protected in the
   candidate is never served without a password, before, during or after
   the promote (requests in a loop across it).
-- [ ] The docs on hard links: a hard-linked candidate or snapshot isn't
-  isolated from the install.
+- [x] The docs on hard links: a hard-linked candidate or snapshot isn't
+  isolated from the install. (docs/workflow.md, README's `COPY_MODE`.)
 
 Done when: what `deploy` publishes is exactly a folder that was built, checked
 and could have been looked at first; a refused deploy changes nothing the
