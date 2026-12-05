@@ -15,6 +15,12 @@ This file adds the rules for changing the tool itself.
   sees, but it needs sudo for a temporary nginx route: ask first too.
   `list`, `compare`, `snapshot`, `inventory` and `verify` only read (a snapshot writes
   hard links into a new folder).
+- **Never move, replace or edit a folder nginx serves.** A live archive is in
+  `<archive>.builds/<time>/<path>`, the folder its block's `root` names (the
+  list of sites records it). Publishing goes through a new folder and the
+  reload (lib/build.sh `publish`), so new files never meet old rules; a folder
+  swapped in under a running block serves them with the old block until the
+  reload, protected pages included.
 - **"another wp-static-archive command is changing things on this host"**
   means someone (or a scheduled run) is building or deploying: wait for it.
   Never delete the lock file or point `WP_STATIC_ARCHIVE_LOCK` elsewhere to get
@@ -129,8 +135,10 @@ For changes to the full pipeline, run `tests/e2e/run.sh` with Docker Compose.
 The separate end-to-end workflow runs the same command on pull requests. It
 runs WordPress at `http://example.org/2015/` with PHP-FPM, MariaDB and nginx
 inside an isolated Compose network, goes live, and runs verify. It checks
-protected-page authentication, the pre-mirror routing probe, rollback after
-the directory swap, and crawl termination with plain permalinks. The runner
+protected-page authentication, the pre-mirror routing probe, a failed
+publish leaving everything as it was, a page the candidate protects never
+served open across `deploy --candidate` (requests in a loop), and crawl
+termination with plain permalinks. The runner
 removes its containers, volumes and locally built image when it exits.
 
 The verifier unit tests cover bare e-mail addresses, bare domains, and

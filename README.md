@@ -129,7 +129,7 @@ wp-static-archive snapshot ~/snapshots/2026-12-06       # optional: to restore f
 wp-static-archive candidate 2015                        # a new copy next to the live one
 wp-static-archive compare --candidates 2015             # what a deploy would change
 wp-static-archive verify 2015 --candidate               # the candidate against the install
-wp-static-archive deploy 2015                           # publish it
+wp-static-archive deploy 2015 --candidate               # publish that candidate as it is
 ```
 
 `candidate` builds into `<archive>.candidate`: for the length of the mirror,
@@ -138,13 +138,26 @@ so the public keeps the archive, and nginx ends as it was. It needs sudo for
 that route, and `deploy` uses the same one. Without the site's PHP backend
 in its nginx config there is no such route, and a rebuild is refused rather
 than give the path back to WordPress for everyone (`PUBLIC_REBUILD=1` accepts
-that). A deploy is judged before it replaces anything: if it is refused (posts
-missing, files awaiting review), the live archive stays as it was and the
-build is kept as `<archive>.candidate`. Give several names, or `--all`
-for every live site; they run one after another with a log each.
+that). `deploy --candidate` publishes the candidate you looked at, without
+building again and without WordPress; plain `deploy` builds a new copy and
+publishes it the same way. Either is judged before anything is published:
+if it is refused (posts missing, files awaiting review, a protected page
+your hand-edited block would serve without the login), the live archive and
+nginx stay as they were, and a new build is kept as `<archive>.candidate`.
+
+A published build never replaces the folder nginx serves. Each one gets a
+folder of its own, `<archive>.builds/<time>/2015`, the path's nginx block is
+switched to it, and the nginx reload is the switch: no request ever gets the
+new files under the old rules (a page that just became protected is never
+served open). The previous folder is removed once the live check has seen
+the new build served; if anything fails before that, nginx is put back and
+the live archive was never touched. The list of sites records where each
+live archive is. Give several names, or `--all` for every live site; they
+run one after another with a log each.
 `compare --snapshot DIR` shows what a deploy changed, and `restore` puts a
-site's snapshot back, with its nginx block (if nginx refuses the block or the
-reload fails, nothing changes). A build never replaces or writes inside another
+site's snapshot back, with its nginx block, the same way: into a folder of
+its own, switched by the reload (if nginx refuses the block or the reload
+fails, nothing changes). A build never replaces or writes inside another
 site's archive, and one command that changes something runs at a time on a
 host: a second is refused until the first is done.
 
@@ -188,8 +201,10 @@ installs for yourself.
 | `NGINX_DIR` | `/etc/nginx` | Where nginx blocks are written |
 
 The list of sites is `~/.config/wp-static-archive/sites`, one tab-separated
-line per site (URL, install, archive folder, `built` or `live`). `build` and
-`deploy` keep it up to date; delete a line to forget a site. Archives deployed
+line per site (URL, install, archive folder, `built` or `live`). `build`,
+`deploy` and `restore` keep it up to date (a live archive's folder is the
+build that was published last, `<archive>.builds/<time>/<path>`); delete a
+line to forget a site. Archives deployed
 before the list existed are added with `wp-static-archive import-nginx`.
 
 ## Tests

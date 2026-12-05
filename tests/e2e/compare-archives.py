@@ -21,6 +21,9 @@ def contents(root):
                           rb'\g<1>DATE', data)
             data = re.sub(rb'(static archive \(wp-static-archive [^,]+, )\d{4}-\d{2}-\d{2}',
                           rb'\g<1>DATE', data)
+        if data is not None and relative == Path('.archive/report.json'):
+            # Each published build is in a folder of its own, named by its time.
+            data = re.sub(rb'("output": "[^"]*\.builds/)\d{8}-\d{6}/', rb'\g<1>TIME/', data)
         yield relative, data
 
 

@@ -453,20 +453,26 @@ Steps:
   build. (`lib/routes.py block --archive DIR`; the build uses it too. On the
   18 live sites it gives the blocks the build wrote, and merging into each
   kept block adds nothing.)
-- [ ] A folder of its own for each published build, switched by the reload;
+- [x] A folder of its own for each published build, switched by the reload;
   then `deploy --candidate`, and `deploy` as candidate + promote. An e2e
   scenario: a page that is public in the live archive and protected in the
   candidate is never served without a password, before, during or after
   the promote (requests in a loop across it). Three things the block from
-  `routes.py block` doesn't do yet, found in the review of the generator:
-  - A kept block gets the new build's `root` (`--kept` keeps the old one
-    today); the hand edits stay.
-  - A protected path is behind the login, not just named: a kept block with
-    a hand-written `location` for that path but no `auth_basic` in it passes
-    `nginx -t` and serves the page open. Today's merge counts it as present
-    (so did the bash before it). Refuse the promote, naming the location.
-  - The live check proves the new build is served, by something only it has
-    (the old one also says "Static archive of").
+  `routes.py block` didn't do yet, found in the review of the generator:
+  - [x] A kept block gets the new build's `root`; the hand edits stay.
+  - [x] A protected path is behind the login, not just named: a kept block
+    with a hand-written literal `location` for that path (or below it) with
+    no `auth_basic`, no `return` and no login in the archive's location to
+    inherit is refused, naming the location. (Regular-expression locations
+    aren't checked: not a parser.)
+  - [x] The live check proves the new build is served: the front page's ETag
+    (time and size) must be the new build's `index.html`, fetched with a
+    query no cache has; without an ETag, the page itself, and it must differ
+    from the old one.
+  (`<archive>.builds/<time>/<path>`; a deploy builds into its work folder as
+  before, then publishes like a promote. The previous folder goes after the
+  live check. `restore` publishes a snapshot the same way. The list of
+  sites records the folder; candidates stay at `<archive>.candidate`.)
 - [x] The docs on hard links: a hard-linked candidate or snapshot isn't
   isolated from the install. (docs/workflow.md, README's `COPY_MODE`.)
 

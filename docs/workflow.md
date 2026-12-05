@@ -93,10 +93,28 @@ nginx block stay as they are. While it mirrors, a temporary nginx route lets
 WordPress answer only requests with this run's token, so it needs sudo, but the
 public never sees WordPress. The route lets through what the crawl needs and
 nothing else: no admin, login, XML-RPC or REST API. `compare` lists what
-changed, with diffs; then deploy. A deploy that is refused (see `report.json`'s
-`deploy` verdict) never touches the live archive: the build is kept as
-`<archive>.candidate` to look at. For every live site at once, `candidate --all` and
-`compare --candidates`.
+changed, with diffs. When it looks right, publish that candidate as it is:
+
+```sh
+wp-static-archive deploy 2015 --candidate
+```
+
+That needs no WordPress: the candidate's `report.json` must be ready to deploy
+(by today's rules), for this site and built from its install, and the nginx
+block comes from its `routes.json`. A plain `deploy 2015` builds again and
+publishes the same way. A deploy that is refused (see `report.json`'s
+`deploy` verdict) never touches the live archive: a new build is kept as
+`<archive>.candidate` to look at. For every live site at once, `candidate --all`,
+`compare --candidates` and `deploy --all --candidate`.
+
+Publishing never replaces the folder nginx serves. Each published build has a
+folder of its own, `<archive>.builds/<time>/2015`; the path's block is switched
+to it, hand edits kept, and the nginx reload is the switch. So no request gets
+the new files under the old block's rules: a page that the new build protects
+is never served without the login, not even for a moment. A hand-edited block
+that would serve a protected page without the login (a `location` of its own
+for it, with no `auth_basic`) is refused rather than published. The previous
+folder goes once the live check has seen the new build served.
 
 `verify 2015 --candidate` and `inventory 2015 --candidate` check a candidate
 the way they check an archive (add `--dir DIR` for one `candidate --dir` built),
@@ -220,7 +238,7 @@ cache. Rebuild after changing a fix list, a theme CSS file or the tool:
 wp-static-archive snapshot ~/snapshots/2026-12-06    # every live site, hard-linked
 wp-static-archive candidate --all                    # or a few names
 wp-static-archive compare --candidates               # what each deploy would change
-wp-static-archive deploy 2015 2016                   # the ones that look right
+wp-static-archive deploy 2015 2016 --candidate       # publish the ones that look right
 ```
 
 After a deploy, `compare --snapshot ~/snapshots/2026-12-06` shows what it
