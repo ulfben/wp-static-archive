@@ -305,6 +305,14 @@ grep -Fq "$out is as it was; this build is in $out.candidate" /tmp/refused-rebui
 python3 -c 'import json, sys; r = json.load(open(sys.argv[1]))
 assert r["status"] == "refused" and not r["deploy"]["ready"], r["status"]' \
   "$out.candidate/.archive/report.json" || fail 'the kept build is not reported as refused'
+[[ $(stat -c %a "$out.candidate") == 700 && $(stat -c %a "$out") == 755 ]] ||
+  fail "the kept build is $(stat -c %a "$out.candidate"), the live archive $(stat -c %a "$out"); expected 700 and 755"
+# What a deploy refused for: the same inventory, read from the kept build.
+./wp-static-archive inventory 2015 --candidate > /tmp/inventory-candidate.log 2>&1 ||
+  { cat /tmp/inventory-candidate.log; fail 'inventory --candidate failed'; }
+grep -Eq '^example\.org/2015 \(candidate\): .* 1 awaiting review$' /tmp/inventory-candidate.log &&
+  grep -Fq 'wp-content/uploads/minutes.docx' /tmp/inventory-candidate.log ||
+  { cat /tmp/inventory-candidate.log; fail 'inventory --candidate does not hold the document for review'; }
 [[ $(status "${url}wp-content/uploads/minutes.docx") == 404 ]] || fail 'the document is served after the refusal'
 await_page "${url}about/" 'Original page content.'
 rm -f "$install/wp-content/uploads/minutes.docx"
@@ -405,6 +413,25 @@ assert r['status'] == 'candidate' and r['deploy']['ready'], (r['status'], r['dep
 # The password form's POST still gets through the narrowed route.
 assert r['counts']['protected_in_wordpress'] == 1 and r['counts']['protected_not_unlocked'] == 0, r['counts']
 PY
+# Private until published: 0700 at the top, and no address reaches it (nginx's
+# workers couldn't read it anyway; this checks no route even tries).
+[[ $(stat -c %a "$out.candidate") == 700 ]] || fail "the candidate is $(stat -c %a "$out.candidate"), not 700"
+for path in 2015.candidate/about/ 2015/../2015.candidate/about/ 2015/..%2F2015.candidate/about/ \
+            2015.candidate/.archive/report.json; do
+  page=$(curl -sS --path-as-is --max-time 5 "http://example.org/$path" 2>&1) || true
+  [[ $page != *'Candidate page content.'* && $page != *'"status": "candidate"'* ]] ||
+    fail "the candidate is served at /$path"
+done
+# Checked before it is published, the same way as an archive.
+./wp-static-archive verify 2015 --candidate > /tmp/verify-candidate.log 2>&1 || {
+  cat /tmp/verify-candidate.log
+  cat "$XDG_STATE_HOME/wp-static-archive/verify/example.org_2015.candidate.txt" || true
+  fail 'verify --candidate found problems'
+}
+[[ -f $XDG_STATE_HOME/wp-static-archive/verify/example.org_2015.candidate.json ]] ||
+  fail 'verify --candidate did not write its own report'
+grep -Fq "archive $out.candidate vs install" "$XDG_STATE_HOME/wp-static-archive/verify/example.org_2015.candidate.txt" ||
+  fail 'verify --candidate checked something other than the candidate'
 wp post update "$about" --post_content='Original page content.'
 rm -rf "$out.candidate"
 

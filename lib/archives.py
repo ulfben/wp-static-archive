@@ -208,7 +208,8 @@ def fixes_dir(config):
     return found or os.path.join(config, 'fixes')
 
 
-def inventory(sites, config):
+def inventory(sites, config, label=''):
+    """Each archive's inventory, read-only; label follows each site's name (' (candidate)')."""
     tool = os.path.join(LIB, 'inventory.py')
     fdir = fixes_dir(config)
     total = {'files': 0, 'excluded': 0, 'pending': 0}
@@ -219,18 +220,18 @@ def inventory(sites, config):
             p = subprocess.run([sys.executable, '-I', tool, '--site', s.archive, '--reports', reports,
                                 '--fixes', fixes, '--report-only'], capture_output=True, text=True)
             if p.returncode:
-                print(f'{s.name}: inventory failed: {p.stderr.strip()[:300]}', file=sys.stderr)
+                print(f'{s.name}{label}: inventory failed: {p.stderr.strip()[:300]}', file=sys.stderr)
                 continue
             c = dict(l.split('=', 1) for l in p.stdout.split())
             text = open(os.path.join(reports, 'inventory.txt'), encoding='utf-8').read()
         total['files'] += int(c['INV_FILES'])
         total['excluded'] += int(c['INV_EXCLUDED'])
         total['pending'] += int(c['INV_PENDING'])
-        print(f'{s.name}: {c["INV_FILES"]} files, {c["INV_UNREFERENCED"]} linked from no page, '
+        print(f'{s.name}{label}: {c["INV_FILES"]} files, {c["INV_UNREFERENCED"]} linked from no page, '
               f'{c["INV_EXCLUDED"]} would be left out, {c["INV_ALLOWED"]} allowed, {c["INV_PENDING"]} awaiting review')
         if int(c['INV_EXCLUDED']) or int(c['INV_PENDING']):
             body = text.split('\nlinked from no page or stylesheet')[0]
-            out.append(f'=== {s.name}   (fix list: {fixes})\n{body}')
+            out.append(f'=== {s.name}{label}   (fix list: {fixes})\n{body}')
     print(f'\nall: {total["files"]} files, {total["excluded"]} would be left out, '
           f'{total["pending"]} awaiting review')
     if out:

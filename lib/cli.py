@@ -4,6 +4,7 @@ import argparse, difflib, getpass, os, sys, tempfile
 import runpy
 
 import archives
+import report
 import sites as sitelist
 
 LIB = os.path.dirname(os.path.realpath(__file__))
@@ -37,10 +38,13 @@ Sites in the list (SITE: its URL, host/path, or just the path, like 2015):
   snapshot DIR [SITE...]         hard-linked copy of the live archives (no extra
                                  disk), taken before a deploy
   restore SITE --snapshot DIR    put one site's snapshot back, and its nginx block
-  inventory [SITE...]            files each archive would leave out or hold for
+  inventory [SITE...] [--candidate [--dir DIR]]
+                                 files each archive would leave out or hold for
                                  review, with the fix-list lines (changes nothing)
-  verify [SITE...]               compare each live archive with its install: pages,
-                                 text, comments, files (read-only)
+  verify [SITE...] [--candidate [--dir DIR]]
+                                 compare each archive with its install: pages,
+                                 text, comments, files (read-only). --candidate:
+                                 the candidate instead of the archive
   submit [SITE...] [--dry-run] [--files]
                                  ask the Wayback Machine to capture the live
                                  archives (docs/wayback.md); --dry-run lists them
@@ -49,8 +53,8 @@ Sites in the list (SITE: its URL, host/path, or just the path, like 2015):
                                  for archives deployed before the list existed)
   help [COMMAND]                 this, or one command in detail
 
-Read-only commands take every live site when no SITE is given; deploy and
-candidate need SITEs or --all.
+Read-only commands take every live site when no SITE is given (a site named
+may be built or live); deploy and candidate need SITEs or --all.
 
 Examples:
   wp-static-archive build https://example.org/2015/ --install /srv/example.org/public_html/2015
@@ -134,15 +138,22 @@ def parser():
     c.add_argument('site', metavar='SITE')
     c.add_argument('--snapshot', metavar='DIR', required=True)
 
-    c = cmd('inventory', 'What each archive would leave out or hold for review, read-only.',
-            'With the fix-list lines to add, in one report.')
-    c.add_argument('sites', metavar='SITE', nargs='*')
+    def which_archive(c):
+        c.add_argument('sites', metavar='SITE', nargs='*')
+        c.add_argument('--candidate', action='store_true',
+                       help="each site's candidate (<archive>.candidate) instead of its archive")
+        c.add_argument('--dir', metavar='DIR', help='with --candidate: the folder candidate --dir built into')
 
-    c = cmd('verify', 'Compare each live archive with the WordPress install it was made from.',
-            'Pages, post text and comments, files the posts refer to, and the files the\n'
-            'build copies. Read-only. Reports in ~/.local/state/wp-static-archive/verify/\n'
-            '(<host>_<path>.txt and .json). Exit status 1 if anything was lost.')
-    c.add_argument('sites', metavar='SITE', nargs='*')
+    which_archive(cmd('inventory', 'What each archive would leave out or hold for review, read-only.',
+                      'With the fix-list lines to add, in one report. A site named may be built\n'
+                      'or live; with no SITE, every live site.'))
+
+    which_archive(cmd('verify', 'Compare each archive with the WordPress install it was made from.',
+                      'Pages, post text and comments, files the posts refer to, and the files the\n'
+                      'build copies. Read-only. A site named may be built or live; with no SITE,\n'
+                      'every live site. Reports in ~/.local/state/wp-static-archive/verify/\n'
+                      '(<host>_<path>.txt and .json; .candidate.txt for a candidate). Exit\n'
+                      'status 1 if anything was lost.'))
 
     # submit keeps its own options (lib/submit.py); this entry is for the overview
     sub.add_parser('submit', help='Submit live archives to the Wayback Machine.', add_help=False)
@@ -310,6 +321,50 @@ def live(known, words):
     return found
 
 
+def candidate_of(site, base=None):
+    """Where a site's candidate is: next to its archive, or under candidate --dir's DIR."""
+    return archives.in_dir(base, site) if base else site.archive + '.candidate'
+
+
+def archives_for(known, a):
+    """The archive each chosen site's command reads, as sites whose archive is
+    that folder. SITEs named may be built or live; none named, every live
+    site. --candidate: the candidate next to each (or under --dir), which must
+    be that site's (its report.json says so). The one way verify, inventory
+    and (later) promote and check pick an archive."""
+    if a.dir and not a.candidate:
+        die('--dir goes with --candidate')
+    out = []
+    for s in chosen(known, a.sites, every=True):
+        if not s.archive:
+            die(f'{s.name} has no archive folder in {sitelist.list_file()}: build it first')
+        if not a.candidate:
+            out.append(s)
+            continue
+        path = candidate_of(s, os.path.abspath(a.dir) if a.dir else None)
+        if not os.path.isdir(path):
+            die(f'{s.name} has no candidate in {path} (wp-static-archive candidate {s.name}'
+                + (f' --dir {a.dir}' if a.dir else '') + ' builds one)')
+        try:
+            owner = report.owner(path)
+        except report.Unusable as e:
+            die(f'{path} is not a candidate this tool can read: {e}')
+        if owner != s.url:
+            die(f'{path} is the archive of {owner}, not of {s.url}')
+        out.append(s._replace(archive=path))
+    return out
+
+
+def do_verify(a, known):
+    import verify as v
+    every_live = [s for s in known if s.status == 'live']       # for links between archives
+    return v.main(archives_for(known, a), every_live, tag='.candidate' if a.candidate else '')
+
+
+def do_inventory(a, known):
+    archives.inventory(archives_for(known, a), sitelist.config_dir(), label=' (candidate)' if a.candidate else '')
+
+
 def do_compare(a, known):
     if a.dir and not a.candidates:
         die('--dir goes with --candidates; a snapshot is --snapshot DIR')
@@ -338,11 +393,6 @@ def do_import(a, known):
         sitelist.record(s.url, s.install, s.archive, 'live')
         print(f'{s.name}: {s.url}, install {s.install}, archive {s.archive}')
     print(f'\n{len(found)} sites in {sitelist.list_file()}')
-
-
-def verify(chosen, every):
-    import verify as v
-    return v.main(chosen, every)
 
 
 def submit(args):
@@ -389,6 +439,5 @@ def main(argv=None):
            'list': do_list, 'import-nginx': do_import,
            'snapshot': lambda a, k: archives.snapshot(os.path.abspath(a.dir), live(k, a.sites)),
            'restore': lambda a, k: archives.restore(os.path.abspath(a.snapshot), live(k, [a.site])[0]),
-           'inventory': lambda a, k: archives.inventory(live(k, a.sites), sitelist.config_dir()),
-           'verify': lambda a, k: verify(live(k, a.sites), live(k, []))}
+           'inventory': do_inventory, 'verify': do_verify}
     return run[a.command](a, known) or 0

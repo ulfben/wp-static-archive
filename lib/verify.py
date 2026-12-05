@@ -1,7 +1,9 @@
 """Check every static archive against the WordPress install it was made from.
 
     wp-static-archive verify                 # every live site
-    wp-static-archive verify 2015 gga09 ...
+    wp-static-archive verify 2015 gga09 ...  # named: built or live
+    wp-static-archive verify 2015 --candidate [--dir DIR]
+                                             # its candidate, before deploying
 
 Read-only: needs no sudo and changes nothing. It finds the sites in the list
 of sites (lib/sites.py) and, for each one, checks that:
@@ -22,9 +24,10 @@ galleries) is expected and not reported. Theme parts outside the post content
 (menus, sidebars, widgets) are not compared; the build's link check covers
 their links.
 
-Reports go to ~/.local/state/wp-static-archive/verify/<host>_<path>.txt, the
-same counts and the problem lines as <host>_<path>.json for scripts and
-agents, and the summary to stdout. Exit status 1 if anything was lost.
+Reports go to ~/.local/state/wp-static-archive/verify/<host>_<path>.txt
+(<host>_<path>.candidate.txt for a candidate), the same counts and the
+problem lines as <host>_<path>.json for scripts and agents, and the summary
+to stdout. Exit status 1 if anything was lost.
 """
 import fnmatch
 import html
@@ -572,9 +575,11 @@ COLS = [('pages', 'pages'), ('pages missing', 'pg miss'), ('text lines', 'lines'
         ('disk changed', 'size diff')]
 
 
-def main(chosen, live):
-    """Check the chosen sites (lib/sites.py Site); `live` are all live sites,
-    for links from one archive to another on the same host."""
+def main(chosen, live, tag=''):
+    """Check the chosen sites (lib/sites.py Site, whose archive is the folder
+    to check); `live` are all live sites, for links from one archive to another
+    on the same host. tag goes into the report names (.candidate), so a
+    candidate's reports never replace the archive's."""
     found = [(s.host, s.path, s.install, s.archive) for s in live]
     os.makedirs(REPORTS, exist_ok=True)
     sites = []
@@ -585,7 +590,7 @@ def main(chosen, live):
             continue
         print(f'checking {name} ...', file=sys.stderr, flush=True)
         s = Site(host, path, wp, root, found).run()
-        rep = os.path.join(REPORTS, name.replace('/', '_') + '.txt')
+        rep = os.path.join(REPORTS, name.replace('/', '_') + tag + '.txt')
         with open(rep, 'w', encoding='utf-8', errors='surrogateescape') as fh:
             fh.write(f'# {name}: archive {root} vs install {wp}\n')
             fh.write('# ' + ', '.join(f'{k}: {v}' for k, v in sorted(s.counts.items())) + '\n\n')

@@ -1057,6 +1057,11 @@ cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected
 # Hard-linked files share permissions with the live install, so leave those alone.
 find "$SITE" -type d -exec chmod u=rwx,g=rx,o=rx {} +
 find "$SITE" -type f -links 1 -exec chmod u=rw,g=r,o=r {} +
+# Not public yet, so private: a candidate's top folder (and a deploy's, until
+# it is moved into place) is 0700, so other local users can't read unlocked
+# pages or files awaiting review. The files inside, and their hard links, are
+# left alone. A refused deploy keeps it that way.
+if [[ $CANDIDATE -eq 1 || $BUILD_ONLY -eq 0 ]]; then chmod 700 "$SITE"; fi
 report_json built "$SITE"
 if [[ $BUILD_ONLY -eq 0 ]]; then
   # The one verdict (lib/report.py), the same report.json and submit use.
@@ -1075,7 +1080,10 @@ $VERDICT
   fi
 fi
 
-# 3i. Move into place, keeping the previous copy until the new one is live.
+# 3i. Move into place, keeping the previous copy until the new one is live. A
+#     deploy opens its folder to nginx here: the block that serves it is
+#     already there (a rebuild) or written next (step 4).
+if [[ $BUILD_ONLY -eq 0 ]]; then chmod 755 "$SITE"; fi
 if [[ -e $OUT ]]; then PREV="$OUT.prev-$(date +%Y%m%d-%H%M%S)"; mv "$OUT" "$PREV"; SWAPPED=1; fi
 mv "$SITE" "$OUT"
 
