@@ -12,11 +12,16 @@ site before you put it live.
 ## 1. Build a test copy
 
 ```sh
-wp-static-archive https://example.org/2015/ /srv/example.org/public_html/2015 /tmp/archive-test/2015
+wp-static-archive build https://example.org/2015/ --install /srv/example.org/public_html/2015 \
+    --output /tmp/archive-test/2015
 ```
 
-Without `--deploy` the tool mirrors and repairs the site but touches neither
-nginx nor the live site, and needs no sudo. Give it an output folder of its own, so a test
+The first build adds the site to the list of sites, so from then on its name
+is enough: `wp-static-archive build 2015` builds it again into the same
+folder (or `example.org/2015`, when another site also has a `/2015/`).
+
+`build` mirrors and repairs the site but touches neither nginx nor the live
+site, and needs no sudo. Give it an output folder of its own, so a test
 never lands where a live archive is served. The WordPress install is only read,
 never changed.
 
@@ -38,7 +43,7 @@ The run ends with a summary like:
 Every build writes its reports to `.archive/` inside the archive (the nginx
 block refuses to serve it; any other server must too, or leave it out, since
 it holds local paths and the fix list). `report.json` sums them up, and its
-`deploy` part says whether `--deploy` would publish the build and what to
+`deploy` part says whether `deploy` would publish the build and what to
 look at first:
 
 | File | What to look for |
@@ -50,7 +55,7 @@ look at first:
 | `fixes.txt` | Every automatic link repair. Skim it for repairs that look wrong. |
 | `modernize.txt` | Every script that was removed or replaced, per page. If one of these changes breaks a page, turn that rule off for it in the fix list (`skip:`, [fix-lists.md](fix-lists.md)). |
 | `videos.txt` | Flash video conversions; look for `FAILED`. |
-| `inventory.txt` | Every file the archive publishes, by class. Database dumps, keys and credentials are left out. Archives, office documents, CSV and names with "backup", "private" and the like are kept but held for review: `--deploy` and the Wayback submission refuse the archive until the fix list says `allow:` or `remove:` for each. The file ends with suggested fix-list lines. Until then, keep the build to yourself (`python3 -m http.server --bind 127.0.0.1`). |
+| `inventory.txt` | Every file the archive publishes, by class. Database dumps, keys and credentials are left out. Archives, office documents, CSV and names with "backup", "private" and the like are kept but held for review: `deploy` and the Wayback submission refuse the archive until the fix list says `allow:` or `remove:` for each. The file ends with suggested fix-list lines. Until then, keep the build to yourself (`python3 -m http.server --bind 127.0.0.1`). |
 | `random-order.txt` | Shortcodes that show their items in a new random order on every page view (`[gallery orderby="rand"]`, sliders), with the post and the wp-admin address to edit each. Each build catches a different order, so rebuilds differ. Fix them at the source: remove `orderby="rand"`. |
 | `protected.txt` | Pages that were password-protected in WordPress: left out with a note (`PROTECTED_CONTENT=skip`, the default) or kept behind basic auth (`archive`), plus pages a fix list protects. |
 | `soft404.txt`, `offsite.txt` | Files and pages dropped because the live site answered them with an error page or a redirect elsewhere. |
@@ -75,18 +80,19 @@ Until you go live, the real site is still served by WordPress, so you can
 compare each archived page with the original side by side. (On a rebuild, the
 live site is the previous archive; compare with that.)
 
-To rebuild a path that is already an archive, build a candidate:
+To rebuild a site that is already live, build a candidate:
 
 ```sh
-wp-static-archive --candidate https://example.org/2015/ /srv/example.org/public_html/2015
+wp-static-archive candidate 2015
+wp-static-archive compare --candidates 2015
 ```
 
 It goes next to the live archive (`<archive>.candidate`), whose folder and
 nginx block stay as they are. While it mirrors, a temporary nginx route lets
 WordPress answer only requests with this run's token, so it needs sudo, but the
-public never sees WordPress. Compare the candidate with the live archive, then
-deploy. For every archive at once, `tests/regress/regress candidates DIR` and
-`tests/regress/regress compare --candidates DIR`.
+public never sees WordPress. `compare` lists what changed, with diffs; then
+deploy. For every live site at once, `candidate --all` and
+`compare --candidates`.
 
 ### Which pages
 
@@ -162,10 +168,10 @@ understood.
 
 ## 5. Go live
 
-Run with `--deploy`, as a user who can sudo:
+As a user who can sudo:
 
 ```sh
-wp-static-archive --deploy https://example.org/2015/ /srv/example.org/public_html/2015
+wp-static-archive deploy 2015
 ```
 
 It builds the copy again, writes the nginx block, tests and reloads nginx, and
@@ -190,8 +196,18 @@ for a while after: rolling back is removing the nginx block.
 
 Rebuilding is safe and repeatable: the fix list is applied again, hand edits to
 the nginx block are kept, and converted videos and copied fonts come from the
-cache. Rebuild after changing a fix list, a theme CSS file or the tool. Every
-page names the tool version that built it:
+cache. Rebuild after changing a fix list, a theme CSS file or the tool:
+
+```sh
+wp-static-archive snapshot ~/snapshots/2026-12-06    # every live site, hard-linked
+wp-static-archive candidate --all                    # or a few names
+wp-static-archive compare --candidates               # what each deploy would change
+wp-static-archive deploy 2015 2016                   # the ones that look right
+```
+
+After a deploy, `compare --snapshot ~/snapshots/2026-12-06` shows what it
+changed, and `restore 2015 --snapshot ~/snapshots/2026-12-06` puts a site back
+as it was. Every page names the tool version that built it:
 
 ```sh
 curl -s https://example.org/2015/ | grep generator
@@ -207,7 +223,7 @@ It is the tedious part, and the part where things get missed.
 Some ground rules work well:
 
 - **The agent builds and inspects; you approve going live.** Let it build
-  freely, but not with `--deploy`. Step 5 needs sudo, rewrites nginx config and changes
+  freely, but not `deploy`. Step 5 needs sudo, rewrites nginx config and changes
   what the public sees, so run it yourself or approve it explicitly.
 - **Never let it delete the WordPress install or the database.** That is the
   only step that cannot be undone, and it is yours.

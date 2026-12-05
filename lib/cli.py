@@ -1,0 +1,296 @@
+"""wp-static-archive: the command line. Every call starts with a command."""
+import argparse, difflib, os, sys
+
+import archives
+import sites as sitelist
+
+LIB = os.path.dirname(os.path.realpath(__file__))
+VERSION = open(os.path.join(LIB, '..', 'VERSION'), encoding='utf-8').read().strip()
+
+OVERVIEW = '''\
+wp-static-archive: retire WordPress installs as static HTML archives.
+
+usage: wp-static-archive <command> [options]
+
+A new site (the tool doesn't know it yet):
+  build URL --install DIR [--output DIR]
+                     build a static copy of the WordPress install at DIR, which
+                     serves URL. Builds only: no sudo, nothing outside the
+                     output folder changes. Adds the site to the list of sites.
+
+Sites in the list (SITE: its URL, host/path, or just the path, like 2015):
+  build SITE [--output DIR]      build it again
+  deploy SITE... | --all         build and serve with nginx in WordPress's place,
+                                 or rebuild what is served (sudo). --all: every
+                                 live site
+  candidate SITE... | --all [--dir DIR]
+                                 build a new copy of a live site next to it
+                                 (<archive>.candidate, or DIR/<host>/<path>), to
+                                 compare before deploying. The public sees nothing
+  compare --candidates [--dir DIR] [SITE...]
+  compare --snapshot DIR [SITE...]
+                                 what a deploy would change, or what one did.
+                                 --strict: exit 1 if a site lost a file, a report
+                                 list grew, or nothing was there to compare
+  snapshot DIR [SITE...]         hard-linked copy of the live archives (no extra
+                                 disk), taken before a deploy
+  restore SITE --snapshot DIR    put one site's snapshot back, and its nginx block
+  inventory [SITE...]            files each archive would leave out or hold for
+                                 review, with the fix-list lines (changes nothing)
+  list [SITE...]                 the list of sites
+  import-nginx                   add the archives nginx serves to the list (once,
+                                 for archives deployed before the list existed)
+  help [COMMAND]                 this, or one command in detail
+
+Read-only commands take every live site when no SITE is given; deploy and
+candidate need SITEs or --all.
+
+Examples:
+  wp-static-archive build https://example.org/2015/ --install /srv/example.org/public_html/2015
+  wp-static-archive deploy 2015
+  wp-static-archive snapshot ~/snapshots/2026-12-06
+  wp-static-archive candidate --all && wp-static-archive compare --candidates
+  wp-static-archive deploy 2016 2017
+
+Settings: ~/.config/wp-static-archive/config (README.md, Settings).
+The list of sites: ~/.config/wp-static-archive/sites.
+'''
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        sys.exit(f'{self.prog}: {message}\n(wp-static-archive help for the commands)')
+
+
+def parser():
+    p = Parser(prog='wp-static-archive', add_help=False, usage='wp-static-archive <command> [options]')
+    p.add_argument('-h', '--help', action='store_true')
+    p.add_argument('--version', action='version', version=f'wp-static-archive {VERSION}')
+    sub = p.add_subparsers(dest='command', metavar='<command>', parser_class=Parser)
+    fmt = argparse.RawDescriptionHelpFormatter
+
+    def cmd(name, summary, detail=''):
+        return sub.add_parser(name, help=summary, description=summary + ('\n\n' + detail if detail else ''),
+                              formatter_class=fmt)
+
+    c = cmd('build', 'Build a static copy of a site, without serving it.',
+            'A new site needs its URL and --install, the WordPress folder; after that\n'
+            'its name is enough. The output folder defaults to <site-dir>/static/<path>\n'
+            '(next to the install), or the folder this site was last built into. It is\n'
+            'replaced, so it must be empty or an earlier archive, and outside the install.\n'
+            'A live site is not built this way: WordPress no longer answers there. Use\n'
+            'candidate.')
+    c.add_argument('site', metavar='SITE')
+    c.add_argument('--install', metavar='DIR', help='the WordPress install (a new site, or to change it)')
+    c.add_argument('--output', metavar='DIR', help='where to build')
+
+    c = cmd('deploy', 'Build and serve a site with nginx in WordPress\'s place.',
+            'Needs sudo (asked once). Refuses to publish a copy that lacks published\n'
+            'posts, or holds files no one has decided about yet (see the build report).\n'
+            'A live site is rebuilt: WordPress answers only this run while it is\n'
+            'mirrored, the public keeps the archive. Any failure puts nginx and the\n'
+            'previous archive back. --all: every live site, one after another, with a\n'
+            'log each.')
+    c.add_argument('sites', metavar='SITE', nargs='*')
+    c.add_argument('--all', action='store_true', help='every live site')
+    c.add_argument('--install', metavar='DIR', help='for one new SITE: the WordPress install')
+    c.add_argument('--output', metavar='DIR', help='for one site not live yet: where to put it')
+
+    c = cmd('candidate', 'Build a new copy of a live site next to it, to compare before deploying.',
+            'The live archive and nginx end as they were; for the length of the mirror\n'
+            'nginx lets WordPress answer requests that carry a token only this run has\n'
+            '(sudo). Then: compare --candidates, and deploy what looks right.')
+    c.add_argument('sites', metavar='SITE', nargs='*')
+    c.add_argument('--all', action='store_true', help='every live site')
+    c.add_argument('--dir', metavar='DIR', help='build into DIR/<host>/<path> instead of <archive>.candidate')
+
+    c = cmd('compare', 'Compare live archives with their candidates or with a snapshot.',
+            'A table per site; details and diffs in <DIR>/compare/<host>_<path>.txt.\n'
+            'Version and date stamps are ignored.')
+    which = c.add_mutually_exclusive_group(required=True)
+    which.add_argument('--candidates', action='store_true', help='the candidates (what a deploy would change)')
+    which.add_argument('--snapshot', metavar='DIR', help='a snapshot (what a deploy changed)')
+    c.add_argument('--dir', metavar='DIR', help='with --candidates: where candidate --dir put them')
+    c.add_argument('--strict', action='store_true',
+                   help='exit 1 if a site lost a file, a report list grew, or there was nothing to compare')
+    c.add_argument('sites', metavar='SITE', nargs='*')
+
+    c = cmd('snapshot', 'Hard-linked copy of the live archives into DIR/<host>/<path>.',
+            'No extra disk and no sudo. Also keeps the nginx blocks, for restore.')
+    c.add_argument('dir', metavar='DIR')
+    c.add_argument('sites', metavar='SITE', nargs='*')
+
+    c = cmd('restore', 'Put one site\'s snapshot back in place, and its nginx block as it was.',
+            'The current archive is kept next to it (<archive>.regressed-<time>). Needs\n'
+            'sudo when the nginx block changed.')
+    c.add_argument('site', metavar='SITE')
+    c.add_argument('--snapshot', metavar='DIR', required=True)
+
+    c = cmd('inventory', 'What each archive would leave out or hold for review, read-only.',
+            'With the fix-list lines to add, in one report.')
+    c.add_argument('sites', metavar='SITE', nargs='*')
+
+    c = cmd('list', 'The list of sites: name, status, URL, install and archive folder.')
+    c.add_argument('sites', metavar='SITE', nargs='*')
+
+    c = cmd('import-nginx', 'Add the archives nginx serves to the list of sites.',
+            'Once, for archives deployed before the list existed. Reads the blocks\n'
+            'this tool wrote to /etc/nginx/snippets (NGINX_DIR); existing lines for\n'
+            'the same URL are replaced.')
+    c.add_argument('--scheme', default='https', choices=('https', 'http'))
+
+    c = cmd('help', 'This overview, or one command in detail.')
+    c.add_argument('topic', metavar='COMMAND', nargs='?')
+    return p, sub
+
+
+def commands():
+    return list(parser()[1].choices)
+
+
+# ------------------------------------------------------------------ helpers
+
+def die(msg):
+    sys.exit(f'error: {msg}')
+
+
+def one(known, word):
+    try:
+        return sitelist.find(known, word)
+    except sitelist.Unknown as e:
+        die(e)
+
+
+def chosen(known, words, every=False, live_only=True):
+    """The sites named, or with no names (every), all live sites."""
+    if words:
+        return [one(known, w) for w in words]
+    if not every:
+        return []
+    found = [s for s in known if s.status == 'live' or not live_only]
+    if not found:
+        die(f'no live sites in {sitelist.list_file()}'
+            ' (deploy one, or run import-nginx for archives deployed before the list existed)')
+    return found
+
+
+def site_or_new(known, word, install):
+    """A known site (its install replaced by --install if given), or a new one
+    from its URL and --install. Output folders go to lib/build.sh as given: it
+    resolves them itself, and refuses unsafe ones."""
+    found = sitelist.matches(known, word)
+    if len(found) == 1:
+        s = found[0]
+        return s._replace(install=os.path.abspath(install)) if install else s
+    if found or '://' not in word:
+        one(known, word)                                  # says why
+    if not install:
+        die(f'{word} is new to the list of sites: give its WordPress folder with --install DIR')
+    return sitelist.Site(sitelist.normal_url(word), os.path.abspath(install), '', 'built')
+
+
+# ------------------------------------------------------------------ commands
+
+def do_build(a, known):
+    s = site_or_new(known, a.site, a.install)
+    out = a.output or (s.archive if s.status == 'built' and s.archive else None)
+    return archives.run_builds([(s, [s.url, s.install] + ([out] if out else []))], 'built')
+
+
+def do_deploy(a, known):
+    if a.all and a.sites:
+        die('deploy takes SITEs or --all, not both')
+    if not a.all and not a.sites:
+        die('deploy needs SITEs, or --all for every live site')
+    if (a.install or a.output) and len(a.sites) != 1:
+        die('--install and --output are for deploying one site')
+    if a.all:
+        todo = chosen(known, [], every=True)
+    elif len(a.sites) == 1:
+        todo = [site_or_new(known, a.sites[0], a.install)]
+    else:
+        todo = chosen(known, a.sites)
+    jobs = []
+    for s in todo:
+        out = a.output or (s.archive if s.status == 'live' else None)
+        jobs.append((s, ['--deploy', s.url, s.install] + ([out] if out else [])))
+    return archives.run_builds(jobs, 'deployed')
+
+
+def do_candidate(a, known):
+    if a.all == bool(a.sites):
+        die('candidate needs SITEs, or --all for every live site')
+    todo = chosen(known, a.sites, every=a.all)
+    jobs = []
+    for s in todo:
+        out = [archives.in_dir(os.path.abspath(a.dir), s)] if a.dir else []
+        jobs.append((s, ['--candidate', s.url, s.install] + out))
+    return archives.run_builds(jobs, 'candidate')
+
+
+def live(known, words):
+    found = chosen(known, words, every=True)
+    gone = [s.name for s in found if s.status != 'live']
+    if gone:
+        die('not live (only built): ' + ', '.join(gone))
+    return found
+
+
+def do_compare(a, known):
+    if a.dir and not a.candidates:
+        die('--dir goes with --candidates; a snapshot is --snapshot DIR')
+    base = os.path.abspath(a.snapshot) if a.snapshot else None
+    archives.compare(live(known, a.sites), snapshots=base,
+                     candidates=os.path.abspath(a.dir) if a.dir else '', strict=a.strict)
+
+
+def do_list(a, known):
+    found = chosen(known, a.sites, every=True, live_only=False) if a.sites else known
+    if not found:
+        print(f'no sites in {sitelist.list_file()}', file=sys.stderr)
+        return
+    w = max(len(s.name) for s in found)
+    for s in found:
+        print(f'{s.name:<{w}}  {s.status:<5}  {s.url}\n{"":<{w}}         install {s.install}\n'
+              f'{"":<{w}}         archive {s.archive or "-"}')
+
+
+def do_import(a, known):
+    nginx = archives.NGINX_DIR
+    found = sitelist.from_nginx(nginx, a.scheme)
+    if not found:
+        die(f'no archives in {nginx}/snippets/static-archive-*.conf')
+    for s in found:
+        sitelist.record(s.url, s.install, s.archive, 'live')
+        print(f'{s.name}: {s.url}, install {s.install}, archive {s.archive}')
+    print(f'\n{len(found)} sites in {sitelist.list_file()}')
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    p, sub = parser()
+    names = list(sub.choices)
+    if not argv or argv[0] in ('-h', '--help'):
+        print(OVERVIEW, end='')
+        return 0
+    if not argv[0].startswith('-') and argv[0] not in names:
+        close = difflib.get_close_matches(argv[0], names, n=1)
+        die(f"unknown command '{argv[0]}'" + (f'; did you mean {close[0]}?' if close else '')
+            + ' (wp-static-archive help lists them)')
+    a = p.parse_args(argv)
+    if a.command == 'help':
+        if not a.topic:
+            print(OVERVIEW, end='')
+        elif a.topic in names:
+            sub.choices[a.topic].print_help()
+        else:
+            die(f"no command '{a.topic}'; wp-static-archive help lists them")
+        return 0
+    known = sitelist.load()
+    run = {'build': do_build, 'deploy': do_deploy, 'candidate': do_candidate, 'compare': do_compare,
+           'list': do_list, 'import-nginx': do_import,
+           'snapshot': lambda a, k: archives.snapshot(os.path.abspath(a.dir), live(k, a.sites)),
+           'restore': lambda a, k: archives.restore(os.path.abspath(a.snapshot), live(k, [a.site])[0]),
+           'inventory': lambda a, k: archives.inventory(live(k, a.sites), sitelist.config_dir())}
+    return run[a.command](a, known) or 0

@@ -37,7 +37,7 @@ await_page() {
   fail "expected '$2' at $1"
 }
 build() {
-  PROTECTED_CONTENT=archive timeout --kill-after=5s 90s ./wp-static-archive --deploy "$url" "$install" "$1"
+  PROTECTED_CONTENT=archive timeout --kill-after=5s 90s ./wp-static-archive deploy "$url" --install "$install" --output "$1"
 }
 
 mkdir -p "$install"
@@ -120,7 +120,7 @@ if [[ $locked_page == *'Protected archive text.'* ]]; then
 fi
 
 echo '=== Build anywhere, without nginx config, and refuse unsafe output dirs ==='
-only_build() { timeout --kill-after=5s 90s ./wp-static-archive "$url" "$install" "$@"; }
+only_build() { timeout --kill-after=5s 90s ./wp-static-archive build "$url" --install "$install" --output "$1"; }
 # A build reads WordPress over HTTP: no matching nginx config, and an output dir
 # that does not end in the URL path (the README's first example).
 mkdir -p /tmp/no-nginx
@@ -191,6 +191,10 @@ build "$out" || {
 }
 await_page "$url" 'Static archive of'
 await_page "${url}about/" 'Original page content.'
+./wp-static-archive list 2015 | grep -Eq '^example.org/2015 +live +http://example.org/2015/$' ||
+  { ./wp-static-archive list; fail 'the deploy did not put the site in the list as live'; }
+python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["install"]==sys.argv[2], r["install"]' \
+  "$out/.archive/report.json" "$install" || fail 'report.json does not name the install'
 gallery=$(curl -fsS "${url}gallery/")
 for color in red blue; do
   [[ $gallery == *"$color.png"* ]] || fail "archived gallery lost $color.png"
@@ -250,17 +254,18 @@ cmp /tmp/first-block /tmp/rebuilt-block || fail 'rebuild changed the hand-edited
 
 echo '=== Build a candidate next to the live archive ==='
 # Only a candidate or a deploy may rebuild a path that is already static.
-if ./wp-static-archive "$url" "$install" /tmp/plain > /tmp/plain.log 2>&1; then
+if ./wp-static-archive build 2015 --output /tmp/plain > /tmp/plain.log 2>&1; then
   fail 'a plain build rebuilt a static path'
 fi
-grep -Fq -- '--candidate' /tmp/plain.log || { cat /tmp/plain.log; fail 'plain build refused for another reason'; }
-if ./wp-static-archive --candidate "$url" "$install" "$out" > /tmp/into-live.log 2>&1; then
+grep -Fq 'wp-static-archive candidate example.org/2015' /tmp/plain.log || { cat /tmp/plain.log; fail 'plain build refused for another reason'; }
+# The command never asks for this; the build itself must refuse it too.
+if ./lib/build.sh --candidate "$url" "$install" "$out" > /tmp/into-live.log 2>&1; then
   fail 'a candidate was built into the live archive'
 fi
 grep -Fq 'is the live archive' /tmp/into-live.log || { cat /tmp/into-live.log; fail 'refused for another reason'; }
 wp post update "$about" --post_content='Candidate page content.'
 cp "$snippet" /tmp/before-candidate.conf
-PROTECTED_CONTENT=archive timeout --kill-after=5s 90s ./wp-static-archive --candidate "$url" "$install" \
+PROTECTED_CONTENT=archive timeout --kill-after=5s 90s ./wp-static-archive candidate 2015 \
   > /tmp/candidate.log 2>&1 &
 pid=$!
 # While it builds, WordPress answers only the tool (with its token); the public
@@ -414,6 +419,7 @@ root_install=/srv/root
 root_out=/srv/root-archive
 rwp() { command wp --path="$root_install" "$@"; }
 root_build() { timeout --kill-after=5s 120s ./wp-static-archive "$@"; }
+root_args=("$root_url" --install "$root_install" --output "$root_out")
 mkdir -p "$root_install"
 cp -a /usr/src/wordpress/. "$root_install/"
 rwp config create --dbname=wordpress --dbprefix=root_ --dbhost=db --dbuser=root --dbpass='' --skip-check
@@ -439,12 +445,12 @@ nginx -t -q
 nginx -s reload
 await_page "${root_url}projects/old-project/" 'A project page no menu links to.'
 
-if root_build --deploy "$root_url" "$root_install" "$root_out" > /tmp/root-deploy.log 2>&1; then
+if root_build deploy "${root_args[@]}" > /tmp/root-deploy.log 2>&1; then
   fail 'a root install was deployed'
 fi
 grep -Fq 'not supported yet' /tmp/root-deploy.log || { cat /tmp/root-deploy.log; fail 'root deploy refused for another reason'; }
 mkdir "$root_install/blog" && touch "$root_install/blog/wp-config.php"
-if root_build "$root_url" "$root_install" "$root_out" > /tmp/root-nested.log 2>&1; then
+if root_build build "${root_args[@]}" > /tmp/root-nested.log 2>&1; then
   fail 'a root install with another install below it was built'
 fi
 grep -Fq "other WordPress installs live below $root_install" /tmp/root-nested.log ||
@@ -452,7 +458,7 @@ grep -Fq "other WordPress installs live below $root_install" /tmp/root-nested.lo
 rm -r "$root_install/blog"
 [[ ! -e $root_out ]] || fail 'a refused root build left an output folder'
 
-root_build "$root_url" "$root_install" "$root_out" | tee /tmp/root-build.log ||
+root_build build "${root_args[@]}" | tee /tmp/root-build.log ||
   fail 'root build failed'
 grep -Fq 'location ^~ / {' /tmp/root-build.log && grep -Fq "root $root_out;" /tmp/root-build.log ||
   fail 'root build did not print a block for /'
@@ -483,7 +489,7 @@ PY
   fail 'root report.json or routes.json is wrong'
 # A second build gives the same archive.
 cp -a "$root_out" /tmp/first-root-archive
-root_build "$root_url" "$root_install" "$root_out" > /tmp/root-rebuild.log || fail 'root rebuild failed'
+root_build build root.example.org > /tmp/root-rebuild.log || fail 'root rebuild failed'
 python3 "$fixture/compare-archives.py" /tmp/first-root-archive "$root_out"
 
 echo 'All end-to-end scenarios passed.'

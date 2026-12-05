@@ -64,7 +64,8 @@ next site cheap to adapt.
 
 ### Phase 0: Safety net
 
-- [x] **Regression script.** `tests/regress/regress`: finds every live
+- [x] **Regression script.** `tests/regress/regress` (now the commands of
+  `wp-static-archive`, phase 4): finds every live
   archive in the nginx snippets (no site names in the repo), takes a
   hard-linked snapshot, rebuilds each site with `--deploy`, and compares
   the result with the snapshot, ignoring version and date stamps.
@@ -163,7 +164,85 @@ next site cheap to adapt.
 - [x] **Verify writes JSON too.** The same idea as `report.json` for
   `wp-static-archive-verify`: `<host>_<path>.json` next to its text report.
 
-### Phase 4: Browser checks
+### Phase 4: One command, one list of sites
+
+**Why.** The tool grew two front doors. `wp-static-archive [--deploy |
+--candidate] <url> <install> [output]` handles one site;
+`tests/regress/regress` handles every archived site at once and has become
+the everyday way to deploy (`regress rebuild`), not a test. It is hidden under
+`tests/`, its name describes what it was first written for, and it finds the
+sites by reading nginx's config, so even read-only commands (`list`,
+`compare`, `inventory`) need nginx. The tool has no record of its own of
+which sites it archived, or from which install. There are no outside users
+yet, so this is the moment to change the interface without aliases.
+
+**Where this ends.** One command, `wp-static-archive <command>`, where the
+first word is always a command, never a guessed site address:
+
+```
+wp-static-archive build https://example.org/2015/ --install /srv/example.org/public_html/2015
+wp-static-archive build 2015 --output /tmp/out     # a known site: by its short name
+wp-static-archive deploy 2015                       # build and serve (first time or again)
+wp-static-archive deploy --all
+wp-static-archive candidate 2019 --dir ~/cands      # build next to the live one, compare first
+wp-static-archive compare --candidates --dir ~/cands
+wp-static-archive snapshot ~/snaps/2026-12-06
+wp-static-archive compare --snapshot ~/snaps/2026-12-06 [--strict]
+wp-static-archive restore 2018 --snapshot ~/snaps/2026-12-06
+wp-static-archive list | inventory [SITE ...]
+wp-static-archive import-nginx                      # once: archives deployed before the list existed
+wp-static-archive help [command]                    # and --version
+```
+
+Decisions:
+
+- **A list of sites.** `CONFIG_DIR/sites`: one tab-separated line per site
+  (URL, install, archive folder, `built` or `live`), written by every
+  successful build and deploy. Plain text: read it, or delete a line to
+  forget a site. `report.json` also records the install. Commands that only
+  read files need no web server; only `deploy`, `candidate` and `restore`
+  touch nginx.
+- **Short names.** A SITE is its URL, `host/path`, or just the path (`2018`,
+  `gga09`), or the host for a root install, if exactly one site matches.
+  Ambiguous or unknown names are refused with the candidates listed.
+- **Options, not positions.** Only SITE is positional; the install, the
+  output and the folders are named options. A SITE that isn't in the list
+  yet needs `--install`.
+- **Read-only commands default to every site; commands that change
+  something** (`deploy`, `candidate`) need SITEs or `--all`; `restore` takes
+  exactly one.
+- **One parser.** `wp-static-archive` becomes a small Python program
+  (argparse: subcommands, `help`, "did you mean"). The bash build moves to
+  `lib/build.sh` unchanged in what it does; its flags are internal now.
+  `VERSION` moves to its own file so both can read it.
+- **No aliases.** The old form and `tests/regress/regress` are removed in the
+  same change. Snapshot folders on a server keep whatever names they have.
+
+Steps (PR A unless noted):
+
+- [x] The list of sites (`lib/sites.py`): read, write, resolve names;
+  `import-nginx`; recorded by `lib/build.sh` on success.
+- [x] `lib/build.sh` and the `VERSION` file; `wp-static-archive` is the CLI
+  (`lib/cli.py`) with `build`, `deploy`, `candidate`.
+- [x] The former regress commands as commands of the CLI (`lib/archives.py`):
+  `list`, `snapshot`, `compare`, `inventory`, `restore`, finding sites
+  through the list.
+- [x] `help`, `help <command>`, `--version`; a test that every command is in
+  the help.
+- [x] Tests moved (unit tests for names, the list, the CLI; e2e scenarios on
+  the new commands); README, workflow.md, AGENTS.md and CONTRIBUTING.md
+  rewritten around the two kinds of command: first contact (`build URL
+  --install`) and sites the tool knows (everything else).
+- [ ] On the server after merge: `import-nginx`, check `list` shows every
+  archive, then a candidate run and a deploy with the new commands.
+- [ ] PR B: `wp-static-archive-verify` and `wp-static-archive-submit` become
+  `verify` and `submit`, finding sites through the same list.
+
+Done when: one executable, every server task from `help`, nothing under
+`tests/` that a person runs to operate a server, and nginx read only by the
+commands that change it (and once by `import-nginx`).
+
+### Phase 5: Browser checks
 
 - [ ] **`wp-static-archive-check`**, optional, using Playwright. Per page:
   console errors, failed requests, requests to other hosts, missing images,
