@@ -38,7 +38,7 @@ look parked or fail (dead links too in `keep` mode).
 | Value | What happens |
 |---|---|
 | `keep` | Nothing. Only the report, and no Wayback lookups, so it costs about a minute. The default. |
-| `annotate` | A small "(archived)" link after each text link, to the snapshot from when the page was written. Links that are dead beyond doubt (the host no longer exists, 404, 410) point at the snapshot instead. Image links are left alone. |
+| `annotate` | A small archived-copy icon (a clock with a turning-back arrow) after each text link, to the snapshot from when the page was written. Links that are dead beyond doubt (the host no longer exists, 404, 410) point at the snapshot instead. Image links are left alone. |
 | `wayback` | Every link points at its snapshot. Faithful to what the page meant, but every outbound link then depends on the Wayback Machine. |
 | `off` | No checks, no report, no network. |
 
@@ -77,8 +77,11 @@ across them.
 
 ## What the build changes in the page
 
-- An archived-copy link: `<a class="archive-snapshot" href="https://web.archive.org/web/<time>/<url>" title="Archived copy from June 2011, in the Internet Archive">(archived)</a>`,
-  styled small. `wp-static-archive-verify` ignores these when it compares text.
+- An archived-copy link right after the link, with no space between:
+  `<a class="archive-snapshot" href="https://web.archive.org/web/<time>/<url>" title="Archived copy from June 2011, in the Internet Archive">(archived)</a>`.
+  The page's CSS shows it as a small icon in the link colour; the text is
+  hidden but still read by screen readers, and the title gives the date on
+  hover. `wp-static-archive-verify` ignores these when it compares text.
 - A link that was changed keeps its original address in `data-archive-was`,
   so nothing is lost and a later build or a person can undo it.
 

@@ -97,7 +97,7 @@ class Annotate(unittest.TestCase):
         self.assertIn('href="https://web.archive.org/web/20100612083000/http://www.college.example/programmes/"', self.index)
 
     def test_live_link_gets_archived_copy(self):
-        self.assertRegex(self.index, r'<a href="http://studio\.example/">Studio</a> <a class="archive-snapshot" '
+        self.assertRegex(self.index, r'<a href="http://studio\.example/">Studio</a><a class="archive-snapshot" '
                                      r'href="https://web\.archive\.org/web/20100420101010/http://studio\.example/"'
                                      r' title="Archived copy from April 2010, in the Internet Archive">\(archived\)</a>')
         self.assertIn('<style id="archive-links">', self.index)
