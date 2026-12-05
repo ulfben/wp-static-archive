@@ -12,28 +12,28 @@ BUILD = os.path.join(ROOT, 'lib', 'build.sh')
 ROUTES = os.path.join(ROOT, 'lib', 'routes.py')
 URL = 'http://example.org/2015/'
 
-# curl as nginx would answer: the build the snippet's block names (or the one
-# in FAKE_BUILD; or, until this run's first reload, FAKE_RUNNING: what nginx
-# still runs when it never took the files on disk), and 200 for the front
-# page; FAKE_CURL_DOWN: no answer.
+# curl as nginx would answer: the build the configuration it last loaded
+# (FAKE_LOADED) names, or the one in FAKE_BUILD; 200 for the front page;
+# FAKE_CURL_DOWN: no answer.
 CURL = r'''#!/bin/sh
 [ -n "$FAKE_CURL_DOWN" ] && exit 7
 for a in "$@"; do last=$a; done
 case "$*" in *%{http_code}*) printf 200; exit 0;; esac
 case "$last" in *.wp-static-archive-generation*)
-  if [ -n "$FAKE_RUNNING" ] && [ "$(cat "$FAKE_COUNT")" = 0 ]; then printf %s "$FAKE_RUNNING"
-  elif [ -n "$FAKE_BUILD" ]; then printf %s "$FAKE_BUILD"
-  else sed -n 's/.*wp-static-archive-generation.*return 200 "\([^"]*\)".*/\1/p' "$FAKE_SNIPPET"; fi;;
+  if [ -n "$FAKE_BUILD" ]; then printf %s "$FAKE_BUILD"
+  else sed -n 's/.*wp-static-archive-generation.*return 200 "\([^"]*\)".*/\1/p' "$FAKE_LOADED"; fi;;
 esac
 '''
 # pgrep: an nginx master always; old workers when FAKE_SHUTTING_DOWN is set.
 PGREP = '''#!/bin/sh
 case "$*" in *"shutting down"*) [ -n "$FAKE_SHUTTING_DOWN" ];; *master*) exit 0;; *) exit 1;; esac
 '''
-# the reload: fails from call number FAKE_RELOAD_FAILS_FROM on.
+# the reload: nginx loads the snippet on disk (FAKE_LOADED is what it runs),
+# except from call number FAKE_RELOAD_FAILS_FROM on, when it fails.
 RELOAD = '''#!/bin/sh
 n=$(( $(cat "$FAKE_COUNT" 2>/dev/null || echo 0) + 1 )); echo $n > "$FAKE_COUNT"
-[ -z "$FAKE_RELOAD_FAILS_FROM" ] || [ $n -lt "$FAKE_RELOAD_FAILS_FROM" ]
+[ -z "$FAKE_RELOAD_FAILS_FROM" ] || [ $n -lt "$FAKE_RELOAD_FAILS_FROM" ] || exit 1
+cp "$FAKE_SNIPPET" "$FAKE_LOADED"
 '''
 
 
@@ -68,6 +68,7 @@ class Promote(unittest.TestCase):
                                 '--htpasswd', f'{self.nginx}/htpasswd-example.org'],
                                capture_output=True, text=True, check=True).stdout
         write(self.snippet, '# Static archives\n' + block)
+        shutil.copy(self.snippet, f'{self.t}/loaded.conf')        # what nginx runs
         self.first = first
 
     def build(self, folder, page, url=URL):
@@ -89,7 +90,8 @@ class Promote(unittest.TestCase):
             self.build(cand, page)
         e = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}', NGINX_DIR=self.nginx,
                  WP_STATIC_ARCHIVE_CONFIG=self.config, SUDO='', NGINX_TEST='true',
-                 NGINX_RELOAD=f'{self.bin}/reload', FAKE_SNIPPET=self.snippet, FAKE_COUNT=f'{self.t}/reloads')
+                 NGINX_RELOAD=f'{self.bin}/reload', FAKE_SNIPPET=self.snippet, FAKE_COUNT=f'{self.t}/reloads',
+                 FAKE_LOADED=f'{self.t}/loaded.conf')
         e.update(env)
         with open(f'{self.t}/reloads', 'w') as fh:
             fh.write('0')
@@ -151,7 +153,8 @@ class Promote(unittest.TestCase):
         # runs the configuration that serves the failed one, and no worker is
         # shutting down. Neither goes.
         failed = [b for b in self.builds() if b != os.path.basename(self.first)][0]
-        p = self.promote('next', FAKE_RUNNING=failed)
+        self.assertIn(f'return 200 "{failed}"', open(f'{self.t}/loaded.conf', encoding='utf-8').read())
+        p = self.promote('next')
         self.assertEqual(0, p.returncode, p.stderr)
         self.assertIn(f'nginx answers with build {failed}', p.stdout + p.stderr)
         self.assertEqual(3, len(self.builds()))
