@@ -196,7 +196,9 @@ class Block(unittest.TestCase):
         # the merge used to count the page as protected. nginx -t passes it.
         for body in ('    location ^~ /2015/protected/ {   # by hand\n        expires 1d;\n    }\n',
                      '    location /2015/protected/old/ { try_files $uri =404; }\n',
-                     '    location ^~ /2015/protected/ {\n        auth_basic off;\n    }\n'):
+                     '    location ^~ /2015/protected/ {\n        auth_basic off;\n    }\n',
+                     '    location ^~ /2015/protected/ {\n        auth_basic "off";\n    }\n',
+                     "    location ^~ /2015/protected/ {\n        auth_basic 'off';\n    }\n"):
             p = self.kept(lambda b: hand(body)(b.replace(
                 '    location ^~ /2015/protected/ {                       # behind the archive login\n'
                 '        auth_basic "Archive";\n'
@@ -245,6 +247,7 @@ class Block(unittest.TestCase):
             self.assertIn(b"without the archive's login", p.stderr, name)
         for name, add in {
             'a regular expression turning it off': '    location ~ \\.pdf$ { auth_basic off; }\n',
+            'a regular expression turning it "off"': '    location ~ \\.pdf$ { auth_basic "off"; }\n',
             'satisfy any': '    satisfy any;\n    allow all;\n',
             'a folder of its own': '    location ^~ /2015/open/ { alias /var/www/example.org/static/2015/protected/; }\n',
             'try_files into it': '    location ^~ /2015/open/ { try_files /2015/protected$uri =404; }\n',

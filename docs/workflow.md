@@ -116,9 +116,12 @@ that could serve a protected page without the login is refused rather than
 published, naming the location: one of its own for the page without
 `auth_basic` (or with it only inside an `if`, `limit_except` or a location
 within), one without `^~`, `satisfy any`, a `root` or `alias` of its own, and
-the like. The check accepts only what it can tell is safe. The previous
-folder stays, since nginx's old workers may still read it; a later publish
-removes it once none is left. A candidate is looked at again just before it
+the like. The check accepts only what it can tell is safe, but it isn't an
+nginx parser: the login rules the tool writes are enforced and the common
+conflicting hand edits are refused, while the security of other directives
+you add by hand stays yours. The previous folder stays, since nginx's old
+workers may still read it; a later publish removes it once none is left and
+nginx answers with the build its configuration names. A candidate is looked at again just before it
 is published: a symbolic link, or a file the inventory would now leave out or
 hold for review (by today's fix list), refuses it.
 

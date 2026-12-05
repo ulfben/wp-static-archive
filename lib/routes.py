@@ -310,7 +310,8 @@ def exposed(block, protected):
         why.append(f"{top['line']} (needs ^~, or the site's other locations can take its requests)")
 
     def auth(k):
-        values = [v.strip() for v in re.findall(r'\bauth_basic\s+([^;]+);', locs[k]['own'])]
+        # nginx reads off, "off" and 'off' alike
+        values = [v.strip().strip('"\'') for v in re.findall(r'\bauth_basic\s+([^;]+);', locs[k]['own'])]
         if values:
             return values[-1] != 'off'
         return locs[k]['parent'] is not None and auth(locs[k]['parent'])
@@ -324,7 +325,7 @@ def exposed(block, protected):
     whole = auth(0)
     for k, l in enumerate(locs[1:], 1):
         if l['mod'] in ('~', '~*'):
-            if re.search(r'\bauth_basic\s+off\s*;', l['own']):
+            if re.search(r'''\bauth_basic\s+(off|"off"|'off')\s*;''', l['own']):
                 why.append(f"{l['line']} (turns the login off)")
             continue
         if not overlaps(l['path']):

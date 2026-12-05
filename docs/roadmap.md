@@ -468,7 +468,10 @@ Steps:
     location for, inside or around it without one; no regular-expression
     location turning the login off; no `satisfy any`, no `root`/`alias` in
     a location of its own, no `try_files` naming a protected path, no
-    `rewrite ... break`.
+    `rewrite ... break`. (`off` counts quoted too.) The guarantee is
+    bounded: the login rules the tool writes are enforced and the common
+    conflicting hand edits refused; other hand-written directives are the
+    administrator's. Not to be grown into an nginx parser.
   - [x] The live check proves the new build is served: the block has an
     exact location answering with its build folder's name
     (`/2015/.wp-static-archive-generation`, nginx's own answer, from the
@@ -480,7 +483,9 @@ Steps:
 - [x] Found in the review of the promote: no build nginx may still read is
   moved or removed. The previous build stays after a publish; a later
   publish removes the builds nginx no longer serves, and only when no
-  worker is finishing under an older configuration. A build nginx may have
+  worker is finishing under an older configuration and nginx answers with
+  the build its configuration on disk names (after a failed rollback it may
+  still run the one the files no longer name). A build nginx may have
   served (the reload ran) stays where it is if the publish fails after it.
   Putting nginx back counts as done only once its reload succeeded.
 - [x] `restore` as strict as a promote: the snapshot's `routes.json` must be

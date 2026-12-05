@@ -144,6 +144,10 @@ publishes it the same way. Either is judged before anything is published:
 if it is refused (posts missing, files awaiting review, a protected page
 your hand-edited block would serve without the login), the live archive and
 nginx stay as they were, and a new build is kept as `<archive>.candidate`.
+The login rules the tool writes are enforced, and the common ways a
+hand-edited block could serve a protected page without them are refused;
+the security of other directives you add by hand stays yours (the check
+isn't an nginx parser).
 
 A published build never replaces the folder nginx serves. Each one gets a
 folder of its own, `<archive>.builds/<time>/2015`, the path's nginx block is
@@ -152,9 +156,10 @@ new files under the old rules (a page that just became protected is never
 served open). The live check asks nginx which build the block serves (a
 line in the block answers at `/2015/.wp-static-archive-generation`). The
 previous folder stays, since nginx's old workers may still be reading it; a
-later publish removes the builds nginx no longer serves, once no worker is
-finishing under an older configuration (until then, and without `pgrep`,
-they stay, and you can remove them by hand). If anything fails before the
+later publish removes the builds nginx no longer serves, once nginx answers
+with the build its configuration names and no worker is finishing under an
+older one (until then, and without `pgrep`, they stay, and you can remove
+them by hand). If anything fails before the
 reload, nginx and the live archive are as they were; after it, nginx is put
 back and the new build stays where it is. The list of sites records where
 each live archive is; a publish whose list can't be written fails, saying

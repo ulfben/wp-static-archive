@@ -13,13 +13,16 @@ ROUTES = os.path.join(ROOT, 'lib', 'routes.py')
 URL = 'http://example.org/2015/'
 
 # curl as nginx would answer: the build the snippet's block names (or the one
-# in FAKE_BUILD), and 200 for the front page; FAKE_CURL_DOWN: no answer.
+# in FAKE_BUILD; or, until this run's first reload, FAKE_RUNNING: what nginx
+# still runs when it never took the files on disk), and 200 for the front
+# page; FAKE_CURL_DOWN: no answer.
 CURL = r'''#!/bin/sh
 [ -n "$FAKE_CURL_DOWN" ] && exit 7
 for a in "$@"; do last=$a; done
 case "$*" in *%{http_code}*) printf 200; exit 0;; esac
 case "$last" in *.wp-static-archive-generation*)
-  if [ -n "$FAKE_BUILD" ]; then printf %s "$FAKE_BUILD"
+  if [ -n "$FAKE_RUNNING" ] && [ "$(cat "$FAKE_COUNT")" = 0 ]; then printf %s "$FAKE_RUNNING"
+  elif [ -n "$FAKE_BUILD" ]; then printf %s "$FAKE_BUILD"
   else sed -n 's/.*wp-static-archive-generation.*return 200 "\([^"]*\)".*/\1/p' "$FAKE_SNIPPET"; fi;;
 esac
 '''
@@ -144,6 +147,15 @@ class Promote(unittest.TestCase):
         self.assertEqual(self.served(), self.first)          # the files are put back...
         self.assertEqual(2, len(self.builds()))              # ...and nginx may serve either build
         self.assertTrue(os.path.isfile(f'{self.first}/2015/index.html'))
+        # The next publish: the files name the first build, but nginx still
+        # runs the configuration that serves the failed one, and no worker is
+        # shutting down. Neither goes.
+        failed = [b for b in self.builds() if b != os.path.basename(self.first)][0]
+        p = self.promote('next', FAKE_RUNNING=failed)
+        self.assertEqual(0, p.returncode, p.stderr)
+        self.assertIn(f'nginx answers with build {failed}', p.stdout + p.stderr)
+        self.assertEqual(3, len(self.builds()))
+        self.assertIn(failed, self.builds())
 
     @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root writes anywhere')
     def test_a_list_of_sites_that_cannot_be_written_fails_the_publish(self):

@@ -529,19 +529,33 @@ commit_site() {
 
 # Builds nginx no longer serves: the folders in $OUT.builds other than the one
 # the block names now and the new one, and an archive from before builds had
-# folders of their own, at $OUT. Removed only when no nginx worker is still
-# finishing requests under an older configuration ("worker process is shutting
-# down"): then every worker runs the one that serves $SERVED, and nothing reads
-# the others. When that can't be told (no pgrep, no nginx master to be seen),
-# they stay. Only archives of this site, by their report.
+# folders of their own, at $OUT. Removed only when nginx is seen to serve the
+# build the configuration on disk names, and nothing else:
+#   - nginx itself answers $URL.wp-static-archive-generation (lib/routes.py)
+#     with that build's folder name. The files on disk aren't what nginx runs
+#     when putting nginx back failed (its reload did): then it may still serve
+#     the build the files no longer name, and it says so here;
+#   - no nginx worker is still finishing requests under an older configuration
+#     ("worker process is shutting down").
+# When either can't be told (no pgrep, no nginx master to be seen, an archive
+# from before builds had folders of their own), they stay. Only archives of
+# this site, by their report.
 prune_retired() {
   command -v pgrep >/dev/null && pgrep -f 'nginx: master' >/dev/null || return 0
   if pgrep -f 'nginx: worker process is shutting down' >/dev/null; then
     log "previous builds stay: nginx workers are still finishing under an older configuration"
     return 0
   fi
+  [[ -n $SERVED && $(realpath -m -- "$(dirname -- "$SERVED")") == "$(realpath -m -- "$OUT.builds")" ]] || return 0
+  local want got
+  want=$(basename -- "$SERVED")
+  got=$(curl -fsS --max-time 10 "${URL}.wp-static-archive-generation?wp-static-archive-check=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')" 2>/dev/null | head -c 64) || got=""
+  if [[ $got != "$want" ]]; then
+    log "previous builds stay: nginx answers with build ${got:-unknown}, but its configuration names $want"
+    return 0
+  fi
   local live="" old arch
-  [[ -n $SERVED ]] && live=$(realpath -m -- "$SERVED$SUB")
+  live=$(realpath -m -- "$SERVED$SUB")
   for old in "$OUT.builds"/* "$OUT"; do
     [[ -d $old && $old != "$GEN_ROOT" ]] || continue
     arch=$old; [[ $old == "$OUT" ]] || arch=$old$SUB
