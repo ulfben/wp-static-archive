@@ -87,6 +87,27 @@ class Modernize(ArchiveFixture):
         self.modernize()
         self.assert_expected('public-editor.html', 'no-editor.html')
 
+    def test_eventum_and_visual_composer(self):
+        self.modernize()
+        self.assert_expected('eventum.html', 'vc-tabs.html')
+        page = slurp(self.site / 'eventum.html')
+        self.assertEqual([], re.findall(r'<script[^>]*\bsrc=', page))
+        for gone in ('jquery', 'bootstrap', 'loopcounter', 'main.js', 'js_composer_front.min.js', 'flexslider-min',
+                     'id="countdown-timer"', 'dashicons', 'buttons.min', 'vc_lte_ie9'):
+            self.assertNotIn(gone, page)
+        for kept in ('js_composer.min.css', '<h2 class="countdown-timer-title">The Conference</h2>',
+                     '<style>.site-header.sticky{background:#222}</style>', 'class="flex-next"',
+                     '<div class="archive-strip wpb_gallery_slides', '.archive-strip>.slides{'):
+            self.assertIn(kept, page)
+        self.assertEqual(1, page.count('<script id="archive-eventum">'))
+        self.assertEqual(1, page.count('<script id="archive-vc">'))
+        # tabs need Visual Composer's own script, and an icon keeps Dashicons
+        tabs = slurp(self.site / 'vc-tabs.html')
+        self.assertIn('js_composer_front.min.js', tabs)
+        self.assertIn('jquery.min.js', tabs)
+        self.assertIn('dashicons.min.css', tabs)
+        self.assertNotIn('archive-vc', tabs)
+
     def test_fix_list_skips_rules(self):
         fixes = self.work / 'fixes.txt'
         fixes.write_text('# turned off for one page\n'

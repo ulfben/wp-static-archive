@@ -25,6 +25,9 @@ built around, with as little JavaScript as possible:
     depend on Google and old http:// links are not blocked as mixed content.
   * Small theme fixes for what modern WordPress styles did to old themes
     (themes/<theme>.css, added to pages that use that theme).
+  * Theme and page-builder scripts that only did what HTML and CSS do now
+    (Eventum's Bootstrap, countdown and counters; Visual Composer's full-width
+    rows and sliders) are replaced by a few lines without jQuery.
   * jQuery itself is dropped from every page where nothing left uses it.
 
 Every change is listed in REPORTS/modernize.txt. Running it twice changes
@@ -171,6 +174,7 @@ DROP_CSS = [
     (r'nextgen-gallery/static/Lightbox/', 'NextGEN lightbox styles'),
     (r'themes/web_studio[\w.-]*/css/jScrollPane\.css', 'custom scrollbar styles (native scrolling now)'),
 ]
+DASHICON = re.compile(r'class=["\'][^"\']*\bdashicons\b')
 NOT_JS = re.compile(r'\btype\s*=\s*["\']?(application/(ld\+)?json|importmap|speculationrules|module|text/(template|html|x-))', re.I)
 SCRIPT = re.compile(r'[ \t]*<script\b([^>]*)>(.*?)</script>[ \t]*\n?', re.I | re.S)
 LINK = re.compile(r'[ \t]*<link\b[^>]*>[ \t]*\n?', re.I)
@@ -215,6 +219,10 @@ def strip_scripts(page, t, done):
                     done.add(why); return ''
             if media and re.search(MEDIA_EDITOR_CSS, href, re.I):
                 done.add('WordPress media editor styles'); return ''
+            if re.search(r'wp-includes/css/dashicons(\.min)?\.css', href) and not DASHICON.search(t):
+                done.add('Dashicons (no icon on the page uses them)'); return ''
+            if re.search(r'wp-includes/css/buttons(\.min)?\.css', href) and 'wp-core-ui' not in t:
+                done.add('WordPress admin button styles'); return ''
         if re.search(r'preconnect|dns-prefetch', attr(REL_, tag) or '', re.I) and \
                 re.search(r'fonts\.(googleapis|gstatic)\.com|maps\.googleapis\.com', href):
             return ''
@@ -432,6 +440,120 @@ WHEEL_SCRIPT = ('<script id="archive-wheel">'
                 '},{passive:false});});</script>')
 
 
+# ------------------------------------------------------------------ eventum
+# Themeum's Eventum (2019): Bootstrap, a countdown, counters, masonry and a
+# one-page nav on every page, all on jQuery. What the pages still need, the
+# mobile menu's collapse toggles and the header that sticks after scrolling,
+# is a few lines without jQuery; the rest did nothing in an archive.
+EVENTUM_JS = re.compile(r'[ \t]*<script\b[^>]*\bsrc=["\'][^"\']*themes/eventum/js/'
+                        r'(?:bootstrap|jquery\.countdown|jquery\.counterup|masonry\.pkgd|loopcounter|jquery\.nav'
+                        r'|main-onepage|main|waypoints)(?:\.min)?\.js[^"\']*["\'][^>]*>\s*</script>[ \t]*\n?', re.I)
+# The countdown to the event: digits a script filled in, zeros since the day.
+# The event's name and dates below it stay.
+COUNTDOWN = re.compile(r'<div class="counter-class"[^>]*><div id="countdown-timer">'
+                       r'(?:<div class="countdown-section">(?:(?!</div>).)*</div>)+</div></div>', re.S)
+# A style rule the theme added to <head> with jQuery, as a plain <style>.
+HEAD_STYLE = re.compile(r'<script>\s*jQuery\("head"\)\.append\("(<style>[^"<]*</style>)"\);\s*</script>')
+EVENTUM_SCRIPT = (
+    '<script id="archive-eventum">'
+    # Bootstrap's collapse: the menu button and the submenu toggles
+    "document.addEventListener('click',function(e){var b=e.target.closest('[data-toggle=\"collapse\"]');"
+    "if(!b)return;e.preventDefault();var o=false;"
+    "document.querySelectorAll(b.getAttribute('data-target')).forEach(function(x){o=x.classList.toggle('in')});"
+    "b.classList.toggle('collapsed',!o);b.setAttribute('aria-expanded',o)});"
+    # the header sticks to the top after the first 60 pixels
+    "(function(h){if(!h)return;function f(){var s=scrollY>60;"
+    "['animated','fadeInDown','sticky'].forEach(function(c){h.classList.toggle(c,s)})}"
+    "addEventListener('scroll',f,{passive:true});f()})(document.getElementById('masthead'));"
+    '</script>')
+
+
+def eventum(page, t, done):
+    if 'themes/eventum/' not in t:
+        return t
+    new = EVENTUM_JS.sub('', t)
+    if new != t:
+        done.add('theme scripts: Bootstrap, countdown, counters, masonry, one-page nav '
+                 '(menu toggles and sticky header: a small script)')
+        t = new
+    new = COUNTDOWN.sub('', t)
+    if new != t:
+        done.add('countdown to the event removed (it showed zeros)')
+        t = new
+    new = HEAD_STYLE.sub(r'\1', t)
+    if new != t:
+        done.add('style added by jQuery -> <style>')
+        t = new
+    if 'data-toggle="collapse"' in t and 'id="archive-eventum"' not in t and '</body>' in t:
+        t = t.replace('</body>', EVENTUM_SCRIPT + '\n</body>', 1)
+    return t
+
+
+# ------------------------------------------------------------------ visual composer
+# WPBakery's Visual Composer: its front-end script stretches rows to the window
+# width and runs the flexslider galleries and parallax rows, on jQuery. A full
+# width row is a few lines without it; a gallery becomes a strip of slides that
+# scrolls and swipes natively, with the theme's arrows; parallax rows just
+# scroll. Pages with anything else of its script (tabs, accordions, charts,
+# grids, animations) are left as they are.
+VC_NEEDS_SCRIPT = re.compile(r'class=["\'][^"\']*\b(?:vc_tta|wpb_tabs|wpb_accordion|wpb_tour|vc_pie|vc_progress_bar'
+                             r'|wpb_animate_when_almost_visible|vc_toggle|vc_images_carousel|vc_grid|vc_masonry'
+                             r'|wpb_gmaps|vc_parallax-inner)\b|data-vc-parallax-image')
+VC_JS = re.compile(r'[ \t]*<script\b[^>]*\bsrc=["\'][^"\']*js_composer/assets/(?:js/dist/js_composer_front'
+                   r'|lib/bower/flexslider/jquery\.flexslider|lib/bower/skrollr/dist/skrollr)[\w.-]*\.js[^"\']*'
+                   r'["\'][^>]*>\s*</script>[ \t]*\n?', re.I)
+VC_IE9 = re.compile(r'<!--\[if lte IE 9\]><link[^>]*vc_lte_ie9[^>]*><!\[endif\]-->')
+VC_GALLERY = re.compile(r'<div class="(wpb_gallery_slides wpb_flexslider [^"]*)"([^>]*)><ul class="slides">(.*?)</ul>', re.S)
+VC_SCRIPT = (
+    '<script id="archive-vc">(function(){'
+    # full-width rows: as wide as the window, content where it was
+    "var r=document.querySelectorAll('[data-vc-full-width]');"
+    "function f(){var w=document.documentElement.clientWidth;r.forEach(function(e){var s=e.style;"
+    "s.left=s.width=s.paddingLeft=s.paddingRight='';var b=e.getBoundingClientRect();"
+    "s.position='relative';s.boxSizing='border-box';s.left=-b.left+'px';s.width=w+'px';"
+    "if(!e.hasAttribute('data-vc-stretch-content')){s.paddingLeft=b.left+'px';s.paddingRight=w-b.right+'px'}})}"
+    "if(r.length){f();addEventListener('resize',f);addEventListener('load',f)}"
+    # gallery arrows: a slide back or on, round at the ends; a click during
+    # the scroll counts from where the last one is going (_x), until the
+    # strip gets there or is swiped
+    "document.addEventListener('click',function(e){"
+    "var a=e.target.closest('.archive-strip .flex-prev,.archive-strip .flex-next');"
+    "if(!a)return;e.preventDefault();var s=a.closest('.archive-strip').querySelector('.slides'),w=s.clientWidth,"
+    "x=Math.round((s._x!=null?s._x:s.scrollLeft)/w)*w+(a.classList.contains('flex-next')?w:-w);"
+    "if(x>s.scrollWidth-w+1)x=0;else if(x<-1)x=s.scrollWidth-w;s._x=x;s.scrollTo({left:x})});"
+    "document.addEventListener('scroll',function(e){var s=e.target;"
+    "if(s._x!=null&&Math.abs(s.scrollLeft-s._x)<2)s._x=null},true);"
+    "['pointerdown','wheel'].forEach(function(n){document.addEventListener(n,function(e){"
+    "var s=e.target.closest&&e.target.closest('.archive-strip .slides');if(s)s._x=null},{capture:true,passive:true})})"
+    '})();</script>')
+VC_ARROWS = ('<ul class="flex-direction-nav"><li><a class="flex-prev" href="#" role="button">Previous</a></li>'
+             '<li><a class="flex-next" href="#" role="button">Next</a></li></ul>')
+
+
+def visual_composer(page, t, done):
+    if 'js_composer' not in t or VC_NEEDS_SCRIPT.search(t):
+        return t
+
+    def gallery(m):
+        if len(re.findall(r'<li\b', m.group(3))) < 2:
+            return m.group(0)
+        done.add('Visual Composer slider -> a strip that scrolls and swipes, with arrows')
+        return (f'<div class="archive-strip {m.group(1)}"{m.group(2)}><ul class="slides" tabindex="0">'
+                f'{m.group(3)}</ul>{VC_ARROWS}')
+    t = VC_GALLERY.sub(gallery, t)
+    new = VC_JS.sub('', t)
+    if new != t:
+        done.add('Visual Composer scripts (full-width rows: a small script; parallax rows scroll normally)')
+        t = new
+    new = VC_IE9.sub('', t)
+    if new != t:
+        done.add('Visual Composer styles for Internet Explorer 9')
+        t = new
+    if ('data-vc-full-width' in t or 'archive-strip' in t) and 'id="archive-vc"' not in t and '</body>' in t:
+        t = t.replace('</body>', VC_SCRIPT + '\n</body>', 1)
+    return t
+
+
 def video_background(page, t, done):
     m = re.search(r"\$\(\s*'([.#])([\w-]+)'\s*\)\.vidbg\(\s*\{(.*?)\}", t, re.S)
     if not m or 'archive-vidbg' in t:
@@ -557,6 +679,12 @@ ARCHIVE_CSS = {
                       '@media (prefers-reduced-motion:reduce){.archive-vidbg{display:none}}'),
     'archive-map': '.archive-map{margin:20px 0}.archive-map iframe{display:block;width:100%;border:0}',
     'archive-embed': ('.archive-embed{border-left:3px solid #ccc;margin:1em 0;padding:.2em 1em}'),
+    'archive-strip': ('.archive-strip>.slides{display:flex!important;overflow-x:auto;scroll-snap-type:x mandatory;'
+                      'scroll-behavior:smooth;scrollbar-width:none;width:auto!important;transform:none!important}'
+                      '.archive-strip>.slides::-webkit-scrollbar{display:none}'
+                      '.archive-strip>.slides>li{display:block!important;flex:0 0 100%;min-width:0;scroll-snap-align:start;'
+                      'float:none!important;width:auto!important;margin:0!important}'
+                      '@media (prefers-reduced-motion:reduce){.archive-strip>.slides{scroll-behavior:auto}}'),
 }
 
 
@@ -654,6 +782,8 @@ def render_noise(page, t, done):
 RULES = [
     ('slideshows', slideshows),
     ('theme-widgets', theme_widgets),
+    ('eventum', eventum),
+    ('visual-composer', visual_composer),
     ('video-background', video_background),
     ('widgets', widgets),
     ('scripts', strip_scripts),
