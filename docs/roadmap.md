@@ -421,7 +421,9 @@ Steps:
   promote lands; keep the test after.)
 - [x] Refuse a rebuild without a PHP backend, unless set explicitly
   (`PUBLIC_REBUILD=1`).
-- [ ] On the server: which of the 18 sites would be refused.
+- [x] On the server: which of the 18 sites would be refused. None: both site
+  configs have the archive's document root and a `fastcgi_pass`, and every
+  install still has its `wp-config.php` (checked 2026-12-05).
 - [x] The token route narrowed to GET, HEAD and the postpass POST; an e2e
   check that `wp-admin/`, `xmlrpc.php` and `wp-json/` are refused with the
   token.
