@@ -294,6 +294,8 @@ while kill -0 "$pid" 2>/dev/null; do
   sleep 0.2
 done
 wait "$pid" || { cat /tmp/candidate.log; fail 'candidate build failed'; }
+grep -Fq 'wp-static-archive compare --candidates example.org/2015 shows' /tmp/candidate.log ||
+  { tail -n 5 /tmp/candidate.log; fail 'the candidate does not name the site in its closing hint'; }
 (( leaked == 0 )) || fail 'the public got WordPress while a candidate was built'
 (( gated == 1 )) || fail 'never saw the temporary route for the candidate'
 (( routed == 1 )) || fail 'never got WordPress through the temporary route'
