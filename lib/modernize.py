@@ -174,7 +174,29 @@ DROP_CSS = [
     (r'nextgen-gallery/static/Lightbox/', 'NextGEN lightbox styles'),
     (r'themes/web_studio[\w.-]*/css/jScrollPane\.css', 'custom scrollbar styles (native scrolling now)'),
 ]
-DASHICON = re.compile(r'class=["\'][^"\']*\bdashicons\b')
+# Stylesheets WordPress and plugins load on every page, dropped from a page
+# where nothing uses them: (stylesheet, what on the page needs it, report).
+# NextGEN loads Font Awesome, its slider's styles and its video and trigger
+# button styles wherever a gallery is; the archive's slideshows are a CSS
+# crossfade and its videos plain <video>. What a page needs is looked for in
+# class attributes (and script addresses), never in the stylesheet's own link.
+CLASS_IN = lambda rx: r'class=["\'][^"\']*(?<![\w-])(?:' + rx + ')'
+SCRIPT_SRC = lambda rx: r'<script\b[^>]*\bsrc=["\'][^"\']*(?:' + rx + ')'
+UNUSED_CSS = [
+    (r'wp-includes/css/dashicons(\.min)?\.css', CLASS_IN(r'dashicons\b'),
+     'Dashicons (no icon on the page uses them)'),
+    (r'wp-includes/css/buttons(\.min)?\.css', CLASS_IN(r'wp-core-ui'), 'WordPress admin button styles'),
+    (r'nextgen-gallery/static/FontAwesome/css/(all|v4-shims)(\.min)?\.css',
+     CLASS_IN(r'fa[srlbd]?(?![\w-])|fa-'), 'Font Awesome (no icon on the page uses it)'),
+    (r'nextgen-gallery/static/Slideshow/slick/slick(-theme)?\.css', CLASS_IN(r'slick-') + '|' + SCRIPT_SRC('slick'),
+     'NextGEN slider styles (the slideshow is a CSS crossfade)'),
+    (r'nextgen-gallery/static/GalleryDisplay/trigger_buttons\.css', CLASS_IN(r'ngg-trigger'),
+     'NextGEN trigger button styles'),
+    (r'nextgen-gallery/static/GalleryDisplay/video_play_overlay\.css', CLASS_IN(r'ngg-video'),
+     'NextGEN video overlay styles'),
+    (r'simple-flash-video/shadowbox\.css', CLASS_IN(r'sb-|shadowbox') + '|' + SCRIPT_SRC('shadowbox'),
+     'Shadowbox styles (the Flash videos are <video> now)'),
+]
 NOT_JS = re.compile(r'\btype\s*=\s*["\']?(application/(ld\+)?json|importmap|speculationrules|module|text/(template|html|x-))', re.I)
 SCRIPT = re.compile(r'[ \t]*<script\b([^>]*)>(.*?)</script>[ \t]*\n?', re.I | re.S)
 LINK = re.compile(r'[ \t]*<link\b[^>]*>[ \t]*\n?', re.I)
@@ -219,10 +241,9 @@ def strip_scripts(page, t, done):
                     done.add(why); return ''
             if media and re.search(MEDIA_EDITOR_CSS, href, re.I):
                 done.add('WordPress media editor styles'); return ''
-            if re.search(r'wp-includes/css/dashicons(\.min)?\.css', href) and not DASHICON.search(t):
-                done.add('Dashicons (no icon on the page uses them)'); return ''
-            if re.search(r'wp-includes/css/buttons(\.min)?\.css', href) and 'wp-core-ui' not in t:
-                done.add('WordPress admin button styles'); return ''
+            for rx, needed, why in UNUSED_CSS:
+                if re.search(rx, href, re.I) and not re.search(needed, t):
+                    done.add(why); return ''
         if re.search(r'preconnect|dns-prefetch', attr(REL_, tag) or '', re.I) and \
                 re.search(r'fonts\.(googleapis|gstatic)\.com|maps\.googleapis\.com', href):
             return ''
