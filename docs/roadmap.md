@@ -442,9 +442,13 @@ Steps:
 - [x] Archive identity: a folder is replaced only if its
   `.archive/report.json` names the same site; the list of sites refuses
   archive folders that overlap.
-- [ ] `verify` and `inventory` on built sites and with `--candidate [--dir]`.
-- [ ] Candidates `0700` at the top until promoted; an e2e check that a
-  candidate folder can't be reached over HTTP.
+- [x] `verify` and `inventory` on built sites and with `--candidate [--dir]`.
+  (One resolver in `lib/cli.py`, `archives_for`; a candidate must be the
+  site's own by its `report.json`. Verify's reports for it are
+  `<host>_<path>.candidate.*`.)
+- [x] Candidates `0700` at the top until promoted; an e2e check that a
+  candidate folder can't be reached over HTTP. (A deploy's build too, until
+  the move into place; so is the build a refused deploy keeps.)
 - [ ] Generating the nginx block from an archive's `routes.json`, outside the
   build.
 - [ ] A folder of its own for each published build, switched by the reload;

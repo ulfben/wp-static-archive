@@ -98,6 +98,13 @@ changed, with diffs; then deploy. A deploy that is refused (see `report.json`'s
 `<archive>.candidate` to look at. For every live site at once, `candidate --all` and
 `compare --candidates`.
 
+`verify 2015 --candidate` and `inventory 2015 --candidate` check a candidate
+the way they check an archive (add `--dir DIR` for one `candidate --dir` built),
+and both take a site that is only built, too. Until it is published a
+candidate is private: its top folder is `0700`, so only you (and root) can read
+it, and no web address reaches it. Look at it with a server of your own, as for
+a build (`python3 -m http.server --bind 127.0.0.1`, run as you).
+
 ### Which pages
 
 You cannot look at every page, and you do not need to: pages built from the

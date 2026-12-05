@@ -57,7 +57,7 @@ This file adds the rules for changing the tool itself.
 | `lib/routes.py` | Writes `.archive/routes.json` (redirects, basic-auth paths, plain-permalink and pagination mapping, Flash links), which does not depend on the server, and generates the nginx rules from it. |
 | `lib/wp-helper.php` | Run with `wp eval-file`: public URLs, legacy shortcode renders, data for verify. Read-only. |
 | `themes/<slug>.css` | CSS added to every page that loads `themes/<slug>/`. For what modern WordPress styles break in old themes. |
-| `lib/verify.py` | `verify`: compares each live archive with its install: pages, text, files, disk. Read-only. |
+| `lib/verify.py` | `verify`: compares each archive (or with `--candidate`, its candidate) with its install: pages, text, files, disk. Read-only. |
 | `lib/submit.py` | `submit`: submits live archives to the Wayback Machine's Save Page Now with the user's archive.org keys. Only `--dry-run` is read-only. Parses its own options; `lib/cli.py` hands them over. |
 | `docs/` | `workflow.md` (how to archive a site), `fix-lists.md` (fix list format), `external-links.md`, `wayback.md`, `roadmap.md` (planned work; check items off as they land). |
 

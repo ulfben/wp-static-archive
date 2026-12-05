@@ -1,6 +1,6 @@
 """wp-static-archive's command line: help, names, and what each command hands to
 lib/build.sh. No builds run: run_builds is replaced by a recorder."""
-import contextlib, io, os, subprocess, sys, tempfile, unittest
+import contextlib, io, json, os, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'lib'))
@@ -89,6 +89,35 @@ class Cli(unittest.TestCase):
     def test_read_only_commands_refuse_a_site_that_is_not_live(self):
         code, _, _ = self.run_cli('compare', '--snapshot', self.tmp, '2016')
         self.assertIn('not live', code)
+
+    def archive_with_report(self, folder, url):
+        os.makedirs(os.path.join(folder, '.archive'))
+        with open(os.path.join(folder, '.archive', 'report.json'), 'w', encoding='utf-8') as fh:
+            json.dump({'tool': 'wp-static-archive', 'schema_version': 1, 'url': url}, fh)
+
+    def pick(self, *argv):
+        """The archives verify and inventory would read, or the error."""
+        a = cli.parser()[0].parse_args(['verify', *argv])
+        try:
+            return [s.archive for s in cli.archives_for(sites.load(), a)]
+        except SystemExit as e:
+            return str(e.code)
+
+    def test_verify_and_inventory_pick_archives_one_way(self):
+        live = os.path.join(self.tmp, 'static', '2017')
+        sites.record('https://example.org/2017/', '/srv/wp/2017', live, 'live')
+        self.assertEqual(self.pick(), ['/srv/static/2015', live])            # none named: every live site
+        self.assertEqual(self.pick('2016'), ['/tmp/out'])                    # named: built is fine
+        self.assertIn('no candidate in', self.pick('2017', '--candidate'))
+        self.archive_with_report(live + '.candidate', 'https://example.org/2017/')
+        self.assertEqual(self.pick('2017', '--candidate'), [live + '.candidate'])
+        elsewhere = os.path.join(self.tmp, 'c')
+        self.archive_with_report(os.path.join(elsewhere, 'example.org', '2015'), 'https://example.org/2016/')
+        self.assertIn('is the archive of https://example.org/2016/, not of https://example.org/2015/',
+                      self.pick('2015', '--candidate', '--dir', elsewhere))
+        self.assertIn('--dir goes with --candidate', self.pick('2015', '--dir', elsewhere))
+        os.makedirs(os.path.join(elsewhere, 'example.org', '2016'))
+        self.assertIn('not a candidate this tool can read', self.pick('2016', '--candidate', '--dir', elsewhere))
 
     @unittest.skipIf(os.name != 'posix', 'flock is POSIX only')
     def test_one_changing_command_at_a_time(self):

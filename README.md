@@ -128,6 +128,7 @@ there. To rebuild a live site:
 wp-static-archive snapshot ~/snapshots/2026-12-06       # optional: to restore from
 wp-static-archive candidate 2015                        # a new copy next to the live one
 wp-static-archive compare --candidates 2015             # what a deploy would change
+wp-static-archive verify 2015 --candidate               # the candidate against the install
 wp-static-archive deploy 2015                           # publish it
 ```
 
