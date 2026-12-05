@@ -944,7 +944,23 @@ NOTFOUND=$(grep -c ' ERROR 404' "$WORK/wget.log" || true)
 # No timestamp: a rebuild of an unchanged site must give the same files (e2e).
 # report_json STATUS [ARCHIVE]: ARCHIVE defaults to $OUT.
 report_json() {
-  STATUS=$1 VERSION=$VERSION URL=$URL OUTPUT=$OUT INSTALL=$(realpath -ms -- "$WP") FIXES_FILE=$FIXES_FILE ALLOW_MISSING=${ALLOW_MISSING:-}   PROTECTED_CONTENT=$PROTECTED_CONTENT   C_pages=$HTML C_unpublished=$UNPUBLISHED C_wget_404=$NOTFOUND C_missing=$MISSING   C_php_links=$PHPLINKS C_soft_404=$SOFT404 C_offsite=$OFFSITE C_links_repaired=$FIXES   C_rotation_fixed=${ROTATED:-0} C_modernized=${MODERNIZED:-0}   C_external_links=${EXT_LINKS:-0} C_external_hosts=${EXT_HOSTS:-0} C_external_bad=${EXT_BAD:-0}   C_external_undecided=${EXT_UNDECIDED:-0} C_external_annotated=${EXT_ANNOTATED:-0}   C_external_wayback=${EXT_WAYBACK:-0} C_external_rewritten=${EXT_REWRITTEN:-0}   C_external_pending=${EXT_PENDING:-0} C_query_variants_dropped=$VARIANTS C_query_loop_pages=$PAGED   C_moved_redirects=$MOVED_REDIRECTS C_fix_rules=$SITE_RULES C_fix_rules_unused=$SITE_UNUSED   C_redirects_kept=$REDIRECTS C_protected_paths=${#PROTECT_PATHS[@]} C_protected_in_wordpress=$PROTECTED   C_protected_not_unlocked=$PROTECT_FAILED C_protected_skipped=$PROTECT_SKIPPED C_search_forms_removed=$SEARCH C_flash_videos=$VIDEOS   C_flash_videos_failed=$VIDEO_FAILED C_flash_players=${FLASH:-0} C_shortcodes_restored=${RESTORED:-0}   C_shortcodes_failed=${RESTORE_FAILED:-0} C_wordpress_links_left=$LEFT C_unmarked_pages=$UNMARKED   C_files=$INV_FILES C_files_unreferenced=$INV_UNREFERENCED C_files_excluded=$INV_EXCLUDED   C_files_allowed=$INV_ALLOWED C_files_pending_review=$INV_PENDING C_random_order=$RANDOM_ORDER   python3 -I "$LIB/report.py" write "${2:-$OUT}" || die "lib/report.py could not write the report"
+  STATUS=$1 VERSION=$VERSION URL=$URL OUTPUT=$OUT INSTALL=$(realpath -ms -- "$WP") FIXES_FILE=$FIXES_FILE ALLOW_MISSING=${ALLOW_MISSING:-} \
+  PROTECTED_CONTENT=$PROTECTED_CONTENT \
+  C_pages=$HTML C_unpublished=$UNPUBLISHED C_wget_404=$NOTFOUND C_missing=$MISSING \
+  C_php_links=$PHPLINKS C_soft_404=$SOFT404 C_offsite=$OFFSITE C_links_repaired=$FIXES \
+  C_rotation_fixed=${ROTATED:-0} C_modernized=${MODERNIZED:-0} \
+  C_external_links=${EXT_LINKS:-0} C_external_hosts=${EXT_HOSTS:-0} C_external_bad=${EXT_BAD:-0} \
+  C_external_undecided=${EXT_UNDECIDED:-0} C_external_annotated=${EXT_ANNOTATED:-0} \
+  C_external_wayback=${EXT_WAYBACK:-0} C_external_rewritten=${EXT_REWRITTEN:-0} \
+  C_external_pending=${EXT_PENDING:-0} C_query_variants_dropped=$VARIANTS C_query_loop_pages=$PAGED \
+  C_moved_redirects=$MOVED_REDIRECTS C_fix_rules=$SITE_RULES C_fix_rules_unused=$SITE_UNUSED \
+  C_redirects_kept=$REDIRECTS C_protected_paths=${#PROTECT_PATHS[@]} C_protected_in_wordpress=$PROTECTED \
+  C_protected_not_unlocked=$PROTECT_FAILED C_protected_skipped=$PROTECT_SKIPPED C_search_forms_removed=$SEARCH C_flash_videos=$VIDEOS \
+  C_flash_videos_failed=$VIDEO_FAILED C_flash_players=${FLASH:-0} C_shortcodes_restored=${RESTORED:-0} \
+  C_shortcodes_failed=${RESTORE_FAILED:-0} C_wordpress_links_left=$LEFT C_unmarked_pages=$UNMARKED \
+  C_files=$INV_FILES C_files_unreferenced=$INV_UNREFERENCED C_files_excluded=$INV_EXCLUDED \
+  C_files_allowed=$INV_ALLOWED C_files_pending_review=$INV_PENDING C_random_order=$RANDOM_ORDER \
+  python3 -I "$LIB/report.py" write "${2:-$OUT}" || die "lib/report.py could not write the report"
 }
 
 # The list of sites (lib/sites.py): how the other commands find this one again.

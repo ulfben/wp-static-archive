@@ -10,7 +10,13 @@ import unittest
 from unittest.mock import patch
 import warnings
 
+import sys
+import urllib.request
+
 from tests.test_links import ROOT, slurp
+
+sys.path.insert(0, os.path.join(ROOT, 'lib'))
+import ownsite  # noqa: E402  (lib/fixup.py fetches the site's pages through it)
 
 
 class ArchiveFixture(unittest.TestCase):
@@ -37,6 +43,8 @@ class ArchiveFixture(unittest.TestCase):
         with patch('sys.argv', argv), \
                 patch('subprocess.run', side_effect=wp or unexpected), \
                 patch('urllib.request.urlopen', side_effect=fetch or unexpected), \
+                patch.object(ownsite, 'open_url', side_effect=lambda url, timeout=60, **kw:
+                             (fetch or unexpected)(urllib.request.Request(url), timeout=timeout)), \
                 contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), \
                 warnings.catch_warnings():
             # The scripts use one-shot open(...).read() in several places.
