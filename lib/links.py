@@ -18,7 +18,7 @@ docs/external-links.md.
 
 What happens to the links (--mode, EXTERNAL_LINKS in the config):
   keep      nothing; only the report, and no snapshot lookups (the default)
-  annotate  a small "(archived)" link after each text link, to the snapshot
+  annotate  a small archived-copy icon after each text link, to the snapshot
             closest to the page's publication date; links that are dead
             beyond doubt (no such host, 404/410) point at the snapshot instead
   wayback   the link itself points to that snapshot
@@ -438,7 +438,18 @@ def rewritten(url, base):
 # ------------------------------------------------------------------ apply
 done_by_link = {}                       # (file, url) -> what was done
 counts = dict(annotated=0, wayback=0, rewritten=0)
-CSS = ('.archive-snapshot{font-size:.8em;margin-left:.25em;white-space:nowrap;opacity:.8}')
+# a small "earlier version" icon in the link colour; the text stays for screen readers,
+# and the padding makes the tap area about twice the icon
+ICON = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' "
+        "stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E"
+        "%3Cpath d='M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5'/%3E%3Cpath d='M3.5 3.5v5h5'/%3E"
+        "%3Cpath d='M12 7.5V12l3 2'/%3E%3C/svg%3E")
+CSS = ('.archive-snapshot{display:inline-block;box-sizing:content-box;width:.9em;height:.9em;'
+       'padding:.4em .35em;margin:-.4em -.35em -.4em -.15em;vertical-align:-.1em;'
+       'overflow:hidden;text-indent:200%;white-space:nowrap;'
+       'background:currentColor content-box;opacity:.7;'
+       '-webkit-mask:url("' + ICON + '") center/.9em no-repeat;mask:url("' + ICON + '") center/.9em no-repeat}'
+       '.archive-snapshot:hover,.archive-snapshot:focus-visible{opacity:1}')
 STYLE = re.compile(r'<style id="archive-links">.*?</style>\n?', re.S)
 
 for f in sorted({f for f, _, _ in links}):
@@ -486,7 +497,8 @@ for f in sorted({f for f, _, _ in links}):
         done_by_link[f, u] = 'archived copy added'
         counts['annotated'] += 1
         when = datetime.datetime.strptime(sts[:8], '%Y%m%d').strftime('%B %Y')
-        return (m.group(0) + f' <a class="{SNAP_CLASS}" href="{html.escape(snap, quote=True)}"'
+        # no space between: the icon never wraps onto a line of its own
+        return (m.group(0) + f'<a class="{SNAP_CLASS}" href="{html.escape(snap, quote=True)}"'
                 f' title="Archived copy from {when}, in the Internet Archive">(archived)</a>')
 
     t = SNAP_LINK.sub('', t)                     # a second run starts from the original links

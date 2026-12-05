@@ -34,7 +34,7 @@ re-applied on every rebuild.
   fix list can turn off for a site (`skip: jquery`).
 - Checks every link to another site and, if you want, points dead ones at
   the Wayback Machine snapshot from when the page was written, or adds an
-  "(archived)" link next to them. You decide per host
+  small archived-copy icon next to them. You decide per host
   ([docs/external-links.md](docs/external-links.md)).
 - Applies per-site fix lists for one-off content mistakes
   ([docs/fix-lists.md](docs/fix-lists.md)), re-applied on every rebuild.
