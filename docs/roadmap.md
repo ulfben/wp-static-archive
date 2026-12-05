@@ -498,11 +498,24 @@ Steps:
   nothing for review.
 - [x] The docs on hard links: a hard-linked candidate or snapshot isn't
   isolated from the install. (docs/workflow.md, README's `COPY_MODE`.)
+- [x] On the server after merge, all 18 sites: `snapshot`, `candidate --all`,
+  `compare --candidates --strict`, `verify --candidate`, `inventory
+  --candidate`, `deploy --all --candidate`, then `verify` and `compare
+  --snapshot --strict`: all clean. Each site serves the build the list of
+  sites names (by its generation answer) with a 200 front page, the 11
+  protected pages answer 401, the hand edits in the blocks are unchanged
+  apart from `root` and the generation line, and nothing was left behind
+  (no `.candidate`, `.failed-` or `.refused-` folders). The archives from
+  before builds had folders of their own stay until each site's next
+  publish removes them.
 
 Done when: what `deploy` publishes is exactly a folder that was built, checked
 and could have been looked at first; a refused deploy changes nothing the
 public can see; no request ever gets new content under old access rules; and
 two commands can't change the same files at once.
+
+**Done** (2026-12-05): all four hold, and the run above on the 18 sites
+confirms it. Next is phase 5.
 
 ### Phase 5: Browser checks
 
