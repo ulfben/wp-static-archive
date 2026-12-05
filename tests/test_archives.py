@@ -1,11 +1,12 @@
 """lib/archives.py: compare --strict, candidates and restore, on made-up archives
 and a made-up nginx dir (for restore's block)."""
-import contextlib, io, os, re, shutil, sys, tempfile, time, unittest
+import contextlib, io, json, os, re, shutil, sys, tempfile, time, unittest
 from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'lib'))
 import archives as regress  # noqa: E402
+import routes  # noqa: E402
 from sites import Site  # noqa: E402
 
 
@@ -14,6 +15,12 @@ def block(path, root, note=''):
             f'# Static archive made by wp-static-archive on 2026-12-04 from /srv/wp{path.rstrip("/")}.\n'
             f'location ^~ {path} {{\n    root {root};{note}\n}}\n'
             f'# END static-archive {path}\n')
+
+
+def routes_json(path, protected=()):
+    return json.dumps({'schema_version': 1, 'path': path, 'deny': ['dotfiles', 'php'],
+                       'plain_permalinks': False, 'query_loop_pagination': False, 'flash_to_mp4': False,
+                       'redirects': [], 'protected': list(protected)})
 
 
 def write(path, text):
@@ -35,6 +42,7 @@ class Regress(unittest.TestCase):
             write(os.path.join(self.static, year, 'index.html'), f'<p>{year}</p>')
             write(os.path.join(self.static, year, 'about', 'index.html'), 'about')
             write(os.path.join(self.static, year, '.archive', 'missing.txt'), '')
+            write(os.path.join(self.static, year, '.archive', 'routes.json'), routes_json(f'/{year}/'))
         old, regress.NGINX_DIR = regress.NGINX_DIR, self.nginx
         self.addCleanup(setattr, regress, 'NGINX_DIR', old)
         self.base = os.path.join(self.tmp, 'snap')
@@ -173,12 +181,11 @@ class Regress(unittest.TestCase):
         self.assertEqual(page, '<p>2015</p>')
         self.assertTrue(root.startswith(os.path.join(self.static, '2015.builds') + os.sep), root)
         # the block saved with the snapshot, switched to that folder; 2016 untouched
-        self.assertEqual(snippet, block('/2015/', root) + block('/2016/', self.static))
-        regressed = [d for d in folders if d.startswith('2015.regressed-')]
-        self.assertEqual(len(regressed), 1)
-        with open(os.path.join(self.static, regressed[0], 'index.html'), encoding='utf-8') as fh:
+        self.assertEqual(snippet, routes.with_root(block('/2015/', root), root) + block('/2016/', self.static))
+        # the folder served before stays where it is: old workers may still read it
+        self.assertEqual(folders, ['2015', '2015.builds', '2016'])
+        with open(os.path.join(self.static, '2015', 'index.html'), encoding='utf-8') as fh:
             self.assertEqual(fh.read(), 'regressed')
-        self.assertEqual(sorted(set(folders) - set(regressed)), ['2015.builds', '2016'])
         with open(os.path.join(self.tmp, 'config', 'sites'), encoding='utf-8') as fh:
             self.assertIn('\t' + os.path.join(root, '2015') + '\tlive\n', fh.read())
 
@@ -201,7 +208,7 @@ class Regress(unittest.TestCase):
             root2, page = self.served(sn.read())
         self.assertNotEqual(root, root2)
         self.assertEqual(page, '<p>2015</p>')
-        self.assertFalse(os.path.exists(root))              # the old folder went aside, and its empty parent
+        self.assertTrue(os.path.exists(restored))          # the folder served before stays
 
     @unittest.skipUnless(shutil.which('cp') and shutil.which('tee') and shutil.which('false'), 'no POSIX tools')
     def test_restore_whose_block_fails_nginx_t_changes_nothing(self):
@@ -215,13 +222,15 @@ class Regress(unittest.TestCase):
         ok, snippet, before, folders = self.restore_with('true', 'false')
         self.assertFalse(ok)
         self.assertEqual(snippet, before)
-        self.assertEqual(folders, ['2015', '2016'])
+        # nginx may have taken the new block in part, so the staged folder stays
+        self.assertEqual(folders, ['2015', '2015.builds', '2016'])
 
     @unittest.skipUnless(shutil.which('cp') and shutil.which('tee') and shutil.which('false'), 'no POSIX tools')
     def test_restore_never_serves_a_protected_page_open(self):
         self.snapshot()
         write(os.path.join(self.base, 'example.org', '2015', '.archive', 'routes.json'),
-              '{"schema_version": 1, "path": "/2015/", "protected": ["/2015/members/"]}')
+              routes_json('/2015/', ['/2015/members/']))
+        write(os.path.join(self.nginx, 'htpasswd-example.org'), 'user:x\n')
         with open(os.path.join(self.base, os.path.basename(self.snippet)), 'w', encoding='utf-8') as fh:
             fh.write(block('/2015/', self.static, '\n    location ^~ /2015/members/ { expires 1d; }')
                      + block('/2016/', self.static))
@@ -235,6 +244,49 @@ class Regress(unittest.TestCase):
         with open(self.snippet, encoding='utf-8') as fh:
             self.assertEqual(fh.read(), before)
         self.assertEqual(sorted(os.listdir(self.static)), ['2015', '2016'])
+
+    @unittest.skipUnless(shutil.which('cp') and shutil.which('tee') and shutil.which('false'), 'no POSIX tools')
+    def test_restore_puts_in_the_login_the_snapshot_needs(self):
+        """No block saved with the snapshot: the current one has no rule for a
+        page the snapshot protects (a later build made it public). The block
+        that serves the snapshot gets the login for it."""
+        self.snapshot()
+        write(os.path.join(self.base, 'example.org', '2015', '.archive', 'routes.json'),
+              routes_json('/2015/', ['/2015/members/']))
+        os.remove(os.path.join(self.base, os.path.basename(self.snippet)))
+        env = {'SUDO': '', 'NGINX_TEST': 'true', 'NGINX_RELOAD': 'true',
+               'WP_STATIC_ARCHIVE_CONFIG': os.path.join(self.tmp, 'config')}
+        with patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()), \
+                contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as e:          # no password file: refused
+                regress.restore(self.base, self.sites['2015'])
+            self.assertIn('htpasswd-example.org', str(e.exception.code))
+            self.assertEqual(sorted(os.listdir(self.static)), ['2015', '2016'])
+            write(os.path.join(self.nginx, 'htpasswd-example.org'), 'user:x\n')
+            regress.restore(self.base, self.sites['2015'])
+        with open(self.snippet, encoding='utf-8') as fh:
+            snippet = fh.read()
+        self.assertEqual([], routes.exposed(regress.saved_block(snippet, '/2015/'), ['/2015/members/']))
+        self.assertIn('    location ^~ /2015/members/ {', snippet)
+        self.assertIn('auth_basic_user_file ' + os.path.join(self.nginx, 'htpasswd-example.org'), snippet)
+
+    def test_restore_without_the_snapshots_routes_changes_nothing(self):
+        self.snapshot()
+        for text in (None, '{"schema_version": 1, "path": "/2015/", ', '{"schema_version": 7}'):
+            f = os.path.join(self.base, 'example.org', '2015', '.archive', 'routes.json')
+            if text is None:
+                os.remove(f)
+            else:
+                write(f, text)
+            with open(self.snippet, encoding='utf-8') as fh:
+                before = fh.read()
+            env = {'SUDO': '', 'NGINX_TEST': 'true', 'NGINX_RELOAD': 'true'}
+            with patch.dict(os.environ, env), self.assertRaises(SystemExit) as e:
+                regress.restore(self.base, self.sites['2015'])
+            self.assertIn("snapshot's routes", str(e.exception.code))
+            with open(self.snippet, encoding='utf-8') as fh:
+                self.assertEqual(fh.read(), before)
+            self.assertEqual(sorted(os.listdir(self.static)), ['2015', '2016'])
 
     def test_restore_without_a_snapshot_changes_nothing(self):
         with self.assertRaises(SystemExit):

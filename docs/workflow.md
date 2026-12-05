@@ -112,9 +112,15 @@ folder of its own, `<archive>.builds/<time>/2015`; the path's block is switched
 to it, hand edits kept, and the nginx reload is the switch. So no request gets
 the new files under the old block's rules: a page that the new build protects
 is never served without the login, not even for a moment. A hand-edited block
-that would serve a protected page without the login (a `location` of its own
-for it, with no `auth_basic`) is refused rather than published. The previous
-folder goes once the live check has seen the new build served.
+that could serve a protected page without the login is refused rather than
+published, naming the location: one of its own for the page without
+`auth_basic` (or with it only inside an `if`, `limit_except` or a location
+within), one without `^~`, `satisfy any`, a `root` or `alias` of its own, and
+the like. The check accepts only what it can tell is safe. The previous
+folder stays, since nginx's old workers may still read it; a later publish
+removes it once none is left. A candidate is looked at again just before it
+is published: a symbolic link, or a file the inventory would now leave out or
+hold for review (by today's fix list), refuses it.
 
 `verify 2015 --candidate` and `inventory 2015 --candidate` check a candidate
 the way they check an archive (add `--dir DIR` for one `candidate --dir` built),

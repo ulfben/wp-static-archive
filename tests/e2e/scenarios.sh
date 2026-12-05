@@ -41,6 +41,17 @@ build() {
 }
 # The live archive: the folder the last publish put it in, as the list of sites has it.
 live() { awk -F'\t' -v u="$url" '$1 == u { print $3 }' "$WP_STATIC_ARCHIVE_CONFIG/sites"; }
+# The build nginx says the archive's block serves (lib/routes.py).
+generation() { curl -fsS --max-time 5 "${url}.wp-static-archive-generation?$RANDOM" 2>/dev/null || true; }
+# Wait until no nginx worker is finishing under an older configuration.
+quiet_nginx() {
+  local i
+  for i in $(seq 50); do
+    pgrep -f 'nginx: worker process is shutting down' >/dev/null || return 0
+    sleep 0.2
+  done
+  fail 'nginx workers from an older configuration did not finish'
+}
 
 mkdir -p "$install"
 cp -a /usr/src/wordpress/. "$install/"
@@ -347,14 +358,19 @@ nginx -s reload
 previous=$(live)
 cp -a "$previous" /tmp/first-archive
 build "$out"
-# A folder of its own again; the previous one goes once the new one is live.
+# A folder of its own again. The previous one stays: nginx's old workers may
+# still read it (a later publish removes it once they are gone).
 [[ $(live) != "$previous" && $(live) == "$out".builds/*/2015 ]] || fail "the rebuild published $(live)"
-[[ ! -e $previous && ! -e $(dirname "$previous") ]] || fail "the previous archive is still in $previous"
+[[ -f $previous/index.html ]] || fail "the previous archive went from $previous while nginx may still read it"
+[[ $(generation) == "$(basename "$(dirname "$(live)")")" ]] ||
+  fail "nginx says it serves build $(generation), not $(dirname "$(live)")"
 python3 "$fixture/compare-archives.py" /tmp/first-archive "$(live)"
 awk '/^# BEGIN static-archive /,/^# END static-archive /' /tmp/hand-edited.conf > /tmp/first-block
 awk '/^# BEGIN static-archive /,/^# END static-archive /' "$snippet" > /tmp/rebuilt-block
-# The hand edit stays; only the root changes, to the new folder.
-cmp <(grep -v '^    root ' /tmp/first-block) <(grep -v '^    root ' /tmp/rebuilt-block) ||
+# The hand edit stays; only the root changes, to the new folder (and the line
+# that says which build it serves).
+cmp <(grep -v -e '^    root ' -e 'wp-static-archive-generation' /tmp/first-block) \
+    <(grep -v -e '^    root ' -e 'wp-static-archive-generation' /tmp/rebuilt-block) ||
   fail 'rebuild changed the hand-edited nginx block'
 grep -Fxq "    root $(dirname "$(live)");" /tmp/rebuilt-block || fail 'the kept block does not serve the new folder'
 [[ $(status "${url}hand-edited/") == 204 ]] || fail 'nginx did not serve the hand-edited rule'
@@ -511,14 +527,38 @@ done
 [[ $(status "${url}members/") == 401 ]] || fail 'the promoted archive does not ask for the login'
 grep -Fq 'published http://example.org/2015/ as it was built' /tmp/promote.log ||
   { cat /tmp/promote.log; fail 'deploy --candidate does not say what it published'; }
-# The candidate itself, as it was, in a folder of its own; the previous one gone.
-[[ $(live) == "$out".builds/*/2015 && $(live) != "$previous" && ! -e $previous && ! -e $out.candidate ]] ||
+# The candidate itself, as it was, in a folder of its own; the previous one stays.
+[[ $(live) == "$out".builds/*/2015 && $(live) != "$previous" && -d $previous && ! -e $out.candidate ]] ||
   fail "after the promote the archive is $(live) (was $previous)"
 grep -Fq 'Members page, new and closed.' "$(live)/members/index.html" || fail 'the promoted folder is not the candidate'
 [[ $(stat -c %a "$(live)") == 755 ]] || fail "the promoted folder is $(stat -c %a "$(live)"), not 755"
 python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r["status"] == "live", r["status"]' \
   "$(live)/.archive/report.json" || fail 'the promoted report is not marked live'
 await_page "${url}about/" 'Original page content.'
+
+echo '=== A candidate is looked at again before it is published; old builds go when nginx is done ==='
+# A copy of the live archive: the same front page, time and size (so the same
+# ETag). A file added after it was built needs a decision first.
+previous=$(live)
+cp -a "$previous" "$out.candidate"
+echo 'DROP TABLE wp_users;' > "$out.candidate/wp-content/uploads/dump.sql"
+if ./wp-static-archive deploy 2015 --candidate > /tmp/dump-promote.log 2>&1; then
+  fail 'published a candidate with a database dump added after it was built'
+fi
+grep -Fq 'need a decision now' /tmp/dump-promote.log ||
+  { cat /tmp/dump-promote.log; fail 'the added dump was refused for another reason'; }
+[[ $(live) == "$previous" ]] || fail 'a refused promote changed the live archive'
+rm "$out.candidate/wp-content/uploads/dump.sql"
+quiet_nginx
+./wp-static-archive deploy 2015 --candidate > /tmp/same-promote.log 2>&1 ||
+  { cat /tmp/same-promote.log; fail 'the identical candidate was not published'; }
+[[ $(live) != "$previous" && $(generation) == "$(basename "$(dirname "$(live)")")" ]] ||
+  fail "the live check passed, but nginx serves build $(generation), not $(dirname "$(live)")"
+# Before its reload no nginx worker served an older configuration, so the
+# builds before the previous one are gone; the previous one stays.
+builds=("$out".builds/*)
+[[ ${#builds[@]} == 2 && -d $previous ]] || fail "after the promote the builds are: ${builds[*]}"
+[[ $(status "${url}members/") == 401 ]] || fail 'the copied archive does not ask for the login'
 
 echo '=== Verify detects a missing page and missing text ==='
 verify_problem() {
@@ -599,9 +639,8 @@ failed=("$out".failed-????????-??????)
 grep -Fq 'Rebuilt page content.' "${failed[0]}/about/index.html" ||
   fail 'retained failed build lacks the rebuilt content'
 [[ $(stat -c %a "${failed[0]}") == 700 ]] || fail 'the failed build is not private'
-builds=("$out".builds/*)
-[[ ${#builds[@]} == 1 && ${builds[0]} == "$(dirname "$previous")" ]] ||
-  fail "a failed publish left build folders: ${builds[*]}"
+# nginx never served it (nginx -t failed before the reload), so it left the builds.
+! grep -rlqF 'Rebuilt page content.' "$out".builds || fail 'a failed publish left its build in the builds'
 cmp /tmp/live-snippet.conf "$snippet" || fail 'rollback did not restore the nginx snippet'
 await_page "${url}about/" 'Original page content.'
 

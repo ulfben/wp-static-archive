@@ -14,7 +14,7 @@ Snapshots and restored archives are hard links into the live archive, like the
 archive is into the install: correct only while nothing writes through a file
 in place (AGENTS.md). The tool replaces files, so this holds for its own builds.
 """
-import contextlib, difflib, glob, json, os, re, shlex, shutil, subprocess, sys, tempfile, threading, time
+import contextlib, difflib, glob, os, re, shlex, shutil, subprocess, sys, tempfile, threading, time
 
 LIB = os.path.dirname(os.path.realpath(__file__))
 BUILD = os.path.join(LIB, 'build.sh')
@@ -264,10 +264,14 @@ def restore(base, site):
     <archive name>.builds/<time><path>; the block saved with it (or the current
     one, if none was saved) is switched to that folder and passes nginx -t; and
     the reload is the switch, so the snapshot's files only ever meet the
-    snapshot's rules. If a step fails, what was done is undone: the folder and
-    block nginx serves end as they were. After the reload the folder that was
-    served is kept next to the archive (<name>.regressed-<time>), and the list
-    of sites records the restored one."""
+    snapshot's rules. The block is merged with the snapshot's routes.json like
+    a deploy's, so it has the login for every page the snapshot protects; a
+    snapshot without a readable routes.json, or a block that could serve a
+    protected page open, is refused. If a step fails, what was done is undone:
+    the folder and block nginx serves end as they were. The folder that was
+    served stays where it is (nginx's old workers may still read it; a later
+    deploy removes it once nginx is done with it), and the list of sites
+    records the restored one."""
     import routes, sites as sitelist
     n, live, path, name = site.name, site.archive, site.path, site.base
     snap = in_dir(base, site)
@@ -286,7 +290,6 @@ def restore(base, site):
     builds = f'{name}.builds'
     gen_root = os.path.join(builds, stamp)
     staged = os.path.join(gen_root, *site.sub.split('/'))
-    kept = f'{name}.regressed-{stamp}'
     sudo, nginx_test, nginx_reload = nginx_commands()
 
     def write(text):
@@ -313,15 +316,15 @@ def restore(base, site):
     if now is None:
         sys.exit(f'{n}: {snippet} has no block for {path} now; nothing changed')
     try:
-        block = routes.with_root(old_block if old_block is not None else now, gen_root)
-        protected = []
-        with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
-            with open(os.path.join(snap, '.archive', 'routes.json'), encoding='utf-8') as fh:
-                protected = json.load(fh)['protected']
-        open_ = routes.open_paths(block, protected)
-        if open_:
-            raise routes.KeptBlock("it serves a password-protected page without the archive's login: "
-                                   + '; '.join(open_))
+        r = routes.load(snap)
+    except SystemExit as e:
+        sys.exit(f'{n}: cannot restore without the snapshot\'s routes ({e.code}); nothing changed')
+    htpasswd = os.path.join(NGINX_DIR, f'htpasswd-{site.host}')
+    if r['protected'] and subprocess.run(sudo + ['test', '-s', htpasswd]).returncode != 0:
+        sys.exit(f"{n}: the snapshot protects {len(r['protected'])} pages and needs {htpasswd}, "
+                 'which does not exist; nothing changed')
+    try:
+        block = routes.merged_block(r, old_block if old_block is not None else now, htpasswd, gen_root)
     except routes.KeptBlock as e:
         sys.exit(f'{n}: the nginx block for {path} cannot serve the snapshot ({e}); nothing changed')
     if os.path.exists(gen_root):
@@ -343,19 +346,20 @@ def restore(base, site):
         give_up(f'the block for the snapshot fails nginx -t, so the current one was put back; compare '
                 f'{saved} with {snippet} by hand')
 
-    # 4. The reload is the switch. Then the folder that was served goes aside.
+    # 4. The reload is the switch. The folder that was served stays where it
+    #    is: old workers may still read it. If the reload failed, nginx may
+    #    still have taken it in part, so the staged folder stays too.
     if subprocess.run(nginx_reload).returncode != 0:
         write(current)
-        give_up('nginx did not reload, so the current block was put back')
-    moved = ''
-    if live and os.path.isdir(live) and os.path.realpath(live) != os.path.realpath(staged):
-        try:
-            os.rename(live, kept)
-            drop_empty(os.path.dirname(live))
-            moved = kept
-        except OSError as e:
-            print(f'{n}: could not move the previous folder {live} aside ({e}); it stays', file=sys.stderr)
-    sitelist.record(site.url, site.install, staged, 'live')
-    print(f'{n}: snapshot put back in {staged}' + (f'; the rebuilt copy is in {moved}' if moved else ''))
+        sys.exit(f'{n}: nginx did not reload, so the current block was put back (reload nginx by hand); '
+                 f'the snapshot stays in {staged}')
+    try:
+        sitelist.record(site.url, site.install, staged, 'live')
+    except OSError as e:
+        sys.exit(f'{n}: nginx serves the snapshot from {staged} now, but the list of sites could not be '
+                 f'updated ({e}). Record it by hand: python3 {LIB}/sites.py record {site.url} '
+                 f'{site.install} {staged} live')
+    print(f'{n}: snapshot put back in {staged}'
+          + (f'; the folder served before stays in {live}' if live and os.path.isdir(live) else ''))
     print(f'{n}: nginx block ' + (f'put back as it was in {saved}, ' if old_block is not None else 'kept, ')
           + 'serving the restored folder; nginx reloaded')

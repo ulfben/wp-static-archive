@@ -5,6 +5,7 @@ location ^~ /2015/ {
     root /var/www/example.org/static;
     index index.html;
     try_files $uri $uri/ =404;
+    location = /2015/.wp-static-archive-generation { default_type text/plain; return 200 "static"; }    # the build this block serves
 
     location ~ /\.    { deny all; }      # .archive/ holds the build logs
     location ~ \.php$ { return 404; }    # nothing executes in an archive

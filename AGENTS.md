@@ -20,7 +20,9 @@ This file adds the rules for changing the tool itself.
   list of sites records it). Publishing goes through a new folder and the
   reload (lib/build.sh `publish`), so new files never meet old rules; a folder
   swapped in under a running block serves them with the old block until the
-  reload, protected pages included.
+  reload, protected pages included. Nor remove one nginx may still read: a
+  retired build goes only when no worker is finishing under an older
+  configuration (`prune_retired`).
 - **"another wp-static-archive command is changing things on this host"**
   means someone (or a scheduled run) is building or deploying: wait for it.
   Never delete the lock file or point `WP_STATIC_ARCHIVE_LOCK` elsewhere to get

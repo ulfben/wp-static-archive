@@ -259,7 +259,7 @@ $NESTED
 fi
 
 WORK=""; BK=""; DIRTY=0; SWAPPED=0; PREV=""
-GEN=""; GEN_ROOT=""; GEN_HOME=""; PUBLISHED=""
+GEN=""; GEN_ROOT=""; GEN_HOME=""; PUBLISHED=""; RELOADED=0
 cleanup() {
   local rc=$?
   # A failure after step 3h: the new build is in $OUT and the archive that was
@@ -280,9 +280,14 @@ cleanup() {
     restore_nginx || { keep_bk=1; echo "!! restore failed: check $BK and run nginx -t by hand" >&2; }
   fi
   # A failure while publishing (step 4): nginx serves the previous archive
-  # again (above), which was never touched. The new build goes back where it
-  # came from (a promoted candidate), or next to the archive to look at.
-  if [[ -n $GEN && -e $GEN ]]; then
+  # again (above), which was never touched. A new build nginx never served
+  # goes back where it came from (a promoted candidate), or next to the
+  # archive to look at. Once the reload has run, nginx may have served it
+  # (and may still, if putting nginx back failed): it stays where it is,
+  # until a later publish finds nginx done with it.
+  if [[ -n $GEN && -e $GEN && $RELOADED -eq 1 ]]; then
+    echo "!! not published; the build stays in $GEN, since nginx may have served it" >&2
+  elif [[ -n $GEN && -e $GEN ]]; then
     local back=${GEN_HOME:-$OUT.failed-$(date +%Y%m%d-%H%M%S)}
     chmod 700 "$GEN" || true
     if mv -- "$GEN" "$back"; then
@@ -325,9 +330,12 @@ restore_nginx() {
     key=$(echo "$f" | tr / _)
     if [[ -e $BK/$key.absent ]]; then $SUDO rm -f "$f"; else write_root "$f" < "$BK/$key"; fi
   done < "$BK/files"
+  if ! $NGINX_TEST; then
+    echo "!! restored files fail nginx -t, so nginx was NOT reloaded; check by hand" >&2
+    return 1
+  fi
+  $NGINX_RELOAD || { echo "!! nginx did not reload the restored files" >&2; return 1; }
   DIRTY=0
-  if $NGINX_TEST; then $NGINX_RELOAD
-  else echo "!! restored files fail nginx -t, so nginx was NOT reloaded; check by hand" >&2; fi
 }
 apply_nginx() { $NGINX_TEST || die "nginx -t failed"; $NGINX_RELOAD; }
 block_present() { [[ -f $SNIP ]] && grep -qxF "$BEGIN" "$SNIP"; }
@@ -453,8 +461,9 @@ drop_empty() {
 }
 
 # The build in $GEN (still 0700): its block into the snippet, nginx -t, the
-# folder opened to nginx, the reload, the live check, then the previous
-# archive goes. Sets PUBLISHED.
+# folder opened to nginx, the reload, the live check. The previous archive
+# stays: nginx's old workers may still be reading it (prune_retired removes it
+# at a later publish). Sets PUBLISHED.
 publish() {
   log "publishing $URLPATH from $GEN"
   backup "$SNIP"; DIRTY=1
@@ -475,66 +484,74 @@ publish() {
   done
   $NGINX_TEST || die "nginx -t failed"
   chmod 755 "$GEN"
+  prune_retired
+  RELOADED=1
   $NGINX_RELOAD
   live_check
   DIRTY=0; PUBLISHED=$GEN; GEN=""
-  drop_previous
 }
 
-# The new build is what $URL serves, not only "an archive": the old one says
-# "Static archive of" too, and old workers may still answer for a moment after
-# the reload. nginx's ETag is the file's time and size, so the front page's
-# must be this build's index.html. (The query keeps a cache out of it; every
-# path serves its index.html whatever the query, unless it is a Query Loop
-# page.) Without an ETag (a proxy may drop it), the page must be this build's
-# index.html byte for byte, and the previous one's must differ.
+# The new build is what $URL serves: the block names its build folder at
+# $URL.wp-static-archive-generation (lib/routes.py: nginx's own answer, from
+# the configuration that took the request), and the front page answers 200.
+# The query keeps a cache out of it. Retried while nginx's old workers finish
+# after the reload.
 live_check() {
   [[ -z ${SKIP_LIVE_CHECK:-} ]] || return 0
-  log "checking that $URL serves the new build"
-  local want="" mt sz probe head etag got="" i prev_index=""
-  if [[ -f $GEN/index.html ]]; then
-    read -r mt sz < <(stat -c '%Y %s' "$GEN/index.html")
-    want=$(printf '"%x-%x"' "$mt" "$sz")
-  fi
-  [[ -n $SERVED && -f $SERVED$SUB/index.html ]] && prev_index="$SERVED$SUB/index.html"
-  probe="${URL}?wp-static-archive-check=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
-  # Retry while nginx's old workers finish after the reload.
+  local want mark code got="" i rand
+  want=$(basename -- "$GEN_ROOT")
+  log "checking that $URL serves build $want"
+  rand=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')
   for i in 1 2 3 4 5; do
     sleep 1
-    head=$(curl -sS --max-time 10 -D - -o "$BK/live.html" "$probe" 2>&1 | tr -d '\r') || head=""
-    etag=$(grep -i '^etag:' <<< "$head" | head -n1 | sed 's/^[^:]*:[[:space:]]*//; s#^W/##' || true)
-    if [[ -z $want ]]; then
-      grep -qF 'Static archive of' "$BK/live.html" 2>/dev/null && return 0
-    elif [[ -n $etag ]]; then
-      [[ $etag == "$want" ]] && return 0
-    elif cmp -s "$BK/live.html" "$GEN/index.html" && { [[ -z $prev_index ]] || ! cmp -s "$GEN/index.html" "$prev_index"; }; then
-      return 0
-    fi
-    got="$(head -n1 <<< "$head") ETag ${etag:-none}, this build's ${want:-none}"
+    mark=$(curl -fsS --max-time 10 "${URL}.wp-static-archive-generation?wp-static-archive-check=$rand$i" 2>/dev/null | head -c 64) || mark=""
+    code=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "${URL}?wp-static-archive-check=$rand$i" 2>/dev/null) || code=""
+    [[ $mark == "$want" && $code == 200 ]] && return 0
+    got="build ${mark:-unknown}, front page HTTP ${code:-none}"
   done
-  die "$URL does not serve the new build after the reload (it answers: ${got:-nothing})"
+  die "$URL does not serve build $want after the reload (it answers: $got)"
 }
 
 # The list of sites (lib/sites.py): how the other commands find this one again.
 record_site() {
-  python3 -I "$LIB/sites.py" record --config "$CONFIG_DIR" "$URL" "$(realpath -ms -- "$WP")" "$OUT" "$1" ||
-    echo "warning: could not add $SITE_NAME to the list of sites in $CONFIG_DIR/sites" >&2
+  python3 -I "$LIB/sites.py" record --config "$CONFIG_DIR" "$URL" "$(realpath -ms -- "$WP")" "$OUT" "$1" && return 0
+  echo "warning: could not add $SITE_NAME to the list of sites in $CONFIG_DIR/sites" >&2
+  return 1
+}
+# A publish isn't done until the list of sites names the new folder: the other
+# commands find the live archive there. Nothing was removed, so it can be
+# finished by hand.
+commit_site() {
+  record_site live || die "$URL serves $OUT now, but the list of sites still names the folder before it.
+       Record it by hand:
+         python3 $LIB/sites.py record --config $CONFIG_DIR $URL $(realpath -ms -- "$WP") $OUT live"
 }
 
-# Once the new build is live: the previous archive, which the old block served,
-# and an older copy at the archive's name ($OUT: an archive from before builds
-# had folders of their own, or a build-only copy). Only archives of this site,
-# by their report; anything else stays, with a note.
-drop_previous() {
-  local old
-  for old in ${SERVED:+"$SERVED$SUB"} "$OUT"; do
-    [[ -d $old && $(realpath -m -- "$old") != "$(realpath -m -- "$PUBLISHED")" ]] || continue
-    if ! python3 -I "$LIB/report.py" owner "$old" "$URL" >/dev/null; then
-      echo "note: the previous archive in $old stays (its report does not name $URL); remove it by hand" >&2
+# Builds nginx no longer serves: the folders in $OUT.builds other than the one
+# the block names now and the new one, and an archive from before builds had
+# folders of their own, at $OUT. Removed only when no nginx worker is still
+# finishing requests under an older configuration ("worker process is shutting
+# down"): then every worker runs the one that serves $SERVED, and nothing reads
+# the others. When that can't be told (no pgrep, no nginx master to be seen),
+# they stay. Only archives of this site, by their report.
+prune_retired() {
+  command -v pgrep >/dev/null && pgrep -f 'nginx: master' >/dev/null || return 0
+  if pgrep -f 'nginx: worker process is shutting down' >/dev/null; then
+    log "previous builds stay: nginx workers are still finishing under an older configuration"
+    return 0
+  fi
+  local live="" old arch
+  [[ -n $SERVED ]] && live=$(realpath -m -- "$SERVED$SUB")
+  for old in "$OUT.builds"/* "$OUT"; do
+    [[ -d $old && $old != "$GEN_ROOT" ]] || continue
+    arch=$old; [[ $old == "$OUT" ]] || arch=$old$SUB
+    [[ $(realpath -m -- "$arch") != "$live" ]] || continue
+    if ! python3 -I "$LIB/report.py" owner "$arch" "$URL" >/dev/null 2>&1; then
+      echo "note: $old stays (no archive of $URL in it by its report); remove it by hand" >&2
       continue
     fi
-    rm -rf -- "$old" && drop_empty "$old" ||
-      echo "warning: could not remove the previous archive in $old" >&2
+    log "removing $old (nginx no longer serves it)"
+    rm -rf -- "$old" || echo "warning: could not remove $old" >&2
   done
 }
 
@@ -566,8 +583,23 @@ if [[ $PROMOTE -eq 1 ]]; then
     die "not published:
 $VERDICT
        $FROM and nginx are as they were."
-  $SUDO true || die "needs sudo for nginx"
+  # The report counts what the build found; the files may have changed since.
+  # Look again, by today's fix list: no symbolic link (nginx follows one
+  # wherever it points), nothing left out as a dump or key, nothing awaiting
+  # review.
+  LINKS=$(find "$FROM" -type l | head -n 5)
+  [[ -z $LINKS ]] || die "not published: $FROM has symbolic links, which nginx would follow:
+$LINKS
+       $FROM and nginx are as they were."
   BK=$(mktemp -d)
+  INVOUT=$(python3 -I "$INVENTORY" --site "$FROM" --reports "$BK/inventory" --fixes "$FIXES_FILE" --report-only) ||
+    die "lib/inventory.py failed on $FROM (see above)"
+  eval "$(grep -E '^INV_(EXCLUDED|PENDING)=[0-9]+$' <<< "$INVOUT")"
+  (( INV_EXCLUDED + INV_PENDING == 0 )) || die "not published: $FROM has files that need a decision now:
+       $INV_EXCLUDED look like database dumps, keys or credentials, $INV_PENDING await review
+       (wp-static-archive inventory --candidate; the fix list is $FIXES_FILE).
+       $FROM and nginx are as they were."
+  $SUDO true || die "needs sudo for nginx"
   KEPT_BLOCK=""; [[ $WAS_STATIC -eq 1 ]] && KEPT_BLOCK=$(extract_block)
   prepare_publish "$FROM" || die "not published: $(cat "$BK/why")
        $FROM and nginx are as they were."
@@ -578,7 +610,7 @@ $VERDICT
   python3 -I "$LIB/report.py" status "$PUBLISHED" live ||
     echo "warning: could not mark $PUBLISHED/.archive/report.json live" >&2
   OUT=$PUBLISHED
-  record_site live
+  commit_site
   echo
   echo "published $URL as it was built, from $FROM"
   echo "  archive:              $PUBLISHED"
@@ -1303,7 +1335,7 @@ if [[ $BUILD_ONLY -eq 1 ]]; then
   [[ $SERVABLE -eq 0 ]] || new_block
   # Nothing is served from a build-only copy, so the previous one isn't needed.
   SWAPPED=0; [[ -n $PREV ]] && rm -rf "$PREV"
-  record_site built
+  record_site built || true
   exit 0
 fi
 
@@ -1313,5 +1345,5 @@ fi
 publish
 OUT=$PUBLISHED
 report live
-record_site live
+commit_site
 echo "  live:                 yes (nginx block in $SNIP)"

@@ -149,15 +149,22 @@ A published build never replaces the folder nginx serves. Each one gets a
 folder of its own, `<archive>.builds/<time>/2015`, the path's nginx block is
 switched to it, and the nginx reload is the switch: no request ever gets the
 new files under the old rules (a page that just became protected is never
-served open). The previous folder is removed once the live check has seen
-the new build served; if anything fails before that, nginx is put back and
-the live archive was never touched. The list of sites records where each
-live archive is. Give several names, or `--all` for every live site; they
+served open). The live check asks nginx which build the block serves (a
+line in the block answers at `/2015/.wp-static-archive-generation`). The
+previous folder stays, since nginx's old workers may still be reading it; a
+later publish removes the builds nginx no longer serves, once no worker is
+finishing under an older configuration (until then, and without `pgrep`,
+they stay, and you can remove them by hand). If anything fails before the
+reload, nginx and the live archive are as they were; after it, nginx is put
+back and the new build stays where it is. The list of sites records where
+each live archive is; a publish whose list can't be written fails, saying
+how to record it. Give several names, or `--all` for every live site; they
 run one after another with a log each.
 `compare --snapshot DIR` shows what a deploy changed, and `restore` puts a
 site's snapshot back, with its nginx block, the same way: into a folder of
-its own, switched by the reload (if nginx refuses the block or the reload
-fails, nothing changes). A build never replaces or writes inside another
+its own, switched by the reload, with the login for every page the snapshot
+protects (if the snapshot's `routes.json` can't be read, or nginx refuses
+the block, nothing changes). A build never replaces or writes inside another
 site's archive, and one command that changes something runs at a time on a
 host: a second is refused until the first is done.
 

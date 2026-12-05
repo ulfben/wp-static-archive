@@ -367,8 +367,8 @@ Decisions:
   under a running block. Each published build keeps a folder of its own,
   the new block names that folder, and the reload is the switch: old
   workers finish on old files with old rules, new workers start on new
-  files with new rules. The previous folder stays until the live check
-  passes, which also makes going back one deploy a reload. (This changes
+  files with new rules. The previous folder stays until no old worker is
+  left, which also makes going back one deploy a reload. (This changes
   where a live archive lives on disk; the list of sites records it.)
 - **One deploy verdict.** One function decides whether a build may be
   published, and everything asks it: the build's `report.json`, `deploy`,
@@ -460,19 +460,37 @@ Steps:
   the promote (requests in a loop across it). Three things the block from
   `routes.py block` didn't do yet, found in the review of the generator:
   - [x] A kept block gets the new build's `root`; the hand edits stay.
-  - [x] A protected path is behind the login, not just named: a kept block
-    with a hand-written literal `location` for that path (or below it) with
-    no `auth_basic`, no `return` and no login in the archive's location to
-    inherit is refused, naming the location. (Regular-expression locations
-    aren't checked: not a parser.)
-  - [x] The live check proves the new build is served: the front page's ETag
-    (time and size) must be the new build's `index.html`, fetched with a
-    query no cache has; without an ETag, the page itself, and it must differ
-    from the old one.
+  - [x] A protected path is behind the login, not just named. Not an nginx
+    parser, so the check accepts only what it can tell is safe and refuses
+    the rest, naming the location: each protected path under a `^~`
+    location with the login of its own (not only in an `if`, `limit_except`
+    or a location inside it) or an unconditional `return`/`deny all`; no
+    location for, inside or around it without one; no regular-expression
+    location turning the login off; no `satisfy any`, no `root`/`alias` in
+    a location of its own, no `try_files` naming a protected path, no
+    `rewrite ... break`.
+  - [x] The live check proves the new build is served: the block has an
+    exact location answering with its build folder's name
+    (`/2015/.wp-static-archive-generation`, nginx's own answer, from the
+    configuration that took the request), and the front page answers 200.
   (`<archive>.builds/<time>/<path>`; a deploy builds into its work folder as
-  before, then publishes like a promote. The previous folder goes after the
-  live check. `restore` publishes a snapshot the same way. The list of
-  sites records the folder; candidates stay at `<archive>.candidate`.)
+  before, then publishes like a promote. `restore` publishes a snapshot the
+  same way. The list of sites records the folder; candidates stay at
+  `<archive>.candidate`.)
+- [x] Found in the review of the promote: no build nginx may still read is
+  moved or removed. The previous build stays after a publish; a later
+  publish removes the builds nginx no longer serves, and only when no
+  worker is finishing under an older configuration. A build nginx may have
+  served (the reload ran) stays where it is if the publish fails after it.
+  Putting nginx back counts as done only once its reload succeeded.
+- [x] `restore` as strict as a promote: the snapshot's `routes.json` must be
+  readable, and the block (saved, or the current one) is merged with it, so
+  every page the snapshot protects has the login.
+- [x] The list of sites is part of the publish: if it can't be written, the
+  publish fails, saying how to record it (nothing was removed).
+- [x] A candidate is looked at again before it is published: no symbolic
+  links, and the inventory by today's fix list leaves nothing out and holds
+  nothing for review.
 - [x] The docs on hard links: a hard-linked candidate or snapshot isn't
   isolated from the install. (docs/workflow.md, README's `COPY_MODE`.)
 

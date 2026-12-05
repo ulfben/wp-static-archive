@@ -104,7 +104,8 @@ class Block(unittest.TestCase):
     def test_whole_block_unchanged(self):
         """Every kind of rule, in one whole block. tests/expected/routes/block.txt
         is what build.sh's own new_block printed before this moved here, so the
-        blocks on servers stay as they are (the date is DATE)."""
+        blocks on servers stay as they are (the date is DATE), and the line
+        saying which build the block serves."""
         run('write', '--out', self.archive / '.archive' / 'routes.json', '--path', '/2015/',
             '--plain-permalinks', '--query-loop-pages', '--flash-to-mp4',
             '--redirection', FIXTURE / 'redirection.tsv', '--moved', FIXTURE / 'moved.tsv',
@@ -171,7 +172,16 @@ class Block(unittest.TestCase):
         new = p.stdout.decode()
         changed = [(a, b) for a, b in zip(old.split('\n'), new.split('\n')) if a != b]
         self.assertEqual([('    root /var/www/example.org/static;',
-                           '    root /var/www/example.org/static/2015.builds/20261206-101500;')], changed)
+                           '    root /var/www/example.org/static/2015.builds/20261206-101500;'),
+                          ('    location = /2015/.wp-static-archive-generation { default_type text/plain; '
+                           'return 200 "static"; }    # the build this block serves',
+                           '    location = /2015/.wp-static-archive-generation { default_type text/plain; '
+                           'return 200 "20261206-101500"; }    # the build this block serves')], changed)
+        # a block from before the line: it gets one, after the root's own lines
+        older = old.replace(changed[1][0] + '\n', '')
+        p = self.kept(lambda b: older)
+        self.assertEqual(0, p.returncode, p.stderr)
+        self.assertEqual(new, p.stdout.decode())
         # a root in a location inside it is not the block's own
         inner = old.replace('    root /var/www/example.org/static;\n', '').replace(
             '    index index.html;\n', '    index index.html;\n    location /2015/x/ {\n        root /x;\n    }\n')
@@ -203,3 +213,60 @@ class Block(unittest.TestCase):
         whole = lambda b: hand('    auth_basic "All";\n    auth_basic_user_file /etc/nginx/x;\n'
                                '    location ^~ /2015/protected/y/ { expires 1d; }\n')(b)
         self.assertEqual(0, self.kept(whole).returncode)
+
+    def test_kept_block_with_a_login_only_in_part_of_a_location_is_refused(self):
+        """Not an nginx parser, so what it can't tell is safe is refused: a
+        return only under a condition, a login only in a location inside it or
+        only for some methods, a location a regular expression can take."""
+        ours = ('    location ^~ /2015/protected/ {                       # behind the archive login\n'
+                '        auth_basic "Archive";\n'
+                '        auth_basic_user_file /etc/nginx/htpasswd-example.org;\n'
+                '    }\n')
+        refused = {
+            'a conditional return': (ours, '    location ^~ /2015/protected/ {\n'
+                                           '        if ($request_method = POST) {\n            return 405;\n        }\n'
+                                           '        try_files $uri $uri/ =404;\n    }\n'),
+            'a login only inside': (ours, '    location ^~ /2015/protected/ {\n'
+                                          '        location ^~ /2015/protected/x/ {\n'
+                                          '            auth_basic "Archive";\n            auth_basic_user_file /y;\n'
+                                          '        }\n    }\n'),
+            'a login only for POST': (ours, '    location ^~ /2015/protected/ {\n'
+                                            '        limit_except GET { auth_basic "Archive"; auth_basic_user_file /y; }\n'
+                                            '    }\n'),
+            'no ^~': (ours, '    location /2015/protected/ {\n        auth_basic "Archive";\n'
+                            '        auth_basic_user_file /y;\n    }\n'),
+            'a shorter location around it': ('', '    location ^~ /2015/prot {\n        expires 1d;\n    }\n'),
+        }
+        for name, (old, new) in refused.items():
+            p = self.kept(lambda b: b.replace(ours, new) if old else b.replace(
+                '    index index.html;\n', '    index index.html;\n' + new))
+            self.assertEqual(3, p.returncode, name)
+            self.assertEqual(b'', p.stdout, name)
+            self.assertIn(b"without the archive's login", p.stderr, name)
+        for name, add in {
+            'a regular expression turning it off': '    location ~ \\.pdf$ { auth_basic off; }\n',
+            'satisfy any': '    satisfy any;\n    allow all;\n',
+            'a folder of its own': '    location ^~ /2015/open/ { alias /var/www/example.org/static/2015/protected/; }\n',
+            'try_files into it': '    location ^~ /2015/open/ { try_files /2015/protected$uri =404; }\n',
+            'rewrite ... break': '    location ^~ /2015/open/ { rewrite ^/2015/open/(.*)$ /2015/protected/$1 break; }\n',
+        }.items():
+            p = self.kept(lambda b: b.replace('    index index.html;\n', '    index index.html;\n' + add))
+            self.assertEqual(3, p.returncode, name)
+            self.assertIn(b"without the archive's login", p.stderr, name)
+        # the archive's own block, and one with ordinary hand edits: fine
+        self.assertEqual(0, self.kept(lambda b: b).returncode)
+        p = self.kept(lambda b: b.replace('    index index.html;\n', '    index index.html;\n    expires 1d;\n'
+                                          '    location ^~ /2015/old/ { return 301 /2015/; }\n'))
+        self.assertEqual(0, p.returncode, p.stderr)
+
+    def test_exposed_knows_a_protected_path_with_no_rule(self):
+        """The check, on its own: a block with no rule at all for a protected
+        path (restore falls back to the block nginx has now) is exposed."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('routes', ROUTES)
+        routes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(routes)
+        b = self.block()
+        self.assertEqual([], routes.exposed(b, ['/2015/protected/']))
+        self.assertEqual(['no ^~ location with the login for /2015/members/'],
+                         routes.exposed(b, ['/2015/protected/', '/2015/members/']))
