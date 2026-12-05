@@ -69,6 +69,15 @@ in `~/.config/wp-static-archive/`, caches in `~/.cache/wp-static-archive/`.
    case, and describe the case in a comment in general terms. Never name a
    real site, person or server in code, comments or docs; use example.org.
 
+## Scope until 1.0
+
+Read "Until 1.0" in [docs/roadmap.md](docs/roadmap.md) before proposing or
+starting work. In short: work is added only for a demonstrated defect, a
+safety issue or a blocker to an existing acceptance criterion. Anything
+else, however good, goes under "Later, only on demand" rather than into a
+PR. When the implementation or a regression run shows the plan is wrong,
+update the plan in the same PR. 1.0 doesn't require every WordPress to work.
+
 ## Rules for code changes
 
 - **Idempotent.** Running modernize or fixup twice on the same archive must
