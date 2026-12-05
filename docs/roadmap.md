@@ -24,6 +24,30 @@ The knowledge piled up in fix lists, theme CSS and modernize rules is the
 project's real value. We don't promise to support every plugin. We do make the
 next site cheap to adapt.
 
+## Until 1.0
+
+The plan below is the scope of 1.0. Until it ships, the scope only shrinks.
+
+- **New work needs a reason from this list:** a demonstrated defect (seen in
+  a build, a regression run, a test or the code, not imagined), a safety
+  issue (something private could be published, the install or the live
+  archive could be damaged, the public could see WordPress), or something
+  that blocks an acceptance criterion already in this plan ("Done when", the
+  release checklist).
+- **Everything else waits.** A desirable enhancement that serves none of
+  those goes under "Later, only on demand", however small or tempting. That
+  includes features a review suggests and ideas met while implementing.
+- **Implementation and regression results decide the details.** The plan
+  says what and why; when building it or a `compare` across the real
+  archives shows a better way, or that a planned item isn't needed, change
+  the plan to match, in the same PR as the code. No more planning rounds
+  ahead of the code.
+- **1.0 doesn't mean every WordPress.** It means the sites archived so far
+  and the e2e sites go through the whole cycle, and an install the tool
+  can't handle is refused with a clear message or handled with a fix list.
+  A quirk on a site someone is archiving is a defect; a plugin, theme or
+  layout nobody has brought is not.
+
 ## What the review got right
 
 - **Root installs are refused.** The URL check, the document-root logic and the
@@ -195,15 +219,10 @@ retiring WordPress is what the tool is for.
   a category, a tag and a comment. Built twice and compared. (Not the Theme
   Unit Test data: the e2e network has no internet access, so it would have
   to be stored in the repository along with its importer plugin.)
-- [ ] **Deploy WordPress at the domain root.** The archive's `location ^~ /`
-  clashes with the site's own `location /`, which has to go first. But
-  WordPress must still answer while the build mirrors it, and a rollback
-  must leave the site served. Likely: route `/` to WordPress with a
-  temporary token-gated route (as rebuilds already do), and treat that, not
-  the bare site config, as the rollback state.
-- [ ] **Root installs with others below them.** Exclude the other installs'
-  paths, and archives of other paths on the host, from the crawl, the file
-  copy and link repair, so their links count as links to another site.
+
+Two items moved to "Later, only on demand" under the rule above (deploying
+a root install, root installs with others below them): root builds work,
+and both are refused with a clear message today.
 
 ### Phase 3: Maintainability
 
@@ -563,6 +582,18 @@ After phase 5, no new features until this is done:
 
 ### Later, only on demand
 
+Each needs a real site that wants it, and after 1.0.
+
+- **Deploy WordPress at the domain root.** The archive's `location ^~ /`
+  clashes with the site's own `location /`, which has to go first. But
+  WordPress must still answer while the build mirrors it, and a rollback
+  must leave the site served. Likely: route `/` to WordPress with a
+  temporary token-gated route (as rebuilds already do), and treat that, not
+  the bare site config, as the rollback state. Until then, `build` prints
+  how to serve a root archive by hand.
+- **Root installs with others below them.** Exclude the other installs'
+  paths, and archives of other paths on the host, from the crawl, the file
+  copy and link repair, so their links count as links to another site.
 - Generators for other servers (Apache, Caddy, static hosts) from the routes
   file.
 - Archiving installs the tool can't reach on the filesystem (no wp-cli).
