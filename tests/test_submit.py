@@ -41,10 +41,10 @@ class Home(unittest.TestCase):
                         WP_STATIC_ARCHIVE_CONFIG=os.path.join(self.home, 'config'), PYTHONIOENCODING='utf-8')
         self.add_site('https://site.example/2010/')
 
-    def add_site(self, url):
+    def add_site(self, url, archive=os.path.join(FIX, 'static', '2010')):
         os.makedirs(os.path.join(self.home, 'config'), exist_ok=True)
         with open(os.path.join(self.home, 'config', 'sites'), 'a', encoding='utf-8') as fh:
-            fh.write(f'{url}\t/srv/wp/2010\t{os.path.join(FIX, "static", "2010")}\tlive\n')
+            fh.write(f'{url}\t/srv/wp/2010\t{archive}\tlive\n')
 
     def tearDown(self):
         shutil.rmtree(self.home, ignore_errors=True)
@@ -94,6 +94,23 @@ class Submit(Home):
         p = self.run_submit('--dry-run', 'site.example/2011')
         self.assertNotEqual(p.returncode, 0)
         self.assertIn('site.example/2011', p.stderr)
+
+    def test_archive_without_a_usable_report_is_skipped(self):
+        # No report.json, or one this version can't read: nothing says what awaits
+        # review, so nothing is submitted (a capture can't be taken back).
+        for name, report in (('none', None), ('newer', '{"tool": "wp-static-archive", "schema_version": 99}')):
+            with self.subTest(name):
+                copy = os.path.join(self.home, name, '2010')
+                shutil.copytree(os.path.join(FIX, 'static', '2010'), copy)
+                os.remove(os.path.join(copy, '.archive', 'report.json'))
+                if report:
+                    with open(os.path.join(copy, '.archive', 'report.json'), 'w', encoding='utf-8') as fh:
+                        fh.write(report)
+                self.add_site(f'https://{name}.example/2010/', copy)
+                p = self.run_submit('--dry-run', '--list', f'{name}.example/2010')
+                self.assertEqual(p.returncode, 0, p.stderr)
+                self.assertIn(f'{name}.example/2010: skipped', p.stdout)
+                self.assertNotIn(f'https://{name}.example/', p.stdout)
 
     def test_resumes_from_state(self):
         os.makedirs(os.path.dirname(self.state))

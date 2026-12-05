@@ -134,7 +134,12 @@ wp-static-archive deploy 2015                           # publish it
 `candidate` builds into `<archive>.candidate`: for the length of the mirror,
 nginx lets WordPress answer requests that carry a token only this run has,
 so the public keeps the archive, and nginx ends as it was. It needs sudo for
-that route, and `deploy` uses the same one. Give several names, or `--all`
+that route, and `deploy` uses the same one. Without the site's PHP backend
+in its nginx config there is no such route, and a rebuild is refused rather
+than give the path back to WordPress for everyone (`PUBLIC_REBUILD=1` accepts
+that). A deploy is judged before it replaces anything: if it is refused (posts
+missing, files awaiting review), the live archive stays as it was and the
+build is kept as `<archive>.candidate`. Give several names, or `--all`
 for every live site; they run one after another with a log each.
 `compare --snapshot DIR` shows what a deploy changed, and `restore` puts a
 site's snapshot back.

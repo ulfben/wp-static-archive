@@ -25,7 +25,11 @@ Reports go to --reports: missing.txt, php-links.txt, fixes.txt, sitefixes.txt,
 rotation.txt.
 The last lines on stdout are KEY=VALUE counts for the calling script.
 """
-import argparse, fnmatch, html, json, os, posixpath, re, shutil, subprocess, sys, urllib.parse, urllib.request
+import argparse, fnmatch, html, json, os, posixpath, re, shutil, subprocess, sys, urllib.parse
+
+# lib/ itself, which `python3 -I` leaves off the path: ownsite.py is next to this.
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from ownsite import open_url  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument('--site', required=True, help='archive root for this path, e.g. WORK/2011')
@@ -131,12 +135,8 @@ if a.stage == 'restore' and a.wp and os.path.isfile(helper):
             continue
         swaps.setdefault(item['url'], []).append(item)
 
-    def fetch_raw(url):
-        headers = {'User-Agent': os.environ.get('USER_AGENT', 'wp-static-archive')}
-        if os.environ.get('ARCHIVE_TOKEN'):     # WordPress answers a rebuild only with it
-            headers['X-WP-Static-Archive'] = os.environ['ARCHIVE_TOKEN']
-        req = urllib.request.Request(url, headers=headers)
-        return urllib.request.urlopen(req, timeout=60).read().decode('utf-8', 'surrogateescape')
+    def fetch_raw(url):                     # with the run's token, never sent off the host
+        return open_url(url, timeout=60).read().decode('utf-8', 'surrogateescape')
 
     written = set()
     for url, items in swaps.items():

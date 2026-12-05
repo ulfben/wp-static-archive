@@ -410,19 +410,22 @@ Decisions:
 
 Steps:
 
-- [ ] The deploy verdict as one function, out of `build.sh`'s inline
+- [x] The deploy verdict as one function, out of `build.sh`'s inline
   Python; the build's report and every publishing command use it, and it
-  refuses on a missing, unreadable or unknown-schema report.
-- [ ] Checks before the swap: the verdict is computed in the work folder,
+  refuses on a missing, unreadable or unknown-schema report. (`lib/report.py`;
+  `submit` skips an archive without a usable report, where it used to take a
+  missing one as nothing to review.)
+- [x] Checks before the swap: the verdict is computed in the work folder,
   before step 3h. An e2e scenario: a rebuild refused for a file pending
   review never serves that file, not even for a moment. (A stopgap until
   promote lands; keep the test after.)
-- [ ] Refuse a rebuild without a PHP backend, unless set explicitly. On the
-  server: which of the 18 sites would be refused.
-- [ ] The token route narrowed to GET, HEAD and the postpass POST; an e2e
+- [x] Refuse a rebuild without a PHP backend, unless set explicitly
+  (`PUBLIC_REBUILD=1`).
+- [ ] On the server: which of the 18 sites would be refused.
+- [x] The token route narrowed to GET, HEAD and the postpass POST; an e2e
   check that `wp-admin/`, `xmlrpc.php` and `wp-json/` are refused with the
   token.
-- [ ] `fixup.py` drops the token header when a redirect leaves the host.
+- [x] `fixup.py` drops the token header when a redirect leaves the host.
 - [ ] Symlinks: the file copy doesn't keep them. A link becomes a copy of
   its target only if the target is inside the install and would be copied
   under its own name (so not `wp-config.php`); any other is left out and

@@ -230,6 +230,37 @@ PY
 awk '$1 == "example.org/2015" && $NF == 0 { found=1 } END { exit !found }' /tmp/verify.log ||
   fail 'verify did not report zero problems for example.org/2015'
 
+echo '=== A refused rebuild never serves what it was refused for ==='
+# A new document awaiting review: the rebuild is refused, and at no moment while
+# it runs does nginx serve the document (the archive it would replace is live).
+printf 'draft minutes\n' > "$install/wp-content/uploads/minutes.docx"
+cp "$snippet" /tmp/before-refused.conf
+build "$out" > /tmp/refused-rebuild.log 2>&1 &
+pid=$!
+served=0; polls=0
+while kill -0 "$pid" 2>/dev/null; do
+  [[ $(status "${url}wp-content/uploads/minutes.docx") == 200 ]] && served=1
+  polls=$((polls + 1))
+  sleep 0.1
+done
+if wait "$pid"; then cat /tmp/refused-rebuild.log; fail 'deployed with a new file awaiting review'; fi
+grep -Fq 'files need a decision before this is published' /tmp/refused-rebuild.log ||
+  { cat /tmp/refused-rebuild.log; fail 'the rebuild was refused for another reason'; }
+(( polls > 10 )) || fail "the refused rebuild ended before it could be watched ($polls polls)"
+(( served == 0 )) || fail 'the document awaiting review was served during the refused rebuild'
+cmp /tmp/before-refused.conf "$snippet" || fail 'a refused rebuild left the nginx snippet changed'
+[[ ! -e $out/wp-content/uploads/minutes.docx ]] || fail 'the refused build reached the live archive'
+[[ -f $out.candidate/wp-content/uploads/minutes.docx ]] || fail 'the refused build was not kept next to the live one'
+grep -Fq "$out is as it was; this build is in $out.candidate" /tmp/refused-rebuild.log ||
+  { cat /tmp/refused-rebuild.log; fail 'the refusal does not say where the build is'; }
+python3 -c 'import json, sys; r = json.load(open(sys.argv[1]))
+assert r["status"] == "refused" and not r["deploy"]["ready"], r["status"]' \
+  "$out.candidate/.archive/report.json" || fail 'the kept build is not reported as refused'
+[[ $(status "${url}wp-content/uploads/minutes.docx") == 404 ]] || fail 'the document is served after the refusal'
+await_page "${url}about/" 'Original page content.'
+rm -f "$install/wp-content/uploads/minutes.docx"
+rm -rf "$out.candidate"
+
 echo '=== Serve redirects imported from Redirection ==='
 check_redirect() {
   local headers
@@ -275,17 +306,30 @@ token_of() { sed -n 's/.*\$http_x_wp_static_archive = "\([0-9a-f]*\)".*/\1/p' "$
 while kill -0 "$pid" 2>/dev/null; do
   grep -q 'requests with this run' "$snippet" && gated=1
   # With the token, WordPress answers: pages, and addresses that are neither a
-  # file nor end in / or .php (wp-json here; NextGEN's nggallery/page/2).
+  # file nor end in / or .php (a slash-less page here, which WordPress
+  # redirects; NextGEN's nggallery/page/2). But only what a crawl needs: not the
+  # admin, the login page, XML-RPC or the REST API, and no POST but the
+  # password form's; those get the archive, as without the token.
   token=$(token_of)
   if [[ -n $token && $routed == 0 ]]; then
-    tpage=$(curl -fsS --max-time 5 -H "X-WP-Static-Archive: $token" "${url}about/" 2>/dev/null) || tpage=
-    tjson=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' -H "X-WP-Static-Archive: $token" "${url}wp-json" 2>/dev/null) || tjson=
+    th=(-H "X-WP-Static-Archive: $token")
+    tpage=$(curl -fsS --max-time 5 "${th[@]}" "${url}about/" 2>/dev/null) || tpage=
+    tbare=$(curl -sS --max-time 5 -o /dev/null -D - "${th[@]}" "${url}about" 2>/dev/null | tr -d '\r') || tbare=
     # Right after the snippet is written nginx may not have reloaded yet, so a
     # static answer only means "not yet" (the tool retries the same way, step
     # 3a2); after the loop, routed=0 fails. Once pages come from WordPress,
-    # wp-json must too.
+    # the rest must answer as the route says.
     if [[ $(token_of) == "$token" && $tpage == *'Candidate page content.'* && $tpage != *'Static archive of'* ]]; then
-      [[ $tjson == 200 ]] || fail "with the token, ${url}wp-json answered $tjson, not WordPress"
+      grep -qi '^X-Redirect-By: WordPress' <<< "$tbare" ||
+        fail "with the token, ${url}about did not reach WordPress: $tbare"
+      for denied in wp-json wp-json/wp/v2/users 'wp-admin/' wp-login.php xmlrpc.php '?rest_route=/wp/v2/users'; do
+        tbody=$(curl -sS --max-time 5 "${th[@]}" "${url}$denied" 2>/dev/null) || tbody=
+        tcode=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "${th[@]}" "${url}$denied" 2>/dev/null) || tcode=
+        [[ $tcode != 200 || $tbody == *'Static archive of'* ]] ||
+          fail "with the token, ${url}$denied reached WordPress ($tcode)"
+      done
+      tpost=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "${th[@]}" -d 'x=1' "${url}about/" 2>/dev/null) || tpost=
+      [[ $tpost != 200 ]] || fail "with the token, a POST to ${url}about/ reached WordPress"
       routed=1
     fi
   fi
@@ -301,12 +345,16 @@ grep -Fq 'wp-static-archive compare --candidates example.org/2015 shows' /tmp/ca
 (( routed == 1 )) || fail 'never got WordPress through the temporary route'
 cmp /tmp/before-candidate.conf "$snippet" || fail 'a candidate left the nginx snippet changed'
 grep -Fq 'Candidate page content.' "$out.candidate/about/index.html" || fail 'the candidate lacks the new content'
+grep -Fq 'Protected archive text.' "$out.candidate/protected/index.html" ||
+  fail 'the candidate could not unlock the protected page through the token route'
 grep -Fq 'Original page content.' "$out/about/index.html" || fail 'a candidate changed the live archive'
 await_page "${url}about/" 'Original page content.'
 python3 - "$out.candidate/.archive/report.json" <<'PY' || fail 'report.json does not describe a candidate'
 import json, sys
 r = json.load(open(sys.argv[1]))
 assert r['status'] == 'candidate' and r['deploy']['ready'], (r['status'], r['deploy'])
+# The password form's POST still gets through the narrowed route.
+assert r['counts']['protected_in_wordpress'] == 1 and r['counts']['protected_not_unlocked'] == 0, r['counts']
 PY
 wp post update "$about" --post_content='Original page content.'
 rm -rf "$out.candidate"
@@ -333,7 +381,7 @@ sed -i 's/Original page content[.]//' "$out/about/index.html"
 verify_problem 'TEXT MISSING'
 mv /tmp/about.html "$out/about/index.html"
 
-echo '=== Stop before mirroring when WordPress routing is absent ==='
+echo '=== Refuse to make WordPress public; stop before mirroring when it is not routed ==='
 cp "$config" /tmp/live.conf
 cp "$snippet" /tmp/live-snippet.conf
 # Keep the static include, but with no PHP backend available for a rebuild.
@@ -348,7 +396,19 @@ server {
 }
 NGINX
 nginx -s reload
-if build "$out" >/tmp/probe.log 2>&1; then
+# No PHP backend to route this run's requests to: the only way to rebuild is to
+# give the path back to WordPress for everyone. Refused, before anything changes.
+if build "$out" >/tmp/nobackend.log 2>&1; then
+  fail 'a rebuild without a PHP backend was deployed'
+fi
+grep -Fq 'needs WordPress to answer for it without the public seeing it' /tmp/nobackend.log &&
+  grep -Fq 'PUBLIC_REBUILD=1' /tmp/nobackend.log ||
+  { cat /tmp/nobackend.log; fail 'the rebuild without a PHP backend was refused for another reason'; }
+! grep -Fq 'mirroring' /tmp/nobackend.log || fail 'wget started without a PHP backend'
+cmp /tmp/live-snippet.conf "$snippet" || fail 'the refused rebuild changed the nginx snippet'
+# PUBLIC_REBUILD=1 takes the block out; with WordPress not routed at all, the
+# probe stops the build before wget runs.
+if PUBLIC_REBUILD=1 build "$out" >/tmp/probe.log 2>&1; then
   fail 'build succeeded with WordPress routing absent'
 fi
 cat /tmp/probe.log
