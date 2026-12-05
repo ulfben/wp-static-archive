@@ -4,9 +4,13 @@ whether an archive may be published.
 
   report.py write ARCHIVE    lib/build.sh, with the counts and settings in the
                              environment (C_<name>=<count>, STATUS, URL, ...)
-  report.py check ARCHIVE [--url URL]
-                             exit 0 if ARCHIVE may be published; 1 if not, and
-                             why; 2 if it has no report this version can read
+  report.py check ARCHIVE [--url URL] [--install DIR]
+                             exit 0 if ARCHIVE may be published (as an archive
+                             of URL, built from DIR); 1 if not, and why; 2 if
+                             it has no report this version can read
+  report.py status ARCHIVE STATUS
+                             set the status in its report (live, when a
+                             promote publishes it); the rest stays
   report.py owner ARCHIVE URL
                              exit 0 if ARCHIVE is an archive of URL (so a build
                              of URL may replace it); 1 if not, saying whose
@@ -97,14 +101,27 @@ def pending_review(report):
     return [x.split(': allow: or remove:')[0] for x in report['deploy'].get('review') or []]
 
 
-def judge(report, url=None, allow_missing=False):
+def judge(report, url=None, allow_missing=False, install=None):
     """The verdict on a loaded report, by today's rules (not the ones it was
-    written with), and for the site at URL if given."""
+    written with), and for the site at URL, built from INSTALL, if given."""
     v = verdict(report['counts'], report.get('unused_fix_rules') or [], pending_review(report), allow_missing)
+    if install is not None and report.get('install') != install:
+        v['errors'].insert(0, f"it was built from {report.get('install')}, not {install}")
+        v['ready'] = False
     if url is not None and report.get('url') != url:
         v['errors'].insert(0, f"it is an archive of {report.get('url')}, not {url}")
         v['ready'] = False
     return v
+
+
+def set_status(archive, status):
+    r = load(archive)
+    r['status'] = status
+    path = os.path.join(archive, '.archive', 'report.json')
+    with open(path + '.new', 'w', encoding='utf-8') as fh:
+        json.dump(r, fh, indent=2, ensure_ascii=False)
+        fh.write('\n')
+    os.replace(path + '.new', path)
 
 
 def write(archive):
@@ -140,6 +157,10 @@ def main(argv=None):
     c = sub.add_parser('check')
     c.add_argument('archive')
     c.add_argument('--url', help='the site it must be an archive of')
+    c.add_argument('--install', help='the install it must be built from')
+    st = sub.add_parser('status')
+    st.add_argument('archive')
+    st.add_argument('status')
     o = sub.add_parser('owner', help='exit 0 if ARCHIVE is an archive of URL; else say whose, and exit 1')
     o.add_argument('archive')
     o.add_argument('url')
@@ -158,11 +179,14 @@ def main(argv=None):
             return 1
         return 0
     try:
+        if a.cmd == 'status':
+            set_status(a.archive, a.status)
+            return 0
         r = load(a.archive)
     except Unusable as e:
         print(e, file=sys.stderr)
         return 2
-    v = judge(r, a.url, bool(os.environ.get('ALLOW_MISSING')))
+    v = judge(r, a.url, bool(os.environ.get('ALLOW_MISSING')), a.install)
     for x in v['errors']:
         print(f'  {x}')
     if v['review']:

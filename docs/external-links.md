@@ -109,7 +109,7 @@ each archive. It writes the report and changes no page, so you can make your
 host decisions before the real rebuilds, which then take minutes.
 
 ```sh
-cp -al /srv/example.org/static/2015 /tmp/links-2015
+cp -al /srv/example.org/static/2015.builds/20261206-101500/2015 /tmp/links-2015   # the archive folder, as list shows it
 (cd /srv/example.org/public_html/2015 && wp post list --post_type=any --post_status=publish \
    --fields=post_date,post_type,url --format=csv) | tail -n +2 > /tmp/dates-2015.csv
 lib/links.py --site /tmp/links-2015 --sub /2015 --url https://example.org/2015/ \

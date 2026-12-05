@@ -93,10 +93,37 @@ nginx block stay as they are. While it mirrors, a temporary nginx route lets
 WordPress answer only requests with this run's token, so it needs sudo, but the
 public never sees WordPress. The route lets through what the crawl needs and
 nothing else: no admin, login, XML-RPC or REST API. `compare` lists what
-changed, with diffs; then deploy. A deploy that is refused (see `report.json`'s
-`deploy` verdict) never touches the live archive: the build is kept as
-`<archive>.candidate` to look at. For every live site at once, `candidate --all` and
-`compare --candidates`.
+changed, with diffs. When it looks right, publish that candidate as it is:
+
+```sh
+wp-static-archive deploy 2015 --candidate
+```
+
+That needs no WordPress: the candidate's `report.json` must be ready to deploy
+(by today's rules), for this site and built from its install, and the nginx
+block comes from its `routes.json`. A plain `deploy 2015` builds again and
+publishes the same way. A deploy that is refused (see `report.json`'s
+`deploy` verdict) never touches the live archive: a new build is kept as
+`<archive>.candidate` to look at. For every live site at once, `candidate --all`,
+`compare --candidates` and `deploy --all --candidate`.
+
+Publishing never replaces the folder nginx serves. Each published build has a
+folder of its own, `<archive>.builds/<time>/2015`; the path's block is switched
+to it, hand edits kept, and the nginx reload is the switch. So no request gets
+the new files under the old block's rules: a page that the new build protects
+is never served without the login, not even for a moment. A hand-edited block
+that could serve a protected page without the login is refused rather than
+published, naming the location: one of its own for the page without
+`auth_basic` (or with it only inside an `if`, `limit_except` or a location
+within), one without `^~`, `satisfy any`, a `root` or `alias` of its own, and
+the like. The check accepts only what it can tell is safe, but it isn't an
+nginx parser: the login rules the tool writes are enforced and the common
+conflicting hand edits are refused, while the security of other directives
+you add by hand stays yours. The previous folder stays, since nginx's old
+workers may still read it; a later publish removes it once none is left and
+nginx answers with the build its configuration names. A candidate is looked at again just before it
+is published: a symbolic link, or a file the inventory would now leave out or
+hold for review (by today's fix list), refuses it.
 
 `verify 2015 --candidate` and `inventory 2015 --candidate` check a candidate
 the way they check an archive (add `--dir DIR` for one `candidate --dir` built),
@@ -220,7 +247,7 @@ cache. Rebuild after changing a fix list, a theme CSS file or the tool:
 wp-static-archive snapshot ~/snapshots/2026-12-06    # every live site, hard-linked
 wp-static-archive candidate --all                    # or a few names
 wp-static-archive compare --candidates               # what each deploy would change
-wp-static-archive deploy 2015 2016                   # the ones that look right
+wp-static-archive deploy 2015 2016 --candidate       # publish the ones that look right
 ```
 
 After a deploy, `compare --snapshot ~/snapshots/2026-12-06` shows what it

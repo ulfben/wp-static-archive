@@ -41,8 +41,9 @@ configuration could be generated from the same file.
 --from gives it), so publishing a build needs neither WordPress nor the run
 that made it. ROOT is the block's `root`: the folder DIR is in, with the
 URL path below it. With --kept, BLOCKFILE is the block nginx has now (hand
-edits and all): it is printed as it is, with the rules it lacks added before
-its closing brace.
+edits and all): it is printed as it is, serving ROOT, with the rules it
+lacks added before its closing brace; exit 3 if it would serve a protected
+page without the login, or has no root of its own to change.
 
 The file is written to .archive/routes.json in the archive. No timestamps:
 an unchanged site gives the same file on every build.
@@ -142,7 +143,7 @@ def new_block(r, root, htpasswd, wp):
     path = r['path']
     query, redirection, extra = rules(r, htpasswd)
     extra = ''.join('\n' + e for e in extra)
-    return f'''# BEGIN static-archive {path}
+    return with_root(f'''# BEGIN static-archive {path}
 # Static archive made by wp-static-archive on {datetime.date.today():%Y-%m-%d} from {wp}.
 # Lines between BEGIN and END survive rebuilds, so hand edits here are kept.
 location ^~ {path} {{
@@ -161,19 +162,206 @@ location ^~ {path} {{
     # }}
 }}
 # END static-archive {path}
-'''
+''', root)
 
 
 def uncommented(text):
     return '\n'.join(l for l in text.split('\n') if not re.match(r'\s*#', l))
 
 
-def merged_block(r, kept, htpasswd):
-    """The kept block with the rules it lacks (basic auth for protected pages,
-    moved redirects, pagination, Flash links) added before its closing brace.
-    A rule counts as there if its first real line, without its comment, is:
-    rewording a comment never makes the same location appear twice (nginx -t
-    would fail)."""
+def code(line):
+    """A line of nginx configuration without its comment (a # outside quotes)."""
+    quote, i = None, 0
+    while i < len(line):
+        ch = line[i]
+        if ch == '\\':
+            i += 2
+            continue
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in '"\'':
+            quote = ch
+        elif ch == '#':
+            return line[:i]
+        i += 1
+    return line
+
+
+class KeptBlock(Exception):
+    """A kept block that can't be published as it is."""
+
+
+LOCATION = re.compile(r'\s*location\s+(=|\^~|~\*?)?\s*([^\s{]+)\s*\{')
+
+# Which build a block serves, for the live check: an exact location answering
+# with the build folder's name (nginx's own answer, from the configuration
+# that took the request; the archive's files are not touched). Its path is a
+# dotfile, so it is never one of the archive's pages.
+GENERATION = '.wp-static-archive-generation'
+
+
+def generation_line(path, root):
+    gen = os.path.basename(root.rstrip('/\\'))
+    return (f'    location = {path}{GENERATION} {{ default_type text/plain; return 200 "{gen}"; }}'
+            f'    # the build this block serves')
+
+
+def depths(lines):
+    """For each line (comments removed), the brace depth before it."""
+    before, depth = [], 0
+    for c in lines:
+        before.append(depth)
+        depth += c.count('{') - c.count('}')
+    return before + [depth]
+
+
+def with_root(block, root):
+    """The block with its own `root` (the first one in the archive's location,
+    not in a location inside it) naming ROOT, and the line that says which
+    build it serves naming ROOT's folder; the rest as it is."""
+    lines = block.split('\n')
+    codes = [code(l) for l in lines]
+    before = depths(codes)
+    top = next((m for i, c in enumerate(codes) if before[i] == 0 for m in [LOCATION.match(c)] if m), None)
+    if not top:
+        raise KeptBlock('it has no location of its own')
+    keep = [i for i, c in enumerate(codes) if not (before[i] == 1 and GENERATION in c and LOCATION.match(c))]
+    lines = [lines[i] for i in keep]
+    codes = [codes[i] for i in keep]
+    before = depths(codes)
+    for i, c in enumerate(codes):
+        m = re.match(r'(\s*root\s+)[^;]+;', c)
+        if m and before[i] == 1:
+            lines[i] = m.group(1) + root + ';' + lines[i][m.end():]
+            at = i + 1
+            while at < len(lines) and before[at] == 1 and re.match(r'\s*(index|try_files)\s', codes[at]):
+                at += 1
+            lines.insert(at, generation_line(top.group(2), root))
+            return '\n'.join(lines)
+    raise KeptBlock('it has no root of its own, so which folder it serves is unclear')
+
+
+def locations(block):
+    """Each location in a block, outermost first: dict with line (its first
+    line, without comments), mod (None, '=', '^~', '~', '~*'), path, own (its
+    body without the blocks inside it: what applies to it unconditionally) and
+    parent (the index of the location it is in, or None)."""
+    codes = [code(l) for l in block.split('\n')]
+    text = '\n'.join(codes)
+    offsets, at = [], 0
+    for c in codes:
+        offsets.append(at)
+        at += len(c) + 1
+    found, open_ = [], []
+    for i, c in enumerate(codes):
+        m = LOCATION.match(c)
+        if not m or m.group(2).startswith('@'):
+            continue
+        start = offsets[i] + c.index('{', m.start(2))
+        depth, j = 0, start
+        while j < len(text):
+            depth += {'{': 1, '}': -1}.get(text[j], 0)
+            if depth == 0:
+                break
+            j += 1
+        body = text[start + 1:j]
+        own = body
+        while True:
+            flat = re.sub(r'\{[^{}]*\}', ';', own)
+            if flat == own:
+                break
+            own = flat
+        while open_ and found[open_[-1]]['end'] < start:
+            open_.pop()
+        found.append({'line': c.strip(), 'mod': m.group(1), 'path': m.group(2), 'own': own,
+                      'body': body, 'end': j, 'parent': open_[-1] if open_ else None})
+        open_.append(len(found) - 1)
+    return found
+
+
+def exposed(block, protected):
+    """Why the block could serve a protected path (or a page under it) without
+    the archive's login: [] when it can't. Not an nginx parser, so it accepts
+    only what it can tell is safe and refuses the rest, naming the location:
+
+      - the archive's location is `^~ PATH`, so no other location of the site
+        (a PHP regular expression, say) takes its requests;
+      - unless the archive's location has a login of its own, each protected
+        path is under a `^~` location in it that has the login;
+      - every literal location for, inside or around a protected path has a
+        login (its own, not one in a location inside it, nor in limit_except,
+        nor turned off), or answers with an unconditional `return` or
+        `deny all`; and has ^~ or =, so no regular expression takes its
+        requests (unless the archive's location has the login, which they
+        inherit);
+      - no location turns the login off with a regular expression, no
+        `satisfy any` (an allow rule would skip the login), no location of
+        its own serves from another folder (root, alias), no try_files names
+        a protected path, and no `rewrite ... break` serves another path."""
+    if not protected:
+        return []
+    locs = locations(block)
+    if not locs or locs[0]['parent'] is not None:
+        return ['no location for the archive']
+    why = []
+    top = locs[0]
+    if top['mod'] != '^~':
+        why.append(f"{top['line']} (needs ^~, or the site's other locations can take its requests)")
+
+    def auth(k):
+        # nginx reads off, "off" and 'off' alike
+        values = [v.strip().strip('"\'') for v in re.findall(r'\bauth_basic\s+([^;]+);', locs[k]['own'])]
+        if values:
+            return values[-1] != 'off'
+        return locs[k]['parent'] is not None and auth(locs[k]['parent'])
+
+    def guarded(k):
+        return auth(k) or re.search(r'(^|[;\s])(return\s|deny\s+all\s*;)', locs[k]['own'])
+
+    def overlaps(path):
+        return any(path.startswith(p) or p.startswith(path) for p in protected)
+
+    whole = auth(0)
+    for k, l in enumerate(locs[1:], 1):
+        if l['mod'] in ('~', '~*'):
+            if re.search(r'''\bauth_basic\s+(off|"off"|'off')\s*;''', l['own']):
+                why.append(f"{l['line']} (turns the login off)")
+            continue
+        if not overlaps(l['path']):
+            continue
+        if not guarded(k):
+            why.append(f"{l['line']} (no login of its own or to inherit, and no unconditional return or deny all)")
+        elif l['mod'] is None and not whole:
+            why.append(f"{l['line']} (needs ^~, or a regular-expression location can take its requests)")
+    if not whole:
+        for p in protected:
+            if not any(l['parent'] == 0 and l['mod'] == '^~' and p.startswith(l['path']) and guarded(k)
+                       for k, l in enumerate(locs)):
+                why.append(f'no ^~ location with the login for {p}')
+    text = '\n'.join(code(l) for l in block.split('\n'))
+    if re.search(r'\bsatisfy\s+any\s*;', text):
+        why.append('satisfy any (an allow rule would skip the login)')
+    for k, l in enumerate(locs[1:], 1):
+        if re.search(r'(^|[;\s])(root|alias)\s', l['own']):
+            why.append(f"{l['line']} (serves from a folder of its own)")
+        for t in re.findall(r'\btry_files\s+([^;]+);', l['own']):
+            if any(p.rstrip('/') in arg for arg in t.split()[:-1] for p in protected):
+                why.append(f"{l['line']} (its try_files serves a protected path)")
+    if re.search(r'\brewrite\s[^;]*\sbreak\s*;', text):
+        why.append('rewrite ... break (serves another path from the same location)')
+    return why
+
+
+def merged_block(r, kept, htpasswd, root):
+    """The kept block, serving ROOT, with the rules it lacks (basic auth for
+    protected pages, moved redirects, pagination, Flash links) added before
+    its closing brace. A rule counts as there if its first real line, without
+    its comment, is: rewording a comment never makes the same location appear
+    twice (nginx -t would fail). But a protected page must be behind the login,
+    not only named: a block that could serve it open (see exposed) is refused
+    (KeptBlock), since nginx -t passes it."""
+    kept = with_root(kept, root)
     have = uncommented(kept)
     add = ''
     for rule in rules(r, htpasswd)[2]:
@@ -182,52 +370,75 @@ def merged_block(r, kept, htpasswd):
             add += rule + '\n'
     lines = kept.split('\n')
     i = max(n for n, l in enumerate(lines) if l.strip() == '}')
-    return '\n'.join(lines[:i]) + '\n' + add + '\n'.join(lines[i:])
+    merged = '\n'.join(lines[:i]) + '\n' + add + '\n'.join(lines[i:])
+    why = exposed(merged, r['protected'])
+    if why:
+        raise KeptBlock("it could serve a password-protected page without the archive's login: "
+                        + '; '.join(why) + '. Change the block by hand (the login on that location, '
+                        'or remove it), then publish again')
+    return merged
+
+
+def load(archive):
+    """An archive's routes.json, or SystemExit saying why there is no block."""
+    arch = os.path.join(archive, '.archive')
+    try:
+        with open(os.path.join(arch, 'routes.json'), encoding='utf-8') as fh:
+            r = json.load(fh)
+    except (OSError, ValueError) as e:
+        sys.exit(f'no nginx block: {arch}/routes.json cannot be read ({e})')
+    if not isinstance(r, dict) or r.get('schema_version') != 1:
+        sys.exit(f"no nginx block: {arch}/routes.json has schema_version "
+                 f"{r.get('schema_version') if isinstance(r, dict) else None!r}; this version reads 1")
+    return r
 
 
 def block(a):
-    arch = os.path.join(a.archive, '.archive')
-    try:
-        r = json.load(open(os.path.join(arch, 'routes.json'), encoding='utf-8'))
-    except (OSError, ValueError) as e:
-        sys.exit(f'no nginx block: {arch}/routes.json cannot be read ({e})')
-    if r.get('schema_version') != 1:
-        sys.exit(f"no nginx block: {arch}/routes.json has schema_version {r.get('schema_version')!r}; "
-                 'this version reads 1')
+    r = load(a.archive)
     if a.kept:
         kept = open(a.kept, encoding='utf-8', errors='surrogateescape').read()
         if not kept.endswith('\n'):
             kept += '\n'
-        out(merged_block(r, kept, a.htpasswd))
+        try:
+            out(merged_block(r, kept, a.htpasswd, a.root))
+        except KeptBlock as e:
+            print(f"the nginx block for {r['path']} can't be kept as it is: {e}", file=sys.stderr)
+            sys.exit(3)
         return
     wp = a.wp
     if not wp:
         try:
-            wp = json.load(open(os.path.join(arch, 'report.json'), encoding='utf-8'))['install']
+            wp = json.load(open(os.path.join(a.archive, '.archive', 'report.json'), encoding='utf-8'))['install']
         except (OSError, ValueError, KeyError, TypeError) as e:
-            sys.exit(f'no nginx block: {arch}/report.json does not name the install ({e})')
+            sys.exit(f'no nginx block: {a.archive}/.archive/report.json does not name the install ({e})')
     out(new_block(r, a.root, a.htpasswd, wp))
 
 
-ap = argparse.ArgumentParser()
-sub = ap.add_subparsers(dest='cmd', required=True)
-w = sub.add_parser('write')
-w.add_argument('--out', required=True)
-w.add_argument('--path', required=True, help='URL path of the archive, e.g. /2015/')
-w.add_argument('--plain-permalinks', action='store_true')
-w.add_argument('--query-loop-pages', action='store_true')
-w.add_argument('--flash-to-mp4', action='store_true')
-w.add_argument('--redirection', help='TSV: from, to, code (Redirection plugin)')
-w.add_argument('--moved', help='TSV: from, to (addresses WordPress redirected)')
-w.add_argument('--protect', nargs='*', default=[], help='paths behind basic auth')
-n = sub.add_parser('nginx')
-n.add_argument('--routes', required=True)
-n.add_argument('--htpasswd', required=True)
-b = sub.add_parser('block')
-b.add_argument('--archive', required=True, help='the archive folder (the one holding .archive/)')
-b.add_argument('--root', required=True, help="the block's root: the folder the URL path is in")
-b.add_argument('--htpasswd', required=True)
-b.add_argument('--from', dest='wp', help='the install, for the comment (default: from report.json)')
-b.add_argument('--kept', metavar='BLOCKFILE', help='the block nginx has now, to keep with the missing rules added')
-a = ap.parse_args()
-{'write': write, 'nginx': nginx, 'block': block}[a.cmd](a)
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest='cmd', required=True)
+    w = sub.add_parser('write')
+    w.add_argument('--out', required=True)
+    w.add_argument('--path', required=True, help='URL path of the archive, e.g. /2015/')
+    w.add_argument('--plain-permalinks', action='store_true')
+    w.add_argument('--query-loop-pages', action='store_true')
+    w.add_argument('--flash-to-mp4', action='store_true')
+    w.add_argument('--redirection', help='TSV: from, to, code (Redirection plugin)')
+    w.add_argument('--moved', help='TSV: from, to (addresses WordPress redirected)')
+    w.add_argument('--protect', nargs='*', default=[], help='paths behind basic auth')
+    n = sub.add_parser('nginx')
+    n.add_argument('--routes', required=True)
+    n.add_argument('--htpasswd', required=True)
+    b = sub.add_parser('block')
+    b.add_argument('--archive', required=True, help='the archive folder (the one holding .archive/)')
+    b.add_argument('--root', required=True, help="the block's root: the folder the URL path is in")
+    b.add_argument('--htpasswd', required=True)
+    b.add_argument('--from', dest='wp', help='the install, for the comment (default: from report.json)')
+    b.add_argument('--kept', metavar='BLOCKFILE',
+                   help='the block nginx has now: kept, with the root and missing rules put in')
+    a = ap.parse_args(argv)
+    {'write': write, 'nginx': nginx, 'block': block}[a.cmd](a)
+
+
+if __name__ == '__main__':
+    main()

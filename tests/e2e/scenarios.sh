@@ -6,7 +6,7 @@ cd /src
 fixture=/src/tests/e2e
 url=http://example.org/2015/
 install=/srv/www/2015
-out=/srv/archive/2015
+out=/srv/archive/2015      # the archive's name: each deploy publishes into $out.builds/<time>/2015
 config=/etc/nginx/sites-enabled/example.org
 snippet=/etc/nginx/snippets/static-archive-example.org.conf
 wp() { command wp --path="$install" "$@"; }
@@ -38,6 +38,19 @@ await_page() {
 }
 build() {
   PROTECTED_CONTENT=archive timeout --kill-after=5s 90s ./wp-static-archive deploy "$url" --install "$install" --output "$1"
+}
+# The live archive: the folder the last publish put it in, as the list of sites has it.
+live() { awk -F'\t' -v u="$url" '$1 == u { print $3 }' "$WP_STATIC_ARCHIVE_CONFIG/sites"; }
+# The build nginx says the archive's block serves (lib/routes.py).
+generation() { curl -fsS --max-time 5 "${url}.wp-static-archive-generation?$RANDOM" 2>/dev/null || true; }
+# Wait until no nginx worker is finishing under an older configuration.
+quiet_nginx() {
+  local i
+  for i in $(seq 50); do
+    pgrep -f 'nginx: worker process is shutting down' >/dev/null || return 0
+    sleep 0.2
+  done
+  fail 'nginx workers from an older configuration did not finish'
 }
 
 mkdir -p "$install"
@@ -217,16 +230,20 @@ if build "$out" > /tmp/review.log 2>&1; then fail 'deployed with a file awaiting
 grep -Fq 'files need a decision before this is published' /tmp/review.log ||
   { cat /tmp/review.log; fail 'deploy refused for another reason'; }
 [[ ! -f $snippet ]] || fail 'a refused deploy touched nginx'
+grep -Fq "this build is in $out.candidate" /tmp/review.log ||
+  { cat /tmp/review.log; fail 'a refused first deploy does not say its build is a candidate'; }
 [[ ! -e $out/wp-content/uploads/old-site.sqlite ]] || fail 'the database file was archived'
-[[ -f $out/wp-content/uploads/attendees.csv ]] || fail 'the CSV awaiting review was dropped'
-grep -Fxq 'remove: wp-content/uploads/attendees.csv' "$out/.archive/inventory.txt" ||
+[[ ! -e $out.candidate/wp-content/uploads/old-site.sqlite ]] || fail 'the database file was archived'
+[[ -f $out.candidate/wp-content/uploads/attendees.csv ]] || fail 'the CSV awaiting review was dropped'
+grep -Fxq 'remove: wp-content/uploads/attendees.csv' "$out.candidate/.archive/inventory.txt" ||
   fail 'inventory.txt does not suggest a fix-list line for the CSV'
 python3 -c 'import json, sys; r = json.load(open(sys.argv[1]))
 d = r["deploy"]
 assert r["status"] == "refused" and not d["ready"], r
 assert len(d["review"]) == 1 and d["review"][0].startswith("wp-content/uploads/attendees.csv"), d
 assert r["counts"]["files_excluded"] == 1, r["counts"]' \
-  "$out/.archive/report.json" || fail 'report.json does not hold the CSV for review'
+  "$out.candidate/.archive/report.json" || fail 'report.json does not hold the CSV for review'
+rm -rf "$out.candidate"
 mkdir -p /tmp/archive-config/fixes/example.org
 printf 'why: an attendee list, never meant to be public\nremove: wp-content/uploads/attendees.csv\n' \
   > /tmp/archive-config/fixes/example.org/2015.txt
@@ -235,25 +252,30 @@ echo '=== Go live, protect the page, and verify ==='
 build "$out" || {
   tail -n 25 /var/log/nginx/access.log
   cat /var/log/nginx/error.log
-  grep -m 1 -F 'Static archive of' "$out/index.html" || true
+  grep -m 1 -F 'Static archive of' "$(live)/index.html" || true
   fail 'initial archive build failed'
 }
 await_page "$url" 'Static archive of'
+# Published into a folder of its own, which the block names; 0755 once published.
+[[ $(live) == "$out".builds/*/2015 && ! -e $out ]] ||
+  fail "the deploy published $(live), not a folder of its own in $out.builds"
+grep -Fxq "    root $(dirname "$(live)");" "$snippet" || fail 'the block does not name the published folder'
+[[ $(stat -c %a "$(live)") == 755 ]] || fail "the published folder is $(stat -c %a "$(live)"), not 755"
 await_page "${url}about/" 'Original page content.'
 ./wp-static-archive list 2015 | grep -Eq '^example.org/2015 +live +http://example.org/2015/$' ||
   { ./wp-static-archive list; fail 'the deploy did not put the site in the list as live'; }
 python3 -c 'import json,sys; r=json.load(open(sys.argv[1])); assert r["install"]==sys.argv[2], r["install"]' \
-  "$out/.archive/report.json" "$install" || fail 'report.json does not name the install'
+  "$(live)/.archive/report.json" "$install" || fail 'report.json does not name the install'
 gallery=$(curl -fsS "${url}gallery/")
 for color in red blue; do
   [[ $gallery == *"$color.png"* ]] || fail "archived gallery lost $color.png"
-  [[ -n $(find "$out/wp-content/uploads" -name "$color.png" -print -quit) ]] ||
+  [[ -n $(find "$(live)/wp-content/uploads" -name "$color.png" -print -quit) ]] ||
     fail "archive did not retain the $color image"
 done
-grep -Fq 'Protected archive text.' "$out/protected/index.html" ||
+grep -Fq 'Protected archive text.' "$(live)/protected/index.html" ||
   fail 'archive did not keep the protected page text'
 [[ $(status "${url}protected/") == 401 ]] || fail 'archive did not require authentication'
-python3 - "$out/.archive/report.json" <<'PY' || fail 'report.json does not describe the live build'
+python3 - "$(live)/.archive/report.json" <<'PY' || fail 'report.json does not describe the live build'
 import json, sys
 r = json.load(open(sys.argv[1]))
 assert r['status'] == 'live', r['status']
@@ -264,7 +286,7 @@ assert r['counts']['protected_paths'] == 1, r['counts']
 assert 'modernize.txt' in r['reports'], r['reports']
 PY
 [[ $(status "${url}.archive/report.json") == 403 ]] || fail 'nginx served .archive/'
-python3 - "$out/.archive/routes.json" <<'PY' || fail 'routes.json does not list the protected page and redirects'
+python3 - "$(live)/.archive/routes.json" <<'PY' || fail 'routes.json does not list the protected page and redirects'
 import json, sys
 r = json.load(open(sys.argv[1]))
 assert r['schema_version'] == 1 and r['deny'] == ['dotfiles', 'php'], r
@@ -298,15 +320,15 @@ grep -Fq 'files need a decision before this is published' /tmp/refused-rebuild.l
 (( polls > 10 )) || fail "the refused rebuild ended before it could be watched ($polls polls)"
 (( served == 0 )) || fail 'the document awaiting review was served during the refused rebuild'
 cmp /tmp/before-refused.conf "$snippet" || fail 'a refused rebuild left the nginx snippet changed'
-[[ ! -e $out/wp-content/uploads/minutes.docx ]] || fail 'the refused build reached the live archive'
+[[ ! -e $(live)/wp-content/uploads/minutes.docx ]] || fail 'the refused build reached the live archive'
 [[ -f $out.candidate/wp-content/uploads/minutes.docx ]] || fail 'the refused build was not kept next to the live one'
-grep -Fq "$out is as it was; this build is in $out.candidate" /tmp/refused-rebuild.log ||
+grep -Fq "$(live) is as it was; this build is in $out.candidate" /tmp/refused-rebuild.log ||
   { cat /tmp/refused-rebuild.log; fail 'the refusal does not say where the build is'; }
 python3 -c 'import json, sys; r = json.load(open(sys.argv[1]))
 assert r["status"] == "refused" and not r["deploy"]["ready"], r["status"]' \
   "$out.candidate/.archive/report.json" || fail 'the kept build is not reported as refused'
-[[ $(stat -c %a "$out.candidate") == 700 && $(stat -c %a "$out") == 755 ]] ||
-  fail "the kept build is $(stat -c %a "$out.candidate"), the live archive $(stat -c %a "$out"); expected 700 and 755"
+[[ $(stat -c %a "$out.candidate") == 700 && $(stat -c %a "$(live)") == 755 ]] ||
+  fail "the kept build is $(stat -c %a "$out.candidate"), the live archive $(stat -c %a "$(live)"); expected 700 and 755"
 # What a deploy refused for: the same inventory, read from the kept build.
 ./wp-static-archive inventory 2015 --candidate > /tmp/inventory-candidate.log 2>&1 ||
   { cat /tmp/inventory-candidate.log; fail 'inventory --candidate failed'; }
@@ -332,12 +354,25 @@ check_redirect old-gallery/ 302 gallery/
 echo '=== Rebuild the same archive and preserve a hand-edited nginx rule ==='
 sed -i '/    index index.html;/a\    location = /2015/hand-edited/ { return 204; }' "$snippet"
 cp "$snippet" /tmp/hand-edited.conf
-cp -a "$out" /tmp/first-archive
+nginx -s reload
+previous=$(live)
+cp -a "$previous" /tmp/first-archive
 build "$out"
-python3 "$fixture/compare-archives.py" /tmp/first-archive "$out"
+# A folder of its own again. The previous one stays: nginx's old workers may
+# still read it (a later publish removes it once they are gone).
+[[ $(live) != "$previous" && $(live) == "$out".builds/*/2015 ]] || fail "the rebuild published $(live)"
+[[ -f $previous/index.html ]] || fail "the previous archive went from $previous while nginx may still read it"
+[[ $(generation) == "$(basename "$(dirname "$(live)")")" ]] ||
+  fail "nginx says it serves build $(generation), not $(dirname "$(live)")"
+python3 "$fixture/compare-archives.py" /tmp/first-archive "$(live)"
 awk '/^# BEGIN static-archive /,/^# END static-archive /' /tmp/hand-edited.conf > /tmp/first-block
 awk '/^# BEGIN static-archive /,/^# END static-archive /' "$snippet" > /tmp/rebuilt-block
-cmp /tmp/first-block /tmp/rebuilt-block || fail 'rebuild changed the hand-edited nginx block'
+# The hand edit stays; only the root changes, to the new folder (and the line
+# that says which build it serves).
+cmp <(grep -v -e '^    root ' -e 'wp-static-archive-generation' /tmp/first-block) \
+    <(grep -v -e '^    root ' -e 'wp-static-archive-generation' /tmp/rebuilt-block) ||
+  fail 'rebuild changed the hand-edited nginx block'
+grep -Fxq "    root $(dirname "$(live)");" /tmp/rebuilt-block || fail 'the kept block does not serve the new folder'
 [[ $(status "${url}hand-edited/") == 204 ]] || fail 'nginx did not serve the hand-edited rule'
 
 echo '=== Build a candidate next to the live archive ==='
@@ -404,7 +439,7 @@ cmp /tmp/before-candidate.conf "$snippet" || fail 'a candidate left the nginx sn
 grep -Fq 'Candidate page content.' "$out.candidate/about/index.html" || fail 'the candidate lacks the new content'
 grep -Fq 'Protected archive text.' "$out.candidate/protected/index.html" ||
   fail 'the candidate could not unlock the protected page through the token route'
-grep -Fq 'Original page content.' "$out/about/index.html" || fail 'a candidate changed the live archive'
+grep -Fq 'Original page content.' "$(live)/about/index.html" || fail 'a candidate changed the live archive'
 await_page "${url}about/" 'Original page content.'
 python3 - "$out.candidate/.archive/report.json" <<'PY' || fail 'report.json does not describe a candidate'
 import json, sys
@@ -435,6 +470,96 @@ grep -Fq "archive $out.candidate vs install" "$XDG_STATE_HOME/wp-static-archive/
 wp post update "$about" --post_content='Original page content.'
 rm -rf "$out.candidate"
 
+echo '=== Publish a candidate as it is; a page it protects is never served open ==='
+# Members is public in the live archive. In the candidate it has new text,
+# password-protected in WordPress, so behind the archive's login. Requests in a
+# loop across the promote never get the new text without the login: not
+# before (it isn't published), during (no block ever serves the new folder
+# with the old rules) or after.
+members=$(wp post create --post_type=page --post_status=publish --post_title='Members' \
+  --post_content='Members page, open.' --porcelain)
+build "$out" > /tmp/members.log 2>&1 || { cat /tmp/members.log; fail 'deploy with the open members page failed'; }
+await_page "${url}members/" 'Members page, open.'
+wp post update "$members" --post_content='Members page, new and closed.' \
+  --post_password="$(php -r 'echo bin2hex(random_bytes(8));')"
+if ./wp-static-archive deploy 2015 --candidate > /tmp/no-candidate.log 2>&1; then
+  fail 'deploy --candidate published without a candidate'
+fi
+grep -Fq "has no candidate in $out.candidate" /tmp/no-candidate.log ||
+  { cat /tmp/no-candidate.log; fail 'deploy --candidate without one was refused for another reason'; }
+PROTECTED_CONTENT=archive timeout --kill-after=5s 90s ./wp-static-archive candidate 2015 > /tmp/members-candidate.log 2>&1 ||
+  { cat /tmp/members-candidate.log; fail 'the members candidate failed'; }
+grep -Fq 'Members page, new and closed.' "$out.candidate/members/index.html" ||
+  fail 'the candidate did not unlock the members page'
+# A hand-written location that would serve the page open is refused: nginx -t
+# would pass it.
+cp "$snippet" /tmp/before-promote.conf
+sed -i '/    index index.html;/a\    location ^~ /2015/members/ { expires 1d; }' "$snippet"
+nginx -t -q && nginx -s reload
+cp "$snippet" /tmp/open-members.conf
+if ./wp-static-archive deploy 2015 --candidate > /tmp/open-promote.log 2>&1; then
+  fail 'published a candidate whose kept block serves its protected page open'
+fi
+grep -Fq "without the archive's login: location ^~ /2015/members/ {" /tmp/open-promote.log ||
+  { cat /tmp/open-promote.log; fail 'the open members page was refused for another reason'; }
+cmp /tmp/open-members.conf "$snippet" || fail 'a refused promote changed the snippet'
+[[ -d $out.candidate/.archive ]] || fail 'a refused promote moved the candidate'
+cp /tmp/before-promote.conf "$snippet"
+nginx -s reload
+await_page "${url}members/" 'Members page, open.'
+previous=$(live)
+./wp-static-archive deploy 2015 --candidate > /tmp/promote.log 2>&1 &
+pid=$!
+leaked=0; polls=0
+while kill -0 "$pid" 2>/dev/null; do
+  page=$(curl -sS --max-time 5 "${url}members/" 2>/dev/null) || page=
+  [[ $page == *'new and closed'* ]] && leaked=1
+  polls=$((polls + 1))
+done
+wait "$pid" || { cat /tmp/promote.log; fail 'deploy --candidate failed'; }
+# And after it, a while longer.
+for i in $(seq 20); do
+  page=$(curl -sS --max-time 5 "${url}members/" 2>/dev/null) || page=
+  [[ $page == *'new and closed'* ]] && leaked=1
+done
+(( leaked == 0 )) || fail 'the page the candidate protects was served without the login'
+(( polls > 5 )) || fail "the promote ended before it could be watched ($polls polls)"
+[[ $(status "${url}members/") == 401 ]] || fail 'the promoted archive does not ask for the login'
+grep -Fq 'published http://example.org/2015/ as it was built' /tmp/promote.log ||
+  { cat /tmp/promote.log; fail 'deploy --candidate does not say what it published'; }
+# The candidate itself, as it was, in a folder of its own; the previous one stays.
+[[ $(live) == "$out".builds/*/2015 && $(live) != "$previous" && -d $previous && ! -e $out.candidate ]] ||
+  fail "after the promote the archive is $(live) (was $previous)"
+grep -Fq 'Members page, new and closed.' "$(live)/members/index.html" || fail 'the promoted folder is not the candidate'
+[[ $(stat -c %a "$(live)") == 755 ]] || fail "the promoted folder is $(stat -c %a "$(live)"), not 755"
+python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r["status"] == "live", r["status"]' \
+  "$(live)/.archive/report.json" || fail 'the promoted report is not marked live'
+await_page "${url}about/" 'Original page content.'
+
+echo '=== A candidate is looked at again before it is published; old builds go when nginx is done ==='
+# A copy of the live archive: the same front page, time and size (so the same
+# ETag). A file added after it was built needs a decision first.
+previous=$(live)
+cp -a "$previous" "$out.candidate"
+echo 'DROP TABLE wp_users;' > "$out.candidate/wp-content/uploads/dump.sql"
+if ./wp-static-archive deploy 2015 --candidate > /tmp/dump-promote.log 2>&1; then
+  fail 'published a candidate with a database dump added after it was built'
+fi
+grep -Fq 'need a decision now' /tmp/dump-promote.log ||
+  { cat /tmp/dump-promote.log; fail 'the added dump was refused for another reason'; }
+[[ $(live) == "$previous" ]] || fail 'a refused promote changed the live archive'
+rm "$out.candidate/wp-content/uploads/dump.sql"
+quiet_nginx
+./wp-static-archive deploy 2015 --candidate > /tmp/same-promote.log 2>&1 ||
+  { cat /tmp/same-promote.log; fail 'the identical candidate was not published'; }
+[[ $(live) != "$previous" && $(generation) == "$(basename "$(dirname "$(live)")")" ]] ||
+  fail "the live check passed, but nginx serves build $(generation), not $(dirname "$(live)")"
+# Before its reload no nginx worker served an older configuration, so the
+# builds before the previous one are gone; the previous one stays.
+builds=("$out".builds/*)
+[[ ${#builds[@]} == 2 && -d $previous ]] || fail "after the promote the builds are: ${builds[*]}"
+[[ $(status "${url}members/") == 401 ]] || fail 'the copied archive does not ask for the login'
+
 echo '=== Verify detects a missing page and missing text ==='
 verify_problem() {
   local result=0
@@ -450,12 +575,12 @@ assert not r['ok'] and r['problems'] >= 1, r
 assert any(l.startswith(sys.argv[2]) for l in r['problem_lines']), r['problem_lines']
 PY
 }
-mv "$out/about/index.html" /tmp/about.html
+mv "$(live)/about/index.html" /tmp/about.html
 verify_problem 'MISSING PAGE'
-cp /tmp/about.html "$out/about/index.html"
-sed -i 's/Original page content[.]//' "$out/about/index.html"
+cp /tmp/about.html "$(live)/about/index.html"
+sed -i 's/Original page content[.]//' "$(live)/about/index.html"
 verify_problem 'TEXT MISSING'
-mv /tmp/about.html "$out/about/index.html"
+mv /tmp/about.html "$(live)/about/index.html"
 
 echo '=== Refuse to make WordPress public; stop before mirroring when it is not routed ==='
 cp "$config" /tmp/live.conf
@@ -495,27 +620,33 @@ fi
 cmp /tmp/live-snippet.conf "$snippet" || fail 'routing probe changed the nginx snippet'
 await_page "${url}about/" 'Original page content.'
 
-echo '=== Restore the previous archive after a post-swap failure ==='
+echo '=== A publish that fails leaves the live archive and nginx as they were ==='
 cp /tmp/live.conf "$config"
 nginx -s reload
 wp post update "$about" --post_content='Rebuilt page content.'
-if NGINX_TEST="$fixture/fail-after-swap.sh" SNIPPET="$snippet" OUT="$out" \
+previous=$(live)
+if NGINX_TEST="$fixture/fail-after-swap.sh" SNIPPET="$snippet" \
     build "$out" >/tmp/rollback.log 2>&1; then
   fail 'build succeeded despite the injected nginx failure'
 fi
 cat /tmp/rollback.log
-grep -Fq 'Injected nginx test failure after the swap.' /tmp/rollback.log ||
+grep -Fq 'Injected nginx test failure with the new build in the block.' /tmp/rollback.log ||
   fail 'build failed, but not at the injected nginx test'
-grep -Fq 'Original page content.' "$out/about/index.html" || fail 'previous archive was not restored'
+[[ $(live) == "$previous" ]] || fail "a failed publish changed the list of sites to $(live)"
+grep -Fq 'Original page content.' "$previous/about/index.html" || fail 'the live archive was changed'
 failed=("$out".failed-????????-??????)
 [[ ${#failed[@]} == 1 ]] || fail 'expected one retained failed build'
 grep -Fq 'Rebuilt page content.' "${failed[0]}/about/index.html" ||
   fail 'retained failed build lacks the rebuilt content'
+[[ $(stat -c %a "${failed[0]}") == 700 ]] || fail 'the failed build is not private'
+# nginx never served it (nginx -t failed before the reload), so it left the builds.
+! grep -rlqF 'Rebuilt page content.' "$out".builds || fail 'a failed publish left its build in the builds'
 cmp /tmp/live-snippet.conf "$snippet" || fail 'rollback did not restore the nginx snippet'
 await_page "${url}about/" 'Original page content.'
 
 echo '=== Bound the bare e-mail crawl on plain permalinks ==='
 wp post update "$protected" --post_status=draft
+wp post update "$members" --post_status=draft
 wp option update permalink_structure ''
 wp rewrite flush
 wp post update "$first_post" --post_content='Contact <a href="contact@example.org">the archive team</a>.'
@@ -543,11 +674,12 @@ if grep -Fq '"GET /2015/contact@example.org' /var/log/nginx/access.log; then
 fi
 # The fixture was crawled: the post with the address is in the archive, and
 # fixup.py made the address a mailto: link.
-grep -rlqF 'href="mailto:contact@example.org"' "$plain" --include='*.html' ||
+grep -rlqF 'href="mailto:contact@example.org"' "$(live)" --include='*.html' ||
   fail 'the bare e-mail fixture did not end up as a mailto: link'
 await_page "$url" 'Static archive of'
 curl -fsS --max-time 5 "${url}?page_id=5" -o /tmp/plain-about.html
-cmp "$plain/index.html@page_id=5.html" /tmp/plain-about.html ||
+[[ $(live) == "$plain".builds/*/2015 ]] || fail "the plain-permalink deploy published $(live)"
+cmp "$(live)/index.html@page_id=5.html" /tmp/plain-about.html ||
   fail 'nginx did not serve index.html@page_id=5.html for ?page_id=5'
 await_page "$url?p=$first_post" 'the archive team'
 
