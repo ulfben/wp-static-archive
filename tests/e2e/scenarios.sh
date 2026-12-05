@@ -275,9 +275,11 @@ while kill -0 "$pid" 2>/dev/null; do
   if [[ -n $token && $routed == 0 ]]; then
     tpage=$(curl -fsS --max-time 5 -H "X-WP-Static-Archive: $token" "${url}about/" 2>/dev/null) || tpage=
     tjson=$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' -H "X-WP-Static-Archive: $token" "${url}wp-json" 2>/dev/null) || tjson=
-    if [[ $(token_of) == "$token" ]]; then           # the route was there all along
-      [[ $tpage == *'Candidate page content.'* && $tpage != *'Static archive of'* ]] ||
-        fail 'with the token, the page did not come from WordPress'
+    # Right after the snippet is written nginx may not have reloaded yet, so a
+    # static answer only means "not yet" (the tool retries the same way, step
+    # 3a2); after the loop, routed=0 fails. Once pages come from WordPress,
+    # wp-json must too.
+    if [[ $(token_of) == "$token" && $tpage == *'Candidate page content.'* && $tpage != *'Static archive of'* ]]; then
       [[ $tjson == 200 ]] || fail "with the token, ${url}wp-json answered $tjson, not WordPress"
       routed=1
     fi
