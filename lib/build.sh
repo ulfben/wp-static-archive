@@ -132,7 +132,7 @@ NEEDS=(wp wget rsync curl perl python3)
 MISSING_TOOLS=()
 for t in "${NEEDS[@]}"; do command -v "$t" >/dev/null || MISSING_TOOLS+=("$t"); done
 (( ${#MISSING_TOOLS[@]} == 0 )) || die "not installed: ${MISSING_TOOLS[*]} (see Requirements in README.md)"
-[[ $PROMOTE -eq 1 ]] || command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null ||
+{ [[ $PROMOTE -eq 1 ]] || { command -v ffmpeg && command -v ffprobe; } >/dev/null; } ||
   echo "warning: ffmpeg/ffprobe not installed; Flash video, if any, stays unplayable" >&2
 
 # nginx locations and helpers.
@@ -513,6 +513,12 @@ live_check() {
     got="$(head -n1 <<< "$head") ETag ${etag:-none}, this build's ${want:-none}"
   done
   die "$URL does not serve the new build after the reload (it answers: ${got:-nothing})"
+}
+
+# The list of sites (lib/sites.py): how the other commands find this one again.
+record_site() {
+  python3 -I "$LIB/sites.py" record --config "$CONFIG_DIR" "$URL" "$(realpath -ms -- "$WP")" "$OUT" "$1" ||
+    echo "warning: could not add $SITE_NAME to the list of sites in $CONFIG_DIR/sites" >&2
 }
 
 # Once the new build is live: the previous archive, which the old block served,
@@ -1156,12 +1162,6 @@ report_json() {
   C_files_allowed=$INV_ALLOWED C_files_pending_review=$INV_PENDING C_random_order=$RANDOM_ORDER \
   C_links_copied=${INV_LINKS_COPIED:-0} C_links_left_out=${INV_LINKS_LEFT_OUT:-0} \
   python3 -I "$LIB/report.py" write "${2:-$OUT}" || die "lib/report.py could not write the report"
-}
-
-# The list of sites (lib/sites.py): how the other commands find this one again.
-record_site() {
-  python3 -I "$LIB/sites.py" record --config "$CONFIG_DIR" "$URL" "$(realpath -ms -- "$WP")" "$OUT" "$1" ||
-    echo "warning: could not add $SITE_NAME to the list of sites in $CONFIG_DIR/sites" >&2
 }
 
 report() {
