@@ -90,8 +90,11 @@ wp-static-archive compare --candidates 2015
 It goes next to the live archive (`<archive>.candidate`), whose folder and
 nginx block stay as they are. While it mirrors, a temporary nginx route lets
 WordPress answer only requests with this run's token, so it needs sudo, but the
-public never sees WordPress. `compare` lists what changed, with diffs; then
-deploy. For every live site at once, `candidate --all` and
+public never sees WordPress. The route lets through what the crawl needs and
+nothing else: no admin, login, XML-RPC or REST API. `compare` lists what
+changed, with diffs; then deploy. A deploy that is refused (see `report.json`'s
+`deploy` verdict) never touches the live archive: the build is kept as
+`<archive>.candidate` to look at. For every live site at once, `candidate --all` and
 `compare --candidates`.
 
 ### Which pages

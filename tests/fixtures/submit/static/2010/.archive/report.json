@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "tool": "wp-static-archive",
+  "version": "2026.12.05",
+  "status": "live",
+  "url": "https://site.example/2010/",
+  "install": "/srv/wp/2010",
+  "output": "/srv/static/2010",
+  "fix_list": null,
+  "copy_mode": "copy",
+  "protected_content": "archive",
+  "deploy": {"ready": true, "errors": [], "warnings": [], "review": []},
+  "counts": {"pages": 5, "unpublished": 0, "files_pending_review": 0},
+  "unpublished": [],
+  "missing": [],
+  "php_links": [],
+  "unused_fix_rules": [],
+  "reports": ["protected.txt", "report.html"]
+}

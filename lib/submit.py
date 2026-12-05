@@ -18,7 +18,8 @@ routes.json, and in the nginx block's auth_basic locations, if the site has
 one: a capture can't be taken back, so a login added to the block by hand
 counts too. An archive whose build left files awaiting
 review (report.json deploy.review, see lib/inventory.py) is not submitted at
-all: a capture can't be taken back.
+all, and neither is one without a report.json this version can read
+(lib/report.py): a capture can't be taken back.
 
 It finds the sites in the list of sites (lib/sites.py): every live one, or
 the ones named. It keeps a record in
@@ -42,6 +43,7 @@ https://archive.org/account/s3.php. They are never printed.
 import argparse, configparser, glob, html, http.client, json, os, re, sys, time
 import urllib.error, urllib.parse, urllib.request
 
+import report as reports
 import sites as sitelist
 
 ap = argparse.ArgumentParser(prog='wp-static-archive submit',
@@ -174,11 +176,13 @@ if not chosen:
     sys.exit(f'no live sites in {sitelist.list_file()}')
 work = []
 for name, host, path, root, locked in archives(chosen):
+    # The deploy verdict (lib/report.py): an archive without a report it can
+    # read is skipped, never taken as having nothing to review.
     try:
-        review = (json.load(open(os.path.join(root, '.archive', 'report.json'), encoding='utf-8'))
-                  .get('deploy') or {}).get('review') or []
-    except (OSError, ValueError):
-        review = []
+        review = reports.pending_review(reports.load(root))
+    except reports.Unusable as e:
+        print(f'{name}: skipped, {e}')
+        continue
     if review:
         print(f'{name}: skipped, {len(review)} files await review (.archive/inventory.txt)')
         continue

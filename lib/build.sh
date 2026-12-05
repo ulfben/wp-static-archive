@@ -58,6 +58,10 @@
 #   COPY_MODE     copy (default): the archive's files are its own; hardlink: files
 #                 from the install, the video cache and fix-list restores are hard
 #                 links (no extra disk, but nothing may write through them)
+#   PUBLIC_REBUILD=1  a deploy of an already-static path whose PHP backend can't
+#                 be found takes the archive's block out while it builds, so
+#                 WordPress is public there meanwhile (refused without it)
+#   ALLOW_MISSING=1   deploy even with published posts missing from the copy
 #   NGINX_DIR, SUDO, NGINX_TEST, NGINX_RELOAD, SKIP_LIVE_CHECK (tests)
 set -euo pipefail
 
@@ -305,8 +309,11 @@ EOF
 # others to the archive as before. The checks run at server level, before nginx
 # picks a location, so the archive's own rules (no .php, basic auth) never see
 # them. It lives only until step 4, the end of a candidate or a rollback.
-# (wget sends the header to wherever a broken link redirects too; the token
-# only opens this path's old WordPress, and only for the length of the build.)
+# The token opens only what the crawl needs: GET and HEAD, and the one POST it
+# makes (the password form, PROTECTED_CONTENT=archive); never wp-admin/, the
+# login page, xmlrpc.php or the REST API. (wget sends the header to wherever a
+# broken link redirects too; lib/fixup.py doesn't. The token lives only for
+# the length of the build.)
 TOKEN=""
 gated_block() {
   local v rx
@@ -322,6 +329,13 @@ if (\$http_x_wp_static_archive = "$TOKEN") { set \$$v t; }
 if (\$uri ~ "^$rx") { set \$$v "\${$v}u"; }
 if (\$uri ~ "(\\.php|/)\$") { set \$$v "\${$v}p"; }
 if (\$uri ~ "\\.php\$") { set \$${v}_script \$uri; }
+# Only what the crawl needs: no admin, login, XML-RPC or REST API, and no POST
+# but the password form's (PROTECTED_CONTENT=archive). The rest gets the archive.
+if (\$uri ~ "^$rx(wp-admin/|wp-login\\.php|xmlrpc\\.php|wp-json(/|\$))") { set \$$v "\${$v}x"; }
+if (\$args ~ "(^|&)rest_route=") { set \$$v "\${$v}x"; }
+if (\$request_method !~ "^(GET|HEAD)\$") { set \$$v "\${$v}m"; }
+if (\$request_uri = "${URLPATH}wp-login.php?action=postpass") { set \$$v "\${$v}k"; }
+if (\$$v = tupxmk) { set \$$v tup; }
 if (\$$v = tup) { return 419; }
 if (\$$v = tu) { return 418; }
 error_page 418 = @${v}_file;
@@ -379,11 +393,20 @@ WAS_STATIC=0; block_present && WAS_STATIC=1
 PHP_PASS=""
 (( ${#CONFS[@]} )) &&
   PHP_PASS=$(grep -hoE '^\s*fastcgi_pass\s+[^;]+' "${CONFS[@]}" | awk '{print $2}' | head -n1 || true)
-if [[ $CANDIDATE -eq 1 && $WAS_STATIC -eq 1 ]]; then
-  [[ -n $PHP_PASS && -n $DOCROOT ]] ||
-    die "a candidate of $URLPATH needs WordPress to answer for it without the public seeing it,
+# Rebuilding a path that is already static (a candidate, or a deploy again):
+# WordPress answers this run only, through the site's PHP backend, while the
+# public keeps the archive. Without a backend to route to, the only way is to
+# give the path back to WordPress for everyone while it builds: refused, unless
+# PUBLIC_REBUILD=1 says that is acceptable for this site (never for a candidate).
+if [[ $WAS_STATIC -eq 1 && ( $CANDIDATE -eq 1 || $BUILD_ONLY -eq 0 ) && ( -z $PHP_PASS || -z $DOCROOT ) ]]; then
+  WHAT="a deploy"; [[ $CANDIDATE -eq 1 ]] && WHAT="a candidate"
+  [[ $CANDIDATE -eq 0 && -n ${PUBLIC_REBUILD:-} ]] ||
+    die "$WHAT of $URLPATH needs WordPress to answer for it without the public seeing it,
        through the site's PHP backend (fastcgi_pass in the server block with 'root $DOCROOT;').
-       None found${DOCROOT:+ in ${CONFS[*]:-the enabled sites}}."
+       None found${DOCROOT:+ in ${CONFS[*]:-the enabled sites}}.$( [[ $CANDIDATE -eq 0 ]] && printf '%s' "
+       PUBLIC_REBUILD=1 deploys anyway, with WordPress public at $URLPATH while it builds.")"
+fi
+if [[ $CANDIDATE -eq 1 && $WAS_STATIC -eq 1 ]]; then
   [[ -n ${NGINX_TEST_SET:-} ]] || command -v nginx >/dev/null || die "not installed: nginx"
 fi
 
@@ -434,8 +457,8 @@ if [[ $WAS_STATIC -eq 1 ]]; then
     log "already static: WordPress answers $URLPATH to this run only while it is rebuilt"
     TOKEN=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
     { without_block; gated_block; } | write_root "$SNIP"
-  else
-    log "already static: taking $URLPATH out of $SNIPNAME so WordPress answers again"
+  else                                            # PUBLIC_REBUILD=1, checked above
+    log "already static: PUBLIC_REBUILD=1, so $URLPATH leaves $SNIPNAME and WordPress answers everyone while it is rebuilt"
     without_block | write_root "$SNIP"
   fi
   apply_nginx
@@ -913,85 +936,15 @@ UNPUBLISHED=$(grep -c . "$WORK/unpublished.txt" || true)
 SOFT404=$(grep -c . "$WORK/soft404.txt" 2>/dev/null || true)
 NOTFOUND=$(grep -c ' ERROR 404' "$WORK/wget.log" || true)
 
-# 3h. Move into place, keeping the previous copy until the new one is live.
-if [[ -e $OUT ]]; then PREV="$OUT.prev-$(date +%Y%m%d-%H%M%S)"; mv "$OUT" "$PREV"; SWAPPED=1; fi
-mkdir -p "$SITE/.archive"
-cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected.txt,redirects.tsv,routes.json,videos.txt,restored.txt,fixes.txt,sitefixes.txt,rotation.txt,modernize.txt,external.txt,unpublished.txt,urls.txt,random-order.txt,inventory.txt,inventory-pending.txt,inventory-excluded.txt} "$SITE/.archive/" 2>/dev/null || true
-[[ -f $FIXES_FILE ]] && cp "$FIXES_FILE" "$SITE/.archive/fix-list.txt"
-mv "$SITE" "$OUT"
-# Hard-linked files share permissions with the live install, so leave those alone.
-find "$OUT" -type d -exec chmod u=rwx,g=rx,o=rx {} +
-find "$OUT" -type f -links 1 -exec chmod u=rw,g=r,o=r {} +
-
 # The summary below, as .archive/report.json for scripts and agents: the same
-# counts under stable names, the report files they come from, and the lists a
-# build is judged by. status: built, candidate (built next to the live archive,
-# which is unchanged), refused (not deployed, see the error) or live.
-# deploy: whether --deploy would publish it. errors: it refuses; warnings: worth
-# a look first; review: decisions a person must make. Bump schema_version when a
-# field changes meaning or goes away; adding one is fine.
+# counts under stable names, the report files they come from, the lists a build
+# is judged by, and the deploy verdict (lib/report.py). status: built,
+# candidate (built next to the live archive, which is unchanged), refused (not
+# deployed, see the error) or live.
 # No timestamp: a rebuild of an unchanged site must give the same files (e2e).
+# report_json STATUS [ARCHIVE]: ARCHIVE defaults to $OUT.
 report_json() {
-  STATUS=$1 VERSION=$VERSION URL=$URL OUT=$OUT INSTALL=$(realpath -ms -- "$WP") FIXES_FILE=$FIXES_FILE ALLOW_MISSING=${ALLOW_MISSING:-} \
-  PROTECTED_CONTENT=$PROTECTED_CONTENT \
-  C_pages=$HTML C_unpublished=$UNPUBLISHED C_wget_404=$NOTFOUND C_missing=$MISSING \
-  C_php_links=$PHPLINKS C_soft_404=$SOFT404 C_offsite=$OFFSITE C_links_repaired=$FIXES \
-  C_rotation_fixed=${ROTATED:-0} C_modernized=${MODERNIZED:-0} \
-  C_external_links=${EXT_LINKS:-0} C_external_hosts=${EXT_HOSTS:-0} C_external_bad=${EXT_BAD:-0} \
-  C_external_undecided=${EXT_UNDECIDED:-0} C_external_annotated=${EXT_ANNOTATED:-0} \
-  C_external_wayback=${EXT_WAYBACK:-0} C_external_rewritten=${EXT_REWRITTEN:-0} \
-  C_external_pending=${EXT_PENDING:-0} C_query_variants_dropped=$VARIANTS C_query_loop_pages=$PAGED \
-  C_moved_redirects=$MOVED_REDIRECTS C_fix_rules=$SITE_RULES C_fix_rules_unused=$SITE_UNUSED \
-  C_redirects_kept=$REDIRECTS C_protected_paths=${#PROTECT_PATHS[@]} C_protected_in_wordpress=$PROTECTED \
-  C_protected_not_unlocked=$PROTECT_FAILED C_protected_skipped=$PROTECT_SKIPPED C_search_forms_removed=$SEARCH C_flash_videos=$VIDEOS \
-  C_flash_videos_failed=$VIDEO_FAILED C_flash_players=${FLASH:-0} C_shortcodes_restored=${RESTORED:-0} \
-  C_shortcodes_failed=${RESTORE_FAILED:-0} C_wordpress_links_left=$LEFT C_unmarked_pages=$UNMARKED \
-  C_files=$INV_FILES C_files_unreferenced=$INV_UNREFERENCED C_files_excluded=$INV_EXCLUDED \
-  C_files_allowed=$INV_ALLOWED C_files_pending_review=$INV_PENDING C_random_order=$RANDOM_ORDER \
-  python3 -I - <<'PY'
-import json, os
-e = os.environ
-arch = os.path.join(e['OUT'], '.archive')
-def lines(name):
-    p = os.path.join(arch, name)
-    return open(p, encoding='utf-8', errors='replace').read().splitlines() if os.path.isfile(p) else []
-counts = {k[2:].lower(): int(v) for k, v in e.items() if k.upper().startswith('C_') and v.isdigit()}
-c = lambda k: counts.get(k, 0)
-unused = [l.strip() for l in lines('sitefixes.txt') if 'NO MATCH' in l]
-errors, warnings = [], []
-if c('unpublished') and not e.get('ALLOW_MISSING'):
-    errors.append(f"{c('unpublished')} published posts/pages missing (unpublished.txt)")
-for key, what in (('missing', 'broken local links (missing.txt)'),
-                  ('php_links', 'links to PHP scripts (php-links.txt)'),
-                  ('wordpress_links_left', 'pages still naming wp-json, xmlrpc or feed'),
-                  ('unmarked_pages', 'pages without the archive note'),
-                  ('protected_not_unlocked', 'protected pages not unlocked (protected.txt)'),
-                  ('flash_videos_failed', 'Flash videos not converted (videos.txt)'),
-                  ('shortcodes_failed', 'lost shortcodes not restored'),
-                  ('external_undecided', 'link hosts without a decision (external.txt)'),
-                  ('random_order', 'shortcodes in random order, so rebuilds differ (random-order.txt)')):
-    if c(key):
-        warnings.append(f'{c(key)} {what}')
-if unused:
-    warnings.append(f'{len(unused)} fix rules matched nothing (sitefixes.txt)')
-if c('files_excluded'):
-    warnings.append(f"{c('files_excluded')} files left out as dumps, keys or credentials (inventory.txt)")
-review = [f'{p}: allow: or remove: in the fix list (inventory.txt)' for p in lines('inventory-pending.txt')]
-report = {
-    'schema_version': 1,
-    'tool': 'wp-static-archive', 'version': e['VERSION'], 'status': e['STATUS'],
-    'url': e['URL'], 'install': e['INSTALL'], 'output': e['OUT'], 'fix_list': e['FIXES_FILE'] if os.path.isfile(e['FIXES_FILE']) else None,
-    'copy_mode': e['COPY_MODE'], 'protected_content': e['PROTECTED_CONTENT'],
-    'deploy': {'ready': not errors and not review, 'errors': errors, 'warnings': warnings, 'review': review},
-    'counts': dict(sorted(counts.items())),
-    'unpublished': lines('unpublished.txt'), 'missing': lines('missing.txt'),
-    'php_links': lines('php-links.txt'), 'unused_fix_rules': unused,
-    'reports': sorted(f for f in os.listdir(arch) if f != 'report.json'),
-}
-with open(os.path.join(arch, 'report.json'), 'w', encoding='utf-8') as fh:
-    json.dump(report, fh, indent=2, ensure_ascii=False)
-    fh.write('\n')
-PY
+  STATUS=$1 VERSION=$VERSION URL=$URL OUTPUT=$OUT INSTALL=$(realpath -ms -- "$WP") FIXES_FILE=$FIXES_FILE ALLOW_MISSING=${ALLOW_MISSING:-}   PROTECTED_CONTENT=$PROTECTED_CONTENT   C_pages=$HTML C_unpublished=$UNPUBLISHED C_wget_404=$NOTFOUND C_missing=$MISSING   C_php_links=$PHPLINKS C_soft_404=$SOFT404 C_offsite=$OFFSITE C_links_repaired=$FIXES   C_rotation_fixed=${ROTATED:-0} C_modernized=${MODERNIZED:-0}   C_external_links=${EXT_LINKS:-0} C_external_hosts=${EXT_HOSTS:-0} C_external_bad=${EXT_BAD:-0}   C_external_undecided=${EXT_UNDECIDED:-0} C_external_annotated=${EXT_ANNOTATED:-0}   C_external_wayback=${EXT_WAYBACK:-0} C_external_rewritten=${EXT_REWRITTEN:-0}   C_external_pending=${EXT_PENDING:-0} C_query_variants_dropped=$VARIANTS C_query_loop_pages=$PAGED   C_moved_redirects=$MOVED_REDIRECTS C_fix_rules=$SITE_RULES C_fix_rules_unused=$SITE_UNUSED   C_redirects_kept=$REDIRECTS C_protected_paths=${#PROTECT_PATHS[@]} C_protected_in_wordpress=$PROTECTED   C_protected_not_unlocked=$PROTECT_FAILED C_protected_skipped=$PROTECT_SKIPPED C_search_forms_removed=$SEARCH C_flash_videos=$VIDEOS   C_flash_videos_failed=$VIDEO_FAILED C_flash_players=${FLASH:-0} C_shortcodes_restored=${RESTORED:-0}   C_shortcodes_failed=${RESTORE_FAILED:-0} C_wordpress_links_left=$LEFT C_unmarked_pages=$UNMARKED   C_files=$INV_FILES C_files_unreferenced=$INV_UNREFERENCED C_files_excluded=$INV_EXCLUDED   C_files_allowed=$INV_ALLOWED C_files_pending_review=$INV_PENDING C_random_order=$RANDOM_ORDER   python3 -I "$LIB/report.py" write "${2:-$OUT}" || die "lib/report.py could not write the report"
 }
 
 # The list of sites (lib/sites.py): how the other commands find this one again.
@@ -1035,6 +988,58 @@ report() {
   echo "  pages still naming wp-json/xmlrpc/feed: $LEFT"
   echo "  pages without the static-archive marker: $UNMARKED"
 }
+
+# A deploy refused at step 3h: the build never goes where nginx serves. It is
+# kept to look at, in $OUT if nothing is there yet (a first deploy), otherwise
+# next to it as a candidate ($OUT.candidate, which compare --candidates and a
+# later promote know), and nginx and the live archive end as they were.
+refuse() {
+  local keep=$OUT was=$OUT
+  if [[ -e $OUT ]]; then
+    keep="$OUT.candidate"
+    if [[ -e $keep && ! -d $keep/.archive && -n $(ls -A -- "$keep" 2>/dev/null) ]]; then
+      keep="$OUT.refused-$(date +%Y%m%d-%H%M%S)"          # not an archive: never replaced
+    fi
+    rm -rf -- "$keep"
+  fi
+  mv "$SITE" "$keep"
+  OUT=$keep
+  report refused
+  echo
+  [[ $keep == "$was" ]] || echo "$was is as it was; this build is in $keep" >&2
+  die "$1"
+}
+
+# 3h. The archive's reports and the verdict on publishing it, still in the work
+#     folder: a deploy that is refused never reaches $OUT, which nginx may be
+#     serving (a rebuild), so nothing it holds is public even for a moment.
+mkdir -p "$SITE/.archive"
+cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected.txt,redirects.tsv,routes.json,videos.txt,restored.txt,fixes.txt,sitefixes.txt,rotation.txt,modernize.txt,external.txt,unpublished.txt,urls.txt,random-order.txt,inventory.txt,inventory-pending.txt,inventory-excluded.txt} "$SITE/.archive/" 2>/dev/null || true
+[[ -f $FIXES_FILE ]] && cp "$FIXES_FILE" "$SITE/.archive/fix-list.txt"
+# Hard-linked files share permissions with the live install, so leave those alone.
+find "$SITE" -type d -exec chmod u=rwx,g=rx,o=rx {} +
+find "$SITE" -type f -links 1 -exec chmod u=rw,g=r,o=r {} +
+report_json built "$SITE"
+if [[ $BUILD_ONLY -eq 0 ]]; then
+  # The one verdict (lib/report.py), the same report.json and submit use.
+  VERDICT=$(python3 -I "$LIB/report.py" check "$SITE" --url "$URL" 2>&1) || refuse "not published:
+$VERDICT
+       Missing posts and pages: see .archive/unpublished.txt (ALLOW_MISSING=1 publishes anyway).
+       Files for review: allow: or remove: for each in $FIXES_FILE (.archive/inventory.txt
+       suggests the lines). Then deploy again. nginx was not changed."
+  # Password-protected pages are served behind basic auth; without the password
+  # file nginx would answer them with 500.
+  if (( ${#PROTECT_PATHS[@]} )) && ! $SUDO test -s "$NGINX_DIR/htpasswd-$HOST"; then
+    refuse "${#PROTECT_PATHS[@]} pages were password-protected in WordPress and need
+       $NGINX_DIR/htpasswd-$HOST, which does not exist. Create it once with
+         sudo htpasswd -c $NGINX_DIR/htpasswd-$HOST <user>
+       then deploy again. nginx was not changed."
+  fi
+fi
+
+# 3i. Move into place, keeping the previous copy until the new one is live.
+if [[ -e $OUT ]]; then PREV="$OUT.prev-$(date +%Y%m%d-%H%M%S)"; mv "$OUT" "$PREV"; SWAPPED=1; fi
+mv "$SITE" "$OUT"
 
 if [[ $CANDIDATE -eq 1 ]]; then
   if [[ $DIRTY -eq 1 ]]; then
@@ -1081,31 +1086,6 @@ if [[ $BUILD_ONLY -eq 1 ]]; then
   SWAPPED=0; [[ -n $PREV ]] && rm -rf "$PREV"
   record_site built
   exit 0
-fi
-
-# Do not replace a live site with a copy that lacks published content.
-if [[ $UNPUBLISHED -gt 0 && -z ${ALLOW_MISSING:-} ]]; then
-  report refused
-  die "$UNPUBLISHED published posts/pages are missing from the copy (see $OUT/.archive/unpublished.txt).
-       nginx was not changed. Check them, or rerun with ALLOW_MISSING=1 to publish anyway."
-fi
-
-# Files that need a person's decision: permissive while building, not when
-# publishing. The fix list allows or removes each (inventory.txt suggests how).
-if [[ $INV_PENDING -gt 0 ]]; then
-  report refused
-  die "$INV_PENDING files need a decision before this is published (see $OUT/.archive/inventory.txt).
-       Add allow: or remove: for each to $FIXES_FILE and rebuild. nginx was not changed."
-fi
-
-# Password-protected pages are served behind basic auth; without the password
-# file nginx would answer them with 500.
-if (( ${#PROTECT_PATHS[@]} )) && ! $SUDO test -s "$NGINX_DIR/htpasswd-$HOST"; then
-  report refused
-  die "${#PROTECT_PATHS[@]} pages were password-protected in WordPress and need
-       $NGINX_DIR/htpasswd-$HOST, which does not exist. Create it once with
-         sudo htpasswd -c $NGINX_DIR/htpasswd-$HOST <user>
-       then rerun. nginx was not changed."
 fi
 
 # ---------------------------------------------------------------- 4. serve it
