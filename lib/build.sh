@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
-# wp-static-archive: turn one WordPress install into a static HTML copy and, with
+# lib/build.sh: turn one WordPress install into a static HTML copy and, with
 # --deploy, serve it with nginx in WordPress's place.
 #
-# usage: wp-static-archive [--deploy] <site-url/> <wp-install-dir> [output-dir]
-#   e.g. wp-static-archive https://example.org/2015/ /srv/example.org/public_html/2015
+# Not run by hand: `wp-static-archive build|deploy|candidate` call it, and keep
+# the list of sites. Its flags are internal.
+#
+# usage: lib/build.sh [--deploy | --candidate] <site-url/> <wp-install-dir> [output-dir]
+#   e.g. lib/build.sh https://example.org/2015/ /srv/example.org/public_html/2015
 #   output-dir defaults to <site-dir>/static/<path>, here /srv/example.org/static/2015
 #   WordPress in a sub-path of the site (/2015/, next to its siblings) can be built
 #   and deployed. WordPress at the root of a site (https://example.org/, e.g. in
@@ -12,8 +15,8 @@
 #   block and writes .archive/routes.json, so it can be served by hand.
 #
 # Default: step 3 only, no sudo. Builds the copy, touches nothing outside the output
-# folder, and prints the nginx block instead of installing it. (--build-only, the
-# old name for this, is still accepted.) A build needs no nginx config, and its
+# folder, and prints the nginx block instead of installing it. A build needs no
+# nginx config, and its
 # output dir can be anywhere (e.g. /tmp/out); only an output dir that ends in the
 # URL path gets an nginx block printed. The output dir is replaced, so it must be
 # empty or an earlier archive (it has .archive/), and outside the install.
@@ -58,9 +61,10 @@
 #   NGINX_DIR, SUDO, NGINX_TEST, NGINX_RELOAD, SKIP_LIVE_CHECK (tests)
 set -euo pipefail
 
-# Version of this tool (everything in this repository). Bump it when the output
-# changes; every archived page names the version that built it.
-VERSION=2026.12.05.8
+# This script's folder (lib/), and the tool's version from the VERSION file next
+# to lib/ (everything in this repository): every archived page names it.
+HERE=$(dirname "$(readlink -f "$0")")
+VERSION=$(tr -d '[:space:]' < "$HERE/../VERSION")
 
 CONFIG_DIR=${WP_STATIC_ARCHIVE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/wp-static-archive}
 if [[ -f $CONFIG_DIR/config ]]; then
@@ -83,7 +87,7 @@ export USER_AGENT="wp-static-archive/$VERSION"   # also used by lib/fixup.py
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "[$(date +%H:%M:%S)] $*"; }
-usage="usage: $0 [--deploy | --candidate] <site-url/> <wp-install-dir> [output-dir]"
+usage="usage: lib/build.sh [--deploy | --candidate] <site-url/> <wp-install-dir> [output-dir] (use wp-static-archive)"
 
 # Build (the default), --deploy (build, then serve it), or --candidate: build a
 # new copy of a path that is already static next to the live one (by default
@@ -93,7 +97,6 @@ BUILD_ONLY=1; CANDIDATE=0
 while [[ ${1:-} == --* ]]; do
   case $1 in
     --deploy) BUILD_ONLY=0 ;;
-    --build-only) BUILD_ONLY=1 ;;
     --candidate) CANDIDATE=1 ;;
     *) die "unknown option $1; $usage" ;;
   esac
@@ -105,6 +108,7 @@ URL=$1; WP=${2%/}
 [[ $URL =~ ^https?://([^/]+)(/(.*/)?)$ ]] || die "site URL must end in /"
 HOST=${BASH_REMATCH[1]}; URLPATH=${BASH_REMATCH[2]}      # example.org, /2015/ (or /)
 SUB=${URLPATH%/}                                          # /2015 (or empty at the root)
+SITE=$HOST$SUB                                            # its name in the list of sites
 [[ -f $WP/wp-config.php ]] || die "no wp-config.php in $WP"
 [[ $EXTERNAL_LINKS =~ ^(keep|annotate|wayback|off)$ ]] ||
   die "EXTERNAL_LINKS must be keep, annotate, wayback or off (is: $EXTERNAL_LINKS)"
@@ -186,12 +190,11 @@ SERVABLE=1; [[ $OUT == *"$SUB" ]] || SERVABLE=0
 STATIC_ROOT=${OUT%"$SUB"}
 
 # Helpers (lib/ next to this script) and the site's fix list.
-HERE=$(dirname "$(readlink -f "$0")")
-LIB="$HERE/lib"
+LIB=$HERE
 FIXUP="$LIB/fixup.py"; MODERNIZE="$LIB/modernize.py"; HELPER="$LIB/wp-helper.php"; LINKS="$LIB/links.py"
 ROUTES="$LIB/routes.py"; INVENTORY="$LIB/inventory.py"
 for f in "$FIXUP" "$MODERNIZE" "$HELPER" "$LINKS" "$ROUTES" "$INVENTORY" "$LIB/viewer.js"; do
-  [[ -f $f ]] || die "$f not found (keep lib/ next to $0)"
+  [[ -f $f ]] || die "$f not found (keep lib/ as it is in the repository)"
 done
 if [[ -n $SUB ]]; then
   FIXES_FILE="$FIXES_DIR/$HOST/$(echo "${SUB#/}" | tr / -).txt"
@@ -205,7 +208,7 @@ fi
 # links taken for its own.
 if [[ -z $SUB ]]; then
   [[ $BUILD_ONLY -eq 1 ]] || die "deploying WordPress at the root of a site is not supported yet.
-       Build without --deploy; it prints the nginx block, and .archive/routes.json
+       Build it (wp-static-archive build); it prints the nginx block, and .archive/routes.json
        lists the redirects and protected paths, so you can serve it by hand."
   NESTED=$(find "$WP" -mindepth 2 -name wp-config.php -not -path '*/wp-content/*' -printf '  %h\n' 2>/dev/null || true)
   [[ -z $NESTED ]] || die "other WordPress installs live below $WP:
@@ -406,13 +409,13 @@ if [[ -n $PFX ]] && (cd "$WP" && wp db query "SELECT 1 FROM ${PFX}redirection_it
              --skip-column-names --skip-plugins --skip-themes 2>/dev/null || true)
 fi
 if [[ $BUILD_ONLY -eq 0 ]]; then
-  $SUDO true || die "needs sudo for the nginx step (or leave out --deploy to only build)"
+  $SUDO true || die "needs sudo for the nginx step (or use wp-static-archive build to only build)"
 elif [[ $CANDIDATE -eq 1 && $WAS_STATIC -eq 1 ]]; then
   $SUDO true || die "needs sudo to let WordPress answer this run while the candidate is built"
 elif [[ $WAS_STATIC -eq 1 ]]; then
   die "$URLPATH is served from a static archive already. Build a new copy next to it
-       with --candidate (the live archive stays as it is), or rebuild and publish it
-       with --deploy"
+       with wp-static-archive candidate $SITE (the live archive stays as it is), or
+       rebuild and publish it with wp-static-archive deploy $SITE"
 fi
 BK=$(mktemp -d)
 mkdir -p "$(dirname "$OUT")"
@@ -808,7 +811,7 @@ fi
 #      link repair, so the new files are checked too. See .archive/modernize.txt.
 log "modernizing scripts"
 MODOUT=$(python3 -I "$MODERNIZE" --site "$SITE" --sub "$SUB" --url "$URL" --reports "$WORK" \
-          --cache "$CACHE_DIR/fonts" --themes "$HERE/themes" --fixes "$FIXES_FILE") ||
+          --cache "$CACHE_DIR/fonts" --themes "$HERE/../themes" --fixes "$FIXES_FILE") ||
   die "lib/modernize.py failed (see above)"
 eval "$(grep -E '^MODERNIZED=[0-9]+$' <<< "$MODOUT")"
 
@@ -867,7 +870,7 @@ INVOUT=$(python3 -I "$INVENTORY" --site "$SITE" --reports "$WORK" --fixes "$FIXE
   die "lib/inventory.py failed (see above)"
 eval "$(grep -E '^INV_[A-Z_]+=[0-9]+$' <<< "$INVOUT")"
 (( INV_EXCLUDED )) && echo "warning: $INV_EXCLUDED files look like database dumps, keys or credentials and were left out (see .archive/inventory.txt)" >&2
-(( INV_PENDING )) && echo "warning: $INV_PENDING files need a decision before --deploy publishes this (allow: or remove: in the fix list; .archive/inventory.txt suggests the lines)" >&2
+(( INV_PENDING )) && echo "warning: $INV_PENDING files need a decision before deploy publishes this (allow: or remove: in the fix list; .archive/inventory.txt suggests the lines)" >&2
 
 # 3f. Mark every page: an HTML comment plus a generator meta tag that replaces
 #     WordPress's own. Check with: curl -s <url> | grep generator
@@ -929,7 +932,7 @@ find "$OUT" -type f -links 1 -exec chmod u=rw,g=r,o=r {} +
 # field changes meaning or goes away; adding one is fine.
 # No timestamp: a rebuild of an unchanged site must give the same files (e2e).
 report_json() {
-  STATUS=$1 VERSION=$VERSION URL=$URL OUT=$OUT FIXES_FILE=$FIXES_FILE ALLOW_MISSING=${ALLOW_MISSING:-} \
+  STATUS=$1 VERSION=$VERSION URL=$URL OUT=$OUT INSTALL=$(realpath -ms -- "$WP") FIXES_FILE=$FIXES_FILE ALLOW_MISSING=${ALLOW_MISSING:-} \
   PROTECTED_CONTENT=$PROTECTED_CONTENT \
   C_pages=$HTML C_unpublished=$UNPUBLISHED C_wget_404=$NOTFOUND C_missing=$MISSING \
   C_php_links=$PHPLINKS C_soft_404=$SOFT404 C_offsite=$OFFSITE C_links_repaired=$FIXES \
@@ -977,7 +980,7 @@ review = [f'{p}: allow: or remove: in the fix list (inventory.txt)' for p in lin
 report = {
     'schema_version': 1,
     'tool': 'wp-static-archive', 'version': e['VERSION'], 'status': e['STATUS'],
-    'url': e['URL'], 'output': e['OUT'], 'fix_list': e['FIXES_FILE'] if os.path.isfile(e['FIXES_FILE']) else None,
+    'url': e['URL'], 'install': e['INSTALL'], 'output': e['OUT'], 'fix_list': e['FIXES_FILE'] if os.path.isfile(e['FIXES_FILE']) else None,
     'copy_mode': e['COPY_MODE'], 'protected_content': e['PROTECTED_CONTENT'],
     'deploy': {'ready': not errors and not review, 'errors': errors, 'warnings': warnings, 'review': review},
     'counts': dict(sorted(counts.items())),
@@ -989,6 +992,12 @@ with open(os.path.join(arch, 'report.json'), 'w', encoding='utf-8') as fh:
     json.dump(report, fh, indent=2, ensure_ascii=False)
     fh.write('\n')
 PY
+}
+
+# The list of sites (lib/sites.py): how the other commands find this one again.
+record_site() {
+  python3 -I "$LIB/sites.py" record --config "$CONFIG_DIR" "$URL" "$(realpath -ms -- "$WP")" "$OUT" "$1" ||
+    echo "warning: could not add $SITE to the list of sites in $CONFIG_DIR/sites" >&2
 }
 
 report() {
@@ -1041,8 +1050,8 @@ if [[ $CANDIDATE -eq 1 ]]; then
     echo "candidate only: $URLPATH is not static yet, so this is a plain build; nginx untouched."
   fi
   echo "Compare it with the live archive, and check the deploy verdict in .archive/report.json."
-  echo "For every archive at once: tests/regress/regress candidates DIR, then"
-  echo "tests/regress/regress compare --candidates DIR. Publishing is a rebuild with --deploy."
+  echo "wp-static-archive compare --candidates $SITE shows what a deploy would change;"
+  echo "wp-static-archive deploy $SITE publishes a new build."
   exit 0
 fi
 
@@ -1055,10 +1064,10 @@ if [[ $BUILD_ONLY -eq 1 ]]; then
     echo "nginx block to print; .archive/routes.json says what a server must do to"
     echo "serve it at $URLPATH. Build into a folder ending in $SUB for an nginx block."
   elif [[ -n $SUB ]]; then
-    echo "built only: nginx untouched. To serve it, run again with --deploy,"
+    echo "built only: nginx untouched. To serve it: wp-static-archive deploy $SITE,"
     echo "or add this to $SNIP and include that snippet in: $SERVERS"
   else
-    echo "built only: nginx untouched. --deploy does not handle a root install yet."
+    echo "built only: nginx untouched. deploy does not handle a root install yet."
     echo "To serve it, replace the site's own 'location / { ... }' in $SERVERS"
     echo "with this block (nginx refuses both at once). The WordPress install stays"
     echo "as it is, so putting the old location back undoes it."
@@ -1070,6 +1079,7 @@ if [[ $BUILD_ONLY -eq 1 ]]; then
   [[ $SERVABLE -eq 0 ]] || new_block
   # Nothing is served from a build-only copy, so the previous one isn't needed.
   SWAPPED=0; [[ -n $PREV ]] && rm -rf "$PREV"
+  record_site built
   exit 0
 fi
 
@@ -1139,4 +1149,5 @@ fi
 DIRTY=0; SWAPPED=0
 [[ -n $PREV ]] && rm -rf "$PREV"
 report live
+record_site live
 echo "  live:                 yes (nginx block in $SNIP)"
