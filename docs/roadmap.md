@@ -233,11 +233,12 @@ Steps (PR A unless noted):
   the new commands); README, workflow.md, AGENTS.md and CONTRIBUTING.md
   rewritten around the two kinds of command: first contact (`build URL
   --install`) and sites the tool knows (everything else).
-- [ ] On the server after merge: `import-nginx`, check `list` shows every
-  archive, then a candidate run and a deploy with the new commands. (Done
-  but the deploy: import, list, and a candidate and compare of 2018.)
+- [x] On the server after merge: `import-nginx` found all 18 archives;
+  `list`, a candidate and compare of one site (no changes), and a deploy of
+  it with the new commands.
 - [x] PR B: `wp-static-archive-verify` and `wp-static-archive-submit` become
-  `verify` and `submit`, finding sites through the same list.
+  `verify` and `submit`, finding sites through the same list. `verify` over
+  all 18 sites: 0 problems.
 
 Done when: one executable, every server task from `help`, nothing under
 `tests/` that a person runs to operate a server, and nginx read only by the
@@ -247,11 +248,66 @@ can't be taken back, so it stays on the safe side.
 
 ### Phase 5: Browser checks
 
-- [ ] **`wp-static-archive-check`**, optional, using Playwright. Per page:
-  console errors, failed requests, requests to other hosts, missing images,
-  desktop and mobile screenshots. Optionally compare with the live
-  WordPress site before the first deploy. This turns the manual browser pass
-  from finding defects into reviewing a list of them.
+**Why.** `verify` proves the content survived: pages, text, comments, files.
+It can't see what a browser sees. The defects that took the most time on the
+first 18 sites were all visual or behavioural: a sidebar that rendered blank,
+a gallery that lost its centring, a slider that stopped advancing, a map that
+was a blank box because the browser blocked an http frame, a script error
+after jQuery was dropped. Today they are found by a person (or an agent)
+opening pages one by one, at two widths, with the console open. That is the
+slowest and least repeatable step of archiving a site.
+
+**Where this ends.** One more command:
+
+```
+wp-static-archive check [SITE...] [--pages N] [--against live|wordpress|DIR]
+```
+
+For a sample of each site's pages, in a real browser at a desktop and a
+phone width: console errors, failed requests, requests to other hosts,
+images that didn't load, mixed content, and a screenshot. With `--against`,
+the same pages from a second source side by side, and what differs in
+layout (the position and size of images, headings, links and paragraphs).
+The manual browser pass becomes a review of a list of findings and a folder
+of screenshot pairs.
+
+Decisions:
+
+- **The one command with a dependency.** The tool is standard library only,
+  and stays so: the build and every other command never import or need a
+  browser. `check` uses Playwright (Python) with its Chromium, and says how
+  to install them when they're missing. A server without them can run
+  `check` from another machine against the public URLs.
+- **Read-only.** It loads pages over HTTP, like a visitor; it writes only
+  its own reports, under `~/.local/state/wp-static-archive/check/`
+  (`<host>_<path>.json` and `.txt`, the screenshots in a folder next to them).
+- **Which pages.** By default a sample, the same rules docs/workflow.md
+  gives a person: the front page, one of each template (post, page,
+  category, tag, archive), the pages a build report names (fixes, modernize
+  changes, protected), and a few at random. `--pages all` for every page.
+- **What to compare against.** `live` (default): the archive as served.
+  `wordpress`: before the first deploy, the same pages from WordPress (the
+  only time it still answers the public). `DIR`: a candidate or snapshot
+  folder, served locally for the run, to see what a deploy would change
+  visually, next to `compare`'s file diff.
+- **No pass/fail on looks.** Errors, failed and outside requests and broken
+  images count as problems (exit 1, like `verify`); layout differences are
+  listed for a person to judge, since some are the point (a dead countdown
+  removed, a widget turned into a link).
+
+Steps:
+
+- [ ] `lib/check.py`: one site, one page, both widths: console, requests,
+  images, screenshot; the JSON and text report.
+- [ ] Page sampling from the archive and its reports.
+- [ ] `--against`: the second source, and the layout comparison.
+- [ ] `check` in the CLI and `help`; docs/workflow.md's "Look at the pages"
+  uses it; a test on a fixture archive, skipped where Playwright isn't
+  installed.
+
+Done when: `check` on a freshly built site finds, without a person opening
+a page, the kinds of defects listed under "Why", and nothing else in the tool
+depends on a browser.
 
 ### Later, only on demand
 
