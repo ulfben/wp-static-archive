@@ -108,6 +108,19 @@ class Modernize(ArchiveFixture):
         self.assertIn('dashicons.min.css', tabs)
         self.assertNotIn('archive-vc', tabs)
 
+    def test_unused_nextgen_styles(self):
+        self.modernize()
+        self.assert_expected('nextgen-css.html', 'nextgen-icons.html')
+        page = slurp(self.site / 'nextgen-css.html')
+        for gone in ('shadowbox.css', 'trigger_buttons.css', 'video_play_overlay.css', 'FontAwesome', 'slick'):
+            self.assertNotIn(gone, page)
+        for kept in ('ngg_basic_slideshow.css', 'nextgen_basic_thumbnails.css'):
+            self.assertIn(kept, page)
+        # a page that uses an icon, a trigger button or the slider keeps their styles
+        icons = slurp(self.site / 'nextgen-icons.html')
+        for kept in ('trigger_buttons.css', 'FontAwesome/css/all.min.css', 'slick.css'):
+            self.assertIn(kept, icons)
+
     def test_fix_list_skips_rules(self):
         fixes = self.work / 'fixes.txt'
         fixes.write_text('# turned off for one page\n'
