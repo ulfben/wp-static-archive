@@ -2,7 +2,8 @@
 
 Where the tool is going, and why. It started from an outside review of the
 repository (structure, docs and code; no runs) and from what archiving the
-first 18 sites taught us. Check items off as they land on `main`.
+first 18 sites taught us. A second review, after phase 4, led to phase 4.5.
+Check items off as they land on `main`.
 
 ## Positioning
 
@@ -59,6 +60,56 @@ next site cheap to adapt.
   previous output makes those changes safe.
 - **Non-technical users aren't the audience.** No GUI and no WordPress plugin.
   Safe defaults, clear pre-flight errors and good reports matter more.
+
+## The second review
+
+A second outside review read `main` after phase 4 (code only, no runs). Its
+main point: the candidate isn't yet a first-class artifact. You can build and
+compare one, but you can't verify it, check it in a browser or publish it.
+`deploy` builds again, so what goes live isn't what was reviewed. We checked
+each claim against the code.
+
+Right, and in phase 4.5:
+
+- **The publication checks run after the swap.** On a rebuild the path's
+  block still serves the archive folder, so the new build is public from the
+  moment it is moved in until a check refuses it and the old one is moved
+  back. The old block also lacks basic auth for pages that became protected,
+  so newly unlocked pages are served without a password in that window.
+  Seconds, but real.
+- **A rebuild without a PHP backend falls back to public WordPress.**
+  `candidate` refuses in the same case; `deploy` takes the block out.
+- **Symlinks are copied as symlinks** (`rsync -a`) and nginx follows them. A
+  `notes.txt` pointing at `wp-config.php` would get past the `*.php` exclude.
+- **Restore swaps the folders before it knows the saved block passes
+  `nginx -t`.** If it fails, the old block stays with the restored files.
+- **No lock.** Two runs can both rewrite the same snippet or the list of
+  sites; atomic writes prevent torn files, not lost updates.
+- **`verify` and `inventory` take only live sites**, so neither helps before
+  the first deploy or on a candidate.
+- **The output check accepts any folder with `.archive/`**, not only this
+  site's.
+
+Where we differ:
+
+- **No routing reimplementation for previews.** A Python server that
+  interprets `routes.json` would be a second copy of nginx's behaviour,
+  bound to drift from it. A private nginx (no root, a high loopback port,
+  the build's own block) is faithful by construction. A plain Python server
+  can come later for machines without nginx.
+- **Not restrictive permissions on candidates.** On a single-admin server
+  they protect little. What matters is whether a candidate folder can be
+  reached over HTTP; test that.
+- **No review per file in suspicious folders.** Flagging every image under
+  `private/` or `export/` brings back the false positives the inventory was
+  tuned to avoid. If anything, one decision per folder.
+- **The token on redirects is low priority.** It lives one build and opens
+  only that path's old WordPress, which was public before. Drop it on a
+  host change in `fixup.py`; wget's side can wait.
+- **No `export` command.** An archive with `routes.json` is already
+  self-contained; export is little more than `rsync --exclude=.archive`
+  plus checksums. A documented checklist for retiring WordPress is worth
+  more (Later).
 
 ## Plan
 
@@ -246,6 +297,76 @@ commands that change it (and once by `import-nginx`). `submit` also reads a
 site's nginx block, if there is one, for logins added by hand: a capture
 can't be taken back, so it stays on the safe side.
 
+### Phase 4.5: The candidate is what gets published
+
+**Why.** `deploy` builds the site again rather than publishing the candidate
+that was compared. Galleries in random order, caching plugins, outside links
+and files that changed on disk mean the two can differ, and phase 5 will put
+more time into reviewing a candidate. Deploy also moves the new build into
+the served folder before it checks it (see "The second review"). Both are
+fixed by one change: every deploy builds a candidate, checks it, and only then
+promotes it. The checks then run before anything is public by construction,
+not by keeping lines in the right order.
+
+**Where this ends.**
+
+```
+wp-static-archive deploy 2019                 # candidate, checks, promote: as today, but safe
+wp-static-archive candidate 2019              # build next to the live archive
+wp-static-archive verify 2019 --candidate     # the candidate against WordPress
+wp-static-archive deploy 2019 --candidate     # publish that candidate as it is, no rebuild
+```
+
+Decisions:
+
+- **Promote, don't rebuild.** `deploy --candidate` checks the candidate's
+  `report.json` (its site, its deploy verdict, built from the same install),
+  writes the path's block from its `routes.json`, swaps the folders and
+  reloads nginx. The nginx block is generated from the archive, not by the
+  build that made it, so a promote needs no WordPress.
+- **A refused deploy publishes nothing.** It leaves the build as a candidate
+  to look at, and the live archive and nginx as they were.
+- **No public WordPress.** A rebuild whose PHP backend can't be found is
+  refused, as a candidate already is. The old behaviour (take the block out
+  for the build) only with an explicit setting, for a site that has no other
+  way to be rebuilt.
+- **One lock.** Every command that changes something (`deploy`, `candidate`,
+  `restore`, `snapshot`, `import-nginx`) takes one host-wide `flock`; a
+  second waits or is refused. No parallel deploys.
+- **Same choice of archive everywhere.** SITE means its archive from the list
+  of sites, whether built or live; `--candidate` means the candidate next to
+  it. `verify`, `inventory`, and phase 5's `check` all resolve it the same way.
+
+Steps:
+
+- [ ] Checks before the swap: the deploy verdict is computed in the work
+  folder, before step 3h. An e2e scenario: a rebuild refused for a file
+  pending review never serves that file, not even for a moment. (A stopgap
+  until promote lands; keep the test after.)
+- [ ] Refuse a rebuild without a PHP backend, unless set explicitly. On the
+  server: which of the 18 sites would be refused.
+- [ ] Symlinks: the file copy doesn't keep them. A link becomes a copy of
+  its target only if the target is inside the install and would be copied
+  under its own name (so not `wp-config.php`); any other is left out and
+  listed in the inventory as excluded.
+- [ ] One lock around every command that changes something, the list of
+  sites included.
+- [ ] `restore` as one transaction: write the saved block and test it with
+  `nginx -t` before the folders are swapped; put both back if either fails.
+- [ ] Archive identity: a folder is replaced only if its
+  `.archive/report.json` names the same site; the list of sites refuses
+  archive folders that overlap.
+- [ ] `verify` and `inventory` on built sites and with `--candidate`.
+- [ ] Generating the nginx block from an archive's `routes.json`, outside the
+  build; then `deploy --candidate`, and `deploy` as candidate + promote.
+- [ ] A candidate folder can't be reached over HTTP: an e2e check against
+  the e2e nginx.
+- [ ] `fixup.py` drops the token header when a redirect leaves the host.
+
+Done when: what `deploy` publishes is exactly a folder that was built, checked
+and could have been looked at first; a refused deploy changes nothing the
+public can see; and two commands can't change the same files at once.
+
 ### Phase 5: Browser checks
 
 **Why.** `verify` proves the content survived: pages, text, comments, files.
@@ -260,14 +381,24 @@ slowest and least repeatable step of archiving a site.
 **Where this ends.** One more command:
 
 ```
-wp-static-archive check [SITE...] [--pages N] [--against live|wordpress|DIR]
+wp-static-archive check [SITE...] [--candidate] [--pages N|all] [--against live|wordpress]
 ```
 
-For a sample of each site's pages, in a real browser at a desktop and a
-phone width: console errors, failed requests, requests to other hosts,
-images that didn't load, mixed content, and a screenshot. With `--against`,
-the same pages from a second source side by side, and what differs in
-layout (the position and size of images, headings, links and paragraphs).
+The archive to check is chosen as in phase 4.5: SITE's archive, or with
+`--candidate` the candidate next to it; `--against` names only the second
+source to compare with. Three kinds of check, by cost:
+
+- **Every page:** console errors, failed requests, requests to other hosts,
+  images that didn't load, mixed content. Cheap enough to run on all.
+- **A sample, with screenshots:** at a desktop and a phone width; with
+  `--against`, the same pages from the second source side by side, and what
+  differs in layout (the position and size of images, headings, links and
+  paragraphs).
+- **What the tool added:** the lightbox, slideshows, video players and
+  galleries that modernize puts in are ours, so their behaviour can be
+  tested where they appear: a click opens the image, next advances, the
+  video plays.
+
 The manual browser pass becomes a review of a list of findings and a folder
 of screenshot pairs.
 
@@ -281,25 +412,39 @@ Decisions:
 - **Read-only.** It loads pages over HTTP, like a visitor; it writes only
   its own reports, under `~/.local/state/wp-static-archive/check/`
   (`<host>_<path>.json` and `.txt`, the screenshots in a folder next to them).
-- **Which pages.** By default a sample, the same rules docs/workflow.md
-  gives a person: the front page, one of each template (post, page,
-  category, tag, archive), the pages a build report names (fixes, modernize
-  changes, protected), and a few at random. `--pages all` for every page.
-- **What to compare against.** `live` (default): the archive as served.
-  `wordpress`: before the first deploy, the same pages from WordPress (the
-  only time it still answers the public). `DIR`: a candidate or snapshot
-  folder, served locally for the run, to see what a deploy would change
-  visually, next to `compare`'s file diff.
-- **No pass/fail on looks.** Errors, failed and outside requests and broken
-  images count as problems (exit 1, like `verify`); layout differences are
-  listed for a person to judge, since some are the point (a dead countdown
-  removed, a widget turned into a link).
+- **Which pages get screenshots.** A sample, the same rules
+  docs/workflow.md gives a person: the front page, one of each template
+  (post, page, category, tag, archive), the pages a build report names
+  (fixes, modernize changes, protected), and a few more chosen by a stable
+  hash of the URL, not at random, so two runs compare the same pages.
+  `--pages all` for every page.
+- **Served as nginx would.** A candidate, or a built archive nginx doesn't
+  serve, is served for the run by a private nginx: no root, a loopback
+  port, the path's own block. Plain permalinks, pagination, redirects,
+  basic auth and the `.archive/` denial then behave as they will in
+  production, which a plain static server can't do.
+- **What to compare against.** `live`: the archive as served (the default
+  for `--candidate`, to see what a deploy would change visually, next to
+  `compare`'s file diff). `wordpress`: before the first deploy, the same
+  pages from WordPress (the only time it still answers the public).
+- **Not every outside request is a problem.** An embed the external-links
+  decisions keep (docs/external-links.md) is information; an outside
+  request nobody decided on is for review; an outside service that doesn't
+  answer is a warning. Errors are what is broken in the archive itself: a
+  missing local file, a script exception (exit 1, like `verify`).
+- **No pass/fail on looks.** Layout differences are listed for a person to
+  judge, since some are the point (a dead countdown removed, a widget
+  turned into a link). Layout metrics only stay if they find things worth
+  finding; screenshot pairs and errors come first.
 
 Steps:
 
 - [ ] `lib/check.py`: one site, one page, both widths: console, requests,
   images, screenshot; the JSON and text report.
-- [ ] Page sampling from the archive and its reports.
+- [ ] Every page for the cheap checks; the stable sample for screenshots.
+- [ ] Outside requests sorted by the external-links decisions.
+- [ ] The private nginx for `--candidate` and built archives.
+- [ ] Behaviour tests for what modernize adds (lightbox, slideshow, video).
 - [ ] `--against`: the second source, and the layout comparison.
 - [ ] `check` in the CLI and `help`; docs/workflow.md's "Look at the pages"
   uses it; a test on a fixture archive, skipped where Playwright isn't
@@ -309,8 +454,19 @@ Done when: `check` on a freshly built site finds, without a person opening
 a page, the kinds of defects listed under "Why", and nothing else in the tool
 depends on a browser.
 
+### Then: a first stable release
+
+After phase 5, no new features until this is done: open bugs fixed, and
+someone who has never seen the tool archives a site of their own from the
+README and docs/workflow.md alone, with us watching where they get stuck.
+Both test sites so far were made by people who know how the tool works.
+
 ### Later, only on demand
 
+- Retiring WordPress for good: a checklist in docs/workflow.md for when the
+  install and database are deleted (what to keep from `.archive/`, the last
+  verify and check reports, checksums of the archive), since nothing can be
+  rebuilt or verified after that. The tool deletes nothing itself.
 - Generators for other servers (Apache, Caddy, static hosts) from the routes
   file.
 - Archiving installs the tool can't reach on the filesystem (no wp-cli).
