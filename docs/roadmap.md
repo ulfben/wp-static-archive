@@ -426,15 +426,18 @@ Steps:
   check that `wp-admin/`, `xmlrpc.php` and `wp-json/` are refused with the
   token.
 - [x] `fixup.py` drops the token header when a redirect leaves the host.
-- [ ] Symlinks: the file copy doesn't keep them. A link becomes a copy of
+- [x] Symlinks: the file copy doesn't keep them. A link becomes a copy of
   its target only if the target is inside the install and would be copied
   under its own name (so not `wp-config.php`); any other is left out and
-  listed in the inventory as excluded.
-- [ ] One lock, in `/run/lock`, around every command that changes something,
-  `build` and the list of sites included.
-- [ ] `restore` as one transaction: write the saved block and test it with
+  listed in the inventory as excluded. (`.archive/links.txt`; a link to an
+  archived file that the inventory would hold back is left out too, and fix
+  lists no longer restore through a link.)
+- [x] One lock, in `/run/lock`, around every command that changes something,
+  `build` and the list of sites included. (A second one is refused, naming
+  the holder; `WP_STATIC_ARCHIVE_LOCK` moves it.)
+- [x] `restore` as one transaction: write the saved block and test it with
   `nginx -t` before the folders are swapped; put both back if either fails.
-- [ ] Archive identity: a folder is replaced only if its
+- [x] Archive identity: a folder is replaced only if its
   `.archive/report.json` names the same site; the list of sites refuses
   archive folders that overlap.
 - [ ] `verify` and `inventory` on built sites and with `--candidate [--dir]`.

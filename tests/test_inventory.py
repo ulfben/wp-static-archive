@@ -77,3 +77,49 @@ class Inventory(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class Links(unittest.TestCase):
+    """--links-from: no symbolic link stays in the archive; a link to an ordinary
+    file the archive has becomes a copy, every other one is left out."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.install = os.path.join(tmp.name, 'www', '2015')
+        self.site = os.path.join(tmp.name, 'site')
+        self.reports = os.path.join(tmp.name, 'reports')
+        write(os.path.join(tmp.name, 'www', 'outside.txt'), 'outside')
+        for rel, text in {'wp-config.php': 'DB_PASSWORD', 'uploads/red.png': 'red', 'uploads/secrets.key': 'k',
+                          'gallery/a.jpg': 'a'}.items():
+            write(os.path.join(self.install, *rel.split('/')), text)
+        links = {'uploads/notes.txt': '../wp-config.php', 'uploads/pic.png': 'red.png',
+                 'uploads/photo.jpg': 'secrets.key', 'uploads/escape.txt': '../../outside.txt',
+                 'uploads/album': '../gallery', 'uploads/gone.png': 'missing.png'}
+        try:
+            for rel, target in links.items():
+                os.symlink(target, os.path.join(self.install, *rel.split('/')))
+        except (OSError, NotImplementedError) as e:
+            self.skipTest(f'no symbolic links here ({e})')
+        # What the file copy (rsync -a without *.php) leaves: the same tree, links kept.
+        subprocess.run(['cp', '-a', self.install, self.site], check=True)
+        os.remove(os.path.join(self.site, 'wp-config.php'))
+
+    def test_only_copies_of_ordinary_files_remain(self):
+        p = subprocess.run([sys.executable, '-I', TOOL, '--site', self.site, '--reports', self.reports,
+                            '--links-from', self.install], capture_output=True, text=True, check=True)
+        counts = dict(l.split('=', 1) for l in p.stdout.split())
+        self.assertEqual((counts['INV_LINKS_COPIED'], counts['INV_LINKS_LEFT_OUT']), ('1', '5'))
+        for d, dirs, names in os.walk(self.site):
+            for n in dirs + names:
+                self.assertFalse(os.path.islink(os.path.join(d, n)), os.path.join(d, n))
+        up = os.path.join(self.site, 'uploads')
+        with open(os.path.join(up, 'pic.png'), encoding='utf-8') as fh:
+            self.assertEqual(fh.read(), 'red')
+        for gone in ('notes.txt', 'photo.jpg', 'escape.txt', 'album', 'gone.png'):
+            self.assertFalse(os.path.lexists(os.path.join(up, gone)), gone)
+        with open(os.path.join(self.reports, 'links.txt'), encoding='utf-8') as fh:
+            report = fh.read()
+        self.assertIn('uploads/notes.txt\tleft out: points at wp-config.php, which the archive leaves out', report)
+        self.assertIn('uploads/photo.jpg\tleft out: points at uploads/secrets.key, which is', report)
+        self.assertIn('uploads/escape.txt\tleft out: points outside the install', report)
+        self.assertIn('uploads/pic.png\tcopy of uploads/red.png', report)

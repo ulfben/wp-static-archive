@@ -142,7 +142,10 @@ missing, files awaiting review), the live archive stays as it was and the
 build is kept as `<archive>.candidate`. Give several names, or `--all`
 for every live site; they run one after another with a log each.
 `compare --snapshot DIR` shows what a deploy changed, and `restore` puts a
-site's snapshot back.
+site's snapshot back, with its nginx block (if nginx refuses the block or the
+reload fails, nothing changes). A build never replaces or writes inside another
+site's archive, and one command that changes something runs at a time on a
+host: a second is refused until the first is done.
 
 Archive one site at a time and build a few times before you deploy: [docs/workflow.md](docs/workflow.md) walks through reading the
 reports, checking the pages and fixing what you find.

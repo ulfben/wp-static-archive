@@ -14,7 +14,7 @@ Snapshots and restored archives are hard links into the live archive, like the
 archive is into the install: correct only while nothing writes through a file
 in place (AGENTS.md). The tool replaces files, so this holds for its own builds.
 """
-import difflib, glob, os, re, shutil, subprocess, sys, tempfile, threading, time
+import difflib, glob, os, re, shlex, shutil, subprocess, sys, tempfile, threading, time
 
 LIB = os.path.dirname(os.path.realpath(__file__))
 BUILD = os.path.join(LIB, 'build.sh')
@@ -247,58 +247,81 @@ def saved_block(text, path):
     return m.group(0) if m else None
 
 
+def nginx_commands():
+    """How restore writes, tests and reloads nginx: the same settings as
+    lib/build.sh (SUDO, NGINX_TEST, NGINX_RELOAD), read when called."""
+    sudo = shlex.split(os.environ.get('SUDO', 'sudo'))
+    test = shlex.split(os.environ.get('NGINX_TEST') or ' '.join(sudo + ['nginx', '-t', '-q']))
+    reload = shlex.split(os.environ.get('NGINX_RELOAD') or ' '.join(sudo + ['systemctl', 'reload', 'nginx']))
+    return sudo, test, reload
+
+
 def restore(base, site):
-    """Put a site's snapshot back in place, and its nginx block as it was. The
-    snapshot is staged next to the live folder first, the two are swapped
-    (swapped back if the second step fails), then the saved block goes back,
-    checked with nginx -t (the current one stays if it fails)."""
+    """Put a site's snapshot back in place, and its nginx block as it was, as
+    one change: both, or neither. The snapshot is staged next to the live
+    folder and the saved block is written and passes nginx -t before anything
+    moves; then the folders are swapped and nginx reloaded. If a step fails,
+    what was done is undone: the live folder and block end as they were."""
     n, live, path = site.name, site.archive, site.path
     snap = in_dir(base, site)
     if not os.path.isdir(snap):
         sys.exit(f'no snapshot in {snap}')
     snippet = os.path.join(NGINX_DIR, 'snippets', f'static-archive-{site.host}.conf')
     saved = os.path.join(base, os.path.basename(snippet))
-    old_block = saved_block(open(saved, encoding='utf-8').read(), path) if os.path.isfile(saved) else None
+    def read(f):
+        with open(f, encoding='utf-8') as fh:
+            return fh.read()
+    old_block = saved_block(read(saved), path) if os.path.isfile(saved) else None
     if old_block is None:
         print(f'{n}: no saved nginx block in {saved}; the block stays as it is', file=sys.stderr)
     stamp = time.strftime('%Y%m%d-%H%M%S')
     staged, kept = f'{live}.restoring-{stamp}', f'{live}.regressed-{stamp}'
+    sudo, nginx_test, nginx_reload = nginx_commands()
 
-    # 1. Stage the snapshot next to the live folder; the live site is untouched
-    #    until this has worked.
+    def write(text):
+        subprocess.run(sudo + ['tee', snippet], input=text.encode(), stdout=subprocess.DEVNULL, check=True)
+
+    def give_up(msg):
+        shutil.rmtree(staged, ignore_errors=True)
+        sys.exit(f'{n}: {msg}; nothing changed')
+
+    # 1. Stage the snapshot next to the live folder; the live site is untouched.
     try:
         subprocess.run(['cp', '-al', snap, staged], check=True)
     except (subprocess.CalledProcessError, OSError) as e:
-        shutil.rmtree(staged, ignore_errors=True)
-        sys.exit(f'{n}: could not stage the snapshot ({e}); nothing changed')
-    # 2. Swap. Two renames in one folder; if the second fails, undo the first.
+        give_up(f'could not stage the snapshot ({e})')
+
+    # 2. The nginx block for this path, as it was when the snapshot was taken
+    #    (other paths in the snippet keep what they have now): written and
+    #    tested, not yet reloaded, so nginx still serves what it did.
+    current = new = None
+    if old_block is not None:
+        current = read(snippet)
+        if saved_block(current, path) is None:
+            give_up(f'{snippet} has no block for {path} now; put it back by hand from {saved}')
+        if saved_block(current, path) != old_block:
+            new = re.sub(BLOCK.format(path=re.escape(path)), lambda m: old_block, current, count=1, flags=re.S)
+            write(new)
+            if subprocess.run(nginx_test).returncode != 0:
+                write(current)
+                give_up(f'the saved block fails nginx -t, so the current one was put back; compare '
+                        f'{saved} with {snippet} by hand')
+
+    # 3. Swap the folders (two renames in one folder), then reload: from here
+    #    the snapshot's files and its block go live together. Undo on failure.
     os.rename(live, kept)
     try:
         os.rename(staged, live)
     except OSError as e:
         os.rename(kept, live)
-        sys.exit(f'{n}: could not put the snapshot in place ({e}); the live archive is back, '
-                 f'the staged copy is in {staged}')
-    print(f'{n}: snapshot put back in {live}; the rebuilt copy is in {kept}')
-
-    # 3. The nginx block for this path, as it was when the snapshot was taken.
-    #    Other paths in the same snippet keep what they have now.
-    if old_block is None:
-        return
-    current = open(snippet, encoding='utf-8').read()
-    if saved_block(current, path) == old_block:
-        print(f'{n}: nginx block unchanged')
-        return
-    if saved_block(current, path) is None:
-        sys.exit(f'{n}: {snippet} has no block for {path} now; put it back by hand from {saved}')
-    new = re.sub(BLOCK.format(path=re.escape(path)), lambda m: old_block, current, count=1, flags=re.S)
-
-    def write(text):
-        subprocess.run(['sudo', 'tee', snippet], input=text.encode(), stdout=subprocess.DEVNULL, check=True)
-    write(new)
-    if subprocess.run(['sudo', 'nginx', '-t', '-q']).returncode != 0:
+        if new is not None:
+            write(current)
+        give_up(f'could not put the snapshot in place ({e})')
+    if new is not None and subprocess.run(nginx_reload).returncode != 0:
+        os.rename(live, staged)
+        os.rename(kept, live)
         write(current)
-        sys.exit(f'{n}: the saved block fails nginx -t, so the current one was put back and nginx '
-                 f'not reloaded. The archive folder is restored; compare {saved} with {snippet} by hand')
-    subprocess.run(['sudo', 'systemctl', 'reload', 'nginx'], check=True)
-    print(f'{n}: nginx block put back as it was in {saved}, nginx reloaded')
+        give_up('nginx did not reload, so the live folder and the current block were put back')
+    print(f'{n}: snapshot put back in {live}; the rebuilt copy is in {kept}')
+    print(f'{n}: nginx block ' + (f'put back as it was in {saved}, nginx reloaded' if new is not None
+                                  else 'unchanged' if old_block is not None else 'left as it is'))

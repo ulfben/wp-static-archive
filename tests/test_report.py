@@ -100,6 +100,17 @@ class Archive(unittest.TestCase):
                     report.load(self.dir)
                 self.assertEqual(self.check('--url', URL).returncode, 2)
 
+    def test_owner_is_the_reports_site(self):
+        self.write(pages=3)
+        owner = lambda url: subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'lib', 'report.py'),
+                                            'owner', self.dir, url], capture_output=True, text=True)
+        self.assertEqual(owner(URL).returncode, 0)
+        other = owner('https://example.org/2016/')
+        self.assertEqual(other.returncode, 1)
+        self.assertIn(f'is the archive of {URL}, not https://example.org/2016/', other.stdout)
+        os.remove(os.path.join(self.dir, '.archive', 'report.json'))
+        self.assertEqual(owner(URL).returncode, 1)          # no report: whose is it? not replaced
+
     def test_judged_by_todays_rules(self):
         # A report that says ready, from counts today's rules refuse: refused.
         self.write(pages=3, unpublished=1)

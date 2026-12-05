@@ -18,12 +18,22 @@ class Cli(unittest.TestCase):
         os.environ['WP_STATIC_ARCHIVE_CONFIG'] = self.tmp
         self.addCleanup(lambda: os.environ.pop('WP_STATIC_ARCHIVE_CONFIG') if old is None
                         else os.environ.__setitem__('WP_STATIC_ARCHIVE_CONFIG', old))
+        old_lock = os.environ.get('WP_STATIC_ARCHIVE_LOCK')
+        os.environ['WP_STATIC_ARCHIVE_LOCK'] = os.path.join(self.tmp, 'lock')
+        self.addCleanup(lambda: os.environ.pop('WP_STATIC_ARCHIVE_LOCK') if old_lock is None
+                        else os.environ.__setitem__('WP_STATIC_ARCHIVE_LOCK', old_lock))
+        self.addCleanup(self.let_go)
         sites.record('https://example.org/2015/', '/srv/wp/2015', '/srv/static/2015', 'live')
         sites.record('https://example.org/2016/', '/srv/wp/2016', '/tmp/out', 'built')
         self.jobs = []
         old_run = archives.run_builds
         archives.run_builds = lambda jobs, done: self.jobs.extend(a for _, a in jobs) or 0
         self.addCleanup(setattr, archives, 'run_builds', old_run)
+
+    def let_go(self):
+        if cli._held:
+            os.close(cli._held[1])
+            cli._held = None
 
     def run_cli(self, *argv):
         out, err = io.StringIO(), io.StringIO()
@@ -79,6 +89,33 @@ class Cli(unittest.TestCase):
     def test_read_only_commands_refuse_a_site_that_is_not_live(self):
         code, _, _ = self.run_cli('compare', '--snapshot', self.tmp, '2016')
         self.assertIn('not live', code)
+
+    @unittest.skipIf(os.name != 'posix', 'flock is POSIX only')
+    def test_one_changing_command_at_a_time(self):
+        lock = os.environ['WP_STATIC_ARCHIVE_LOCK']
+        holder = subprocess.Popen(
+            [sys.executable, '-c', 'import fcntl, os, sys\n'
+             'fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT)\n'
+             'fcntl.flock(fd, fcntl.LOCK_EX)\n'
+             'os.write(fd, b"pid 1, someone: deploy 2015")\n'
+             'print("held", flush=True)\n'
+             'sys.stdin.read()\n', lock],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.stdout.close)
+        self.addCleanup(lambda: holder.stdin.closed or holder.stdin.close())
+        self.assertEqual(holder.stdout.readline().strip(), 'held')
+        code, _, _ = self.run_cli('build', '2016')
+        self.assertIn('another wp-static-archive command', str(code))
+        self.assertIn('someone: deploy 2015', str(code))
+        self.assertEqual(self.jobs, [])
+        self.assertEqual(self.run_cli('list')[0], 0)                  # reading needs no lock
+        holder.stdin.close()
+        holder.wait()
+        self.assertEqual(self.run_cli('build', '2016')[0], 0)         # free again
+        self.assertEqual(len(self.jobs), 1)
+        self.assertEqual(self.run_cli('deploy', '2015')[0], 0)        # this process holds it: no conflict
+        self.assertEqual(len(self.jobs), 2)
 
     def test_the_executable_runs(self):
         p = subprocess.run([sys.executable, os.path.join(ROOT, 'wp-static-archive'), '--version'],

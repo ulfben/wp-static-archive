@@ -14,6 +14,9 @@ at the root. Commands take the name, the URL, or just the path (2015) or the
 host when that matches exactly one site.
 
     python3 lib/sites.py record --config DIR URL INSTALL ARCHIVE built|live
+    python3 lib/sites.py overlap --config DIR URL FOLDER
+                        (exit 1 if another site's archive is FOLDER, holds it
+                        or is inside it)
 """
 import argparse, difflib, glob, os, re, sys, tempfile
 from collections import namedtuple
@@ -95,6 +98,18 @@ def record(url, install, archive, status, config=None):
     save(sites, config)
 
 
+def overlapping(sites, url, folder):
+    """Other sites whose archive folder is the folder, holds it or is inside it:
+    a build into it would replace or mix with their archive."""
+    url = normal_url(url)
+    real = os.path.realpath(folder)
+
+    def within(a, b):
+        return a == b or a.startswith(b.rstrip(os.sep) + os.sep)
+    return [s for s in sites if s.url != url and s.archive
+            and (within(real, os.path.realpath(s.archive)) or within(os.path.realpath(s.archive), real))]
+
+
 def matches(sites, word):
     """The sites a word names: its URL, its name, its path or its host."""
     if '://' in word:
@@ -153,7 +168,15 @@ def main():
     r.add_argument('--config')
     r.add_argument('url'); r.add_argument('install'); r.add_argument('archive')
     r.add_argument('status', choices=STATUSES)
+    o = sub.add_parser('overlap', help='exit 1, naming them, if other sites have their archive there')
+    o.add_argument('--config')
+    o.add_argument('url'); o.add_argument('folder')
     a = p.parse_args()
+    if a.cmd == 'overlap':
+        others = overlapping(load(a.config), a.url, a.folder)
+        for s in others:
+            print(f'{a.folder} overlaps the archive of {s.name} ({s.archive})')
+        sys.exit(1 if others else 0)
     record(a.url, a.install, a.archive, a.status, a.config)
 
 

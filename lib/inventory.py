@@ -3,6 +3,7 @@
 decision before it goes live.
 
   lib/inventory.py --site DIR --reports DIR [--fixes FILE] [--report-only]
+  lib/inventory.py --site DIR --reports DIR --links-from INSTALL
 
 Run by wp-static-archive after link repair, or by hand (or by
 wp-static-archive inventory) on an existing archive with --report-only,
@@ -35,12 +36,22 @@ The fix list decides, one rule per decision:
 allow: is a glob like remove:, but name the file: "**/*.zip" would also
 allow a database backup someone zips up later.
 
+Symbolic links: the file copy (rsync -a, step 3c) keeps them as links, and
+nginx would follow one wherever it points: notes.txt -> ../wp-config.php
+would publish the configuration under a harmless name. --links-from runs
+right after the copy and leaves no link in the archive. A link to a file
+inside the install becomes a copy of that file, but only if the archive has
+that file under its own name and it is an ordinary one (so not
+wp-config.php, and not secrets.key behind photo.jpg); every other link is
+left out, with the reason, in REPORTS/links.txt and links-left-out.txt, and
+in inventory.txt.
+
 Writes REPORTS/inventory.txt (everything, with suggested fix-list entries for
 what still needs a decision), REPORTS/inventory-pending.txt and
 REPORTS/inventory-excluded.txt (one path per line, for report.json and the
 regression comparison), and prints INV_*=N lines for the calling script.
 """
-import argparse, fnmatch, html, os, re, sys, urllib.parse
+import argparse, fnmatch, html, os, re, shutil, sys, urllib.parse
 
 SENSITIVE_NAME = re.compile(
     r'(^\.env(\..*)?$'                                  # .env, .env.production
@@ -142,6 +153,50 @@ def referenced(site, all_files):
     return found
 
 
+def resolve_links(site, wp, reports, hardlink=False):
+    """Replace every symbolic link in the archive by a copy of its target, or
+    leave it out (see the module's docstring). Returns (copied, left out)."""
+    wp_real = os.path.realpath(wp)
+    links = []
+    for d, dirs, names in os.walk(site):                 # never into linked folders
+        links += [os.path.join(d, n) for n in dirs + names if os.path.islink(os.path.join(d, n))]
+    copied, left = [], []
+    for p in sorted(links):
+        rel = os.path.relpath(p, site).replace(os.sep, '/')
+        target = os.path.realpath(os.path.join(wp, rel))
+        trel = os.path.relpath(target, wp_real).replace(os.sep, '/')
+        copy_of = os.path.join(site, trel)
+        if os.path.commonpath([target, wp_real]) != wp_real:
+            why = 'points outside the install'
+        elif os.path.isdir(target):
+            why = f'a link to the folder {trel}, which is archived under its own name'
+        elif not os.path.isfile(copy_of) or os.path.islink(copy_of):
+            why = f'points at {trel}, which the archive leaves out'
+        elif classify(trel)[0] != 'ordinary':
+            why = f'points at {trel}, which is {classify(trel)[0]} ({classify(trel)[1]})'
+        else:
+            why = None
+        os.unlink(p)
+        if why:
+            left.append((rel, why))
+            continue
+        if hardlink:
+            try:
+                os.link(copy_of, p)
+            except OSError:
+                shutil.copy2(copy_of, p)
+        else:
+            shutil.copy2(copy_of, p)
+        copied.append((rel, trel))
+    os.makedirs(reports, exist_ok=True)
+    with open(os.path.join(reports, 'links.txt'), 'w', encoding='utf-8') as fh:
+        fh.writelines(f'{rel}\tcopy of {trel}\n' for rel, trel in copied)
+        fh.writelines(f'{rel}\tleft out: {why}\n' for rel, why in left)
+    with open(os.path.join(reports, 'links-left-out.txt'), 'w', encoding='utf-8') as fh:
+        fh.writelines(f'{rel}\n' for rel, _ in left)
+    return copied, left
+
+
 def posix_dir(rel):
     return rel.rsplit('/', 1)[0] if '/' in rel else '.'
 
@@ -152,8 +207,15 @@ def main():
     ap.add_argument('--reports', required=True)
     ap.add_argument('--fixes')
     ap.add_argument('--report-only', action='store_true', help='remove nothing (for existing archives)')
+    ap.add_argument('--links-from', metavar='INSTALL',
+                    help='only replace or leave out the symbolic links the file copy kept')
     a = ap.parse_args()
     site = os.path.abspath(a.site)
+    if a.links_from:
+        copied, left = resolve_links(site, a.links_from, a.reports, os.environ.get('COPY_MODE') == 'hardlink')
+        print(f'INV_LINKS_COPIED={len(copied)}')
+        print(f'INV_LINKS_LEFT_OUT={len(left)}')
+        return
     rules = parse_rules(a.fixes)
     allows = [r for r in rules if r['kind'] == 'allow']
 
@@ -195,6 +257,13 @@ def main():
             w.append('')
             w.append(f'why: TODO ({why})')
             w.append(f'allow: {rel}' if ref else f'remove: {rel}')
+    lp = os.path.join(a.reports, 'links.txt')
+    links = [l.rstrip('\n').split('\t', 1) for l in open(lp, encoding='utf-8')] if os.path.isfile(lp) else []
+    links_left = [x for x in links if len(x) == 2 and x[1].startswith('left out')]
+    if links:
+        w.append('')
+        w.append(f'symbolic links in the install: {len(links)}, {len(links_left)} left out')
+        w += [f'  {rel}   ({what})' for rel, what in links]
     w.append('')
     w.append(f'linked from no page or stylesheet ({len(unref)}):')
     w += [f'  {rel}' for rel, *_ in unref]
@@ -206,6 +275,7 @@ def main():
     print(f'INV_EXCLUDED={len(excluded)}')
     print(f'INV_ALLOWED={len(allowed)}')
     print(f'INV_PENDING={len(pending)}')
+    print(f'INV_LINKS_LEFT_OUT={len(links_left)}')
 
 
 if __name__ == '__main__':

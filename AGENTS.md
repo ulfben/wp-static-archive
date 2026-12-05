@@ -15,6 +15,10 @@ This file adds the rules for changing the tool itself.
   sees, but it needs sudo for a temporary nginx route: ask first too.
   `list`, `compare`, `snapshot`, `inventory` and `verify` only read (a snapshot writes
   hard links into a new folder).
+- **"another wp-static-archive command is changing things on this host"**
+  means someone (or a scheduled run) is building or deploying: wait for it.
+  Never delete the lock file or point `WP_STATIC_ARCHIVE_LOCK` elsewhere to get
+  past it.
 - **Never delete or modify the WordPress install or its database.** The tool
   only reads them. The install is the rollback.
 - **Never write through a hard link.** With `COPY_MODE=hardlink` the archive
