@@ -64,7 +64,8 @@ next site cheap to adapt.
 
 ### Phase 0: Safety net
 
-- [x] **Regression script.** `tests/regress/regress`: finds every live
+- [x] **Regression script.** `tests/regress/regress` (now the commands of
+  `wp-static-archive`, phase 4): finds every live
   archive in the nginx snippets (no site names in the repo), takes a
   hard-linked snapshot, rebuilds each site with `--deploy`, and compares
   the result with the snapshot, ignoring version and date stamps.
@@ -219,16 +220,16 @@ Decisions:
 
 Steps (PR A unless noted):
 
-- [ ] The list of sites (`lib/sites.py`): read, write, resolve names;
+- [x] The list of sites (`lib/sites.py`): read, write, resolve names;
   `import-nginx`; recorded by `lib/build.sh` on success.
-- [ ] `lib/build.sh` and the `VERSION` file; `wp-static-archive` is the CLI
+- [x] `lib/build.sh` and the `VERSION` file; `wp-static-archive` is the CLI
   (`lib/cli.py`) with `build`, `deploy`, `candidate`.
-- [ ] The former regress commands as commands of the CLI (`lib/archives.py`):
+- [x] The former regress commands as commands of the CLI (`lib/archives.py`):
   `list`, `snapshot`, `compare`, `inventory`, `restore`, finding sites
   through the list.
-- [ ] `help`, `help <command>`, `--version`; a test that every command is in
+- [x] `help`, `help <command>`, `--version`; a test that every command is in
   the help.
-- [ ] Tests moved (unit tests for names, the list, the CLI; e2e scenarios on
+- [x] Tests moved (unit tests for names, the list, the CLI; e2e scenarios on
   the new commands); README, workflow.md, AGENTS.md and CONTRIBUTING.md
   rewritten around the two kinds of command: first contact (`build URL
   --install`) and sites the tool knows (everything else).

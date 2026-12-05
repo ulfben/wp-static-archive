@@ -33,18 +33,21 @@ re-applied on every rebuild.
   jQuery is dropped where nothing uses it. Each of these is a named rule a
   fix list can turn off for a site (`skip: jquery`).
 - Checks every link to another site and, if you want, points dead ones at
-  the Wayback Machine snapshot from when the page was written, or adds an
+  the Wayback Machine snapshot from when the page was written, or adds a
   small archived-copy icon next to them. You decide per host
   ([docs/external-links.md](docs/external-links.md)).
 - Applies per-site fix lists for one-off content mistakes
   ([docs/fix-lists.md](docs/fix-lists.md)), re-applied on every rebuild.
 - Writes a summary of every build, and the same as `.archive/report.json` for
   scripts and agents.
-- With `--deploy`: writes the nginx block, tests and reloads nginx, and checks
-  the live site. With `--candidate`: builds a new copy of an archived path next
-  to the live one, to compare before deploying. Password-protected pages are left out, with a note in their
-  place; with `PROTECTED_CONTENT=archive` they keep their content behind
-  basic auth instead.
+- `deploy` writes the nginx block, tests and reloads nginx, and checks the
+  live site. `candidate` builds a new copy of a live site next to it, to
+  compare before deploying. Password-protected pages are left out, with a
+  note in their place; with `PROTECTED_CONTENT=archive` they keep their
+  content behind basic auth instead.
+- Keeps a list of the sites it archived, so every later command takes a short
+  name (`deploy 2015`), and works on many sites at once: snapshot, compare,
+  inventory, restore.
 - `wp-static-archive-verify` compares each archive with its install to catch
   missing pages, text, comments and files.
 - `wp-static-archive-submit` asks the Wayback Machine to capture every live
@@ -84,31 +87,58 @@ The tool itself, as the user who will run it (not root). `~/bin` is on the
 ```sh
 git clone https://github.com/ulfben/wp-static-archive.git ~/wp-static-archive
 mkdir -p ~/bin ~/.config/wp-static-archive/fixes
-ln -s ~/wp-static-archive/wp-static-archive ~/wp-static-archive/wp-static-archive-verify \n      ~/wp-static-archive/wp-static-archive-submit ~/bin/
+ln -s ~/wp-static-archive/wp-static-archive ~/wp-static-archive/wp-static-archive-verify \
+      ~/wp-static-archive/wp-static-archive-submit ~/bin/
 ```
 
 Update with `git -C ~/wp-static-archive pull`.
 
 ## Usage
 
+Every call starts with a command; `wp-static-archive help` lists them all,
+`wp-static-archive help <command>` explains one.
+
+The first time, the tool needs the site's address and its WordPress folder:
+
 ```sh
-wp-static-archive https://example.org/2015/ /srv/example.org/public_html/2015 /tmp/out
-wp-static-archive --deploy https://example.org/2015/ /srv/example.org/public_html/2015
+wp-static-archive build https://example.org/2015/ --install /srv/example.org/public_html/2015 --output /tmp/out
+```
+
+After that the site is in the list of sites (`~/.config/wp-static-archive/sites`),
+and its name is enough: the URL, `example.org/2015`, or just `2015` when no
+other site has that path.
+
+```sh
+wp-static-archive build 2015                 # again, after a fix
+wp-static-archive deploy 2015                # serve it in WordPress's place (sudo)
+wp-static-archive list
 wp-static-archive-verify
 wp-static-archive-submit --dry-run
 ```
 
-Without `--deploy` the tool only builds: no sudo, and nothing outside the
-output folder changes. A build needs no nginx config and can write anywhere;
-an output folder that ends in the URL path (`.../2015`) also gets the nginx
-block printed. The output folder is replaced, so the tool refuses one that
-is inside or around the install, or not empty and not an earlier archive.
-Once a path is served from an archive, a plain build refuses it, because
-WordPress no longer answers there. `--candidate` builds a new copy next to
-the live one (`<archive>.candidate`): for the length of the mirror, nginx
-lets WordPress answer requests that carry a token only this run has, so the
-public keeps the archive, and nginx ends as it was. It needs sudo for that
-route. A rebuild with `--deploy` uses the same route.
+`build` only builds: no sudo, and nothing outside the output folder changes.
+A build needs no nginx config and can write anywhere; an output folder that
+ends in the URL path (`.../2015`) also gets the nginx block printed. The
+output folder is replaced, so the tool refuses one that is inside or around
+the install, or not empty and not an earlier archive.
+
+Once a site is live, `build` refuses it, because WordPress no longer answers
+there. To rebuild a live site:
+
+```sh
+wp-static-archive snapshot ~/snapshots/2026-12-06       # optional: to restore from
+wp-static-archive candidate 2015                        # a new copy next to the live one
+wp-static-archive compare --candidates 2015             # what a deploy would change
+wp-static-archive deploy 2015                           # publish it
+```
+
+`candidate` builds into `<archive>.candidate`: for the length of the mirror,
+nginx lets WordPress answer requests that carry a token only this run has,
+so the public keeps the archive, and nginx ends as it was. It needs sudo for
+that route, and `deploy` uses the same one. Give several names, or `--all`
+for every live site; they run one after another with a log each.
+`compare --snapshot DIR` shows what a deploy changed, and `restore` puts a
+site's snapshot back.
 
 Archive one site at a time and build a few times before you deploy: [docs/workflow.md](docs/workflow.md) walks through reading the
 reports, checking the pages and fixing what you find.
@@ -129,7 +159,7 @@ shell and browser access is good at exactly that.
 Point it at [docs/workflow.md](docs/workflow.md) (how to archive a site) and
 [AGENTS.md](AGENTS.md) (safety rules, layout, how to change the tool). Agents
 that look for `AGENTS.md` or `CLAUDE.md` pick it up automatically. Let the
-agent build and inspect, and keep `--deploy` (sudo, nginx) and deleting old
+agent build and inspect, and keep `deploy` (sudo, nginx) and deleting old
 installs for yourself.
 
 ## Settings
@@ -145,9 +175,14 @@ installs for yourself.
 | `EXTERNAL_LINKS` | `keep` | Links to other sites: `keep` (report only), `annotate`, `wayback` or `off`; see [docs/external-links.md](docs/external-links.md) |
 | `LINK_HOSTS` | `~/.config/wp-static-archive/link-hosts.txt` | Per-host decisions for those links |
 | `LINK_LOOKUP_MINUTES` | `5` | Time per build for Wayback Machine lookups; `0` for no limit. The next build continues the rest. |
-| `PROTECTED_CONTENT` | `skip` | Password-protected pages: `skip` (a note in place of the password box; the passwords are never read) or `archive` (unlocked with their WordPress passwords and kept behind basic auth; only serve such an archive with `--deploy` or a server set up for `routes.json`'s `protected` paths) |
+| `PROTECTED_CONTENT` | `skip` | Password-protected pages: `skip` (a note in place of the password box; the passwords are never read) or `archive` (unlocked with their WordPress passwords and kept behind basic auth; only serve such an archive with `deploy` or a server set up for `routes.json`'s `protected` paths) |
 | `COPY_MODE` | `copy` | `copy`: the archive's files are its own. `hardlink`: uploads, converted videos and fix-list restores are hard links into the install or cache (no extra disk; nothing may write through them) |
 | `NGINX_DIR` | `/etc/nginx` | Where nginx blocks are written |
+
+The list of sites is `~/.config/wp-static-archive/sites`, one tab-separated
+line per site (URL, install, archive folder, `built` or `live`). `build` and
+`deploy` keep it up to date; delete a line to forget a site. Archives deployed
+before the list existed are added with `wp-static-archive import-nginx`.
 
 ## Tests
 

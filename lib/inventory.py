@@ -5,7 +5,7 @@ decision before it goes live.
   lib/inventory.py --site DIR --reports DIR [--fixes FILE] [--report-only]
 
 Run by wp-static-archive after link repair, or by hand (or by
-tests/regress/regress inventory) on an existing archive with --report-only,
+wp-static-archive inventory) on an existing archive with --report-only,
 which changes nothing.
 
 Every file in the archive (not .archive/) is put in one of three classes, by
@@ -17,7 +17,7 @@ confidential document doesn't make it public.
              removed from the archive (unless the fix list allows the path)
   review     archives, office documents and spreadsheets, CSV, Keynote, and
              any name with backup, dump, export, private, secret, password,
-             confidential or internal in it: kept, but --deploy and the
+             confidential or internal in it: kept, but deploy and the
              Wayback submission refuse the archive until the fix list
              allows or removes each one
   ordinary   everything else (pages, images, video, PDFs): kept; the

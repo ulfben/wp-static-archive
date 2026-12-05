@@ -14,7 +14,7 @@ def slurp(f):
         return fh.read()
 
 
-SCRIPT = slurp(os.path.join(ROOT, 'wp-static-archive'))
+SCRIPT = slurp(os.path.join(ROOT, 'lib', 'build.sh'))
 PATTERN = re.search(r'--reject-regex "(.*)"', SCRIPT).group(1).replace('\\$', '$')
 QUERIES = dict(plain=re.search(r"if \[\[ -z \$PERMA \]\]; then\s+REJECT_QUERY='([^']*)'", SCRIPT).group(1),
                pretty=re.search(r"else\s+REJECT_QUERY='([^']*)'", SCRIPT).group(1))

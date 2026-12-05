@@ -2,8 +2,8 @@
 import glob, os, py_compile, shutil, subprocess, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PYTHON = [os.path.join(ROOT, f) for f in ('wp-static-archive-verify', 'wp-static-archive-submit',
-                                         os.path.join('tests', 'regress', 'regress'))] + \
+PYTHON = [os.path.join(ROOT, f) for f in ('wp-static-archive', 'wp-static-archive-verify',
+                                         'wp-static-archive-submit')] + \
     glob.glob(os.path.join(ROOT, 'lib', '*.py'))
 
 
@@ -15,7 +15,7 @@ class Syntax(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('bash'), 'no bash')
     def test_bash(self):
-        p = subprocess.run(['bash', '-n', os.path.join(ROOT, 'wp-static-archive')], capture_output=True, text=True)
+        p = subprocess.run(['bash', '-n', os.path.join(ROOT, 'lib', 'build.sh')], capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
 
     @unittest.skipUnless(shutil.which('php'), 'no php')

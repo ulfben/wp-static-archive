@@ -1,12 +1,11 @@
-"""tests/regress/regress: compare --strict and restore, on a made-up nginx dir."""
-import contextlib, importlib.machinery, importlib.util, io, os, shutil, tempfile, unittest
+"""lib/archives.py: compare --strict, candidates and restore, on made-up archives
+and a made-up nginx dir (for restore's block)."""
+import contextlib, io, os, shutil, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PATH = os.path.join(ROOT, 'tests', 'regress', 'regress')
-_loader = importlib.machinery.SourceFileLoader('regress', PATH)
-_spec = importlib.util.spec_from_loader('regress', _loader)
-regress = importlib.util.module_from_spec(_spec)
-_loader.exec_module(regress)
+sys.path.insert(0, os.path.join(ROOT, 'lib'))
+import archives as regress  # noqa: E402
+from sites import Site  # noqa: E402
 
 
 def block(path, root, note=''):
@@ -38,15 +37,18 @@ class Regress(unittest.TestCase):
         old, regress.NGINX_DIR = regress.NGINX_DIR, self.nginx
         self.addCleanup(setattr, regress, 'NGINX_DIR', old)
         self.base = os.path.join(self.tmp, 'snap')
+        self.sites = {y: Site(f'https://example.org/{y}/', f'/srv/wp/{y}', os.path.join(self.static, y), 'live')
+                      for y in ('2015', '2016')}
 
     def snapshot(self):
         for year in ('2015', '2016'):
             shutil.copytree(os.path.join(self.static, year), os.path.join(self.base, 'example.org', year))
         shutil.copy(self.snippet, self.base)
 
-    def compare(self, *wanted, strict=False, candidates=False):
+    def compare(self, strict=False, candidates=False):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-            regress.compare(self.base, list(wanted), strict, candidates)
+            regress.compare(list(self.sites.values()), snapshots=None if candidates else self.base,
+                            candidates=self.base if candidates else None, strict=strict)
 
     def test_saved_block_is_one_path_even_without_a_final_newline(self):
         text = block('/2015/', '/s') + block('/2016/', '/s').rstrip('\n')
@@ -95,7 +97,21 @@ class Regress(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.compare(strict=True, candidates=True)
 
-    def test_candidates_build_next_to_the_live_archives(self):
+    def test_candidates_next_to_the_live_archives_by_default(self):
+        for year in ('2015', '2016'):
+            shutil.copytree(os.path.join(self.static, year), os.path.join(self.static, year + '.candidate'))
+        shutil.rmtree(os.path.join(self.static, '2016.candidate', 'about'))
+        os.environ['XDG_STATE_HOME'], env = self.tmp, os.environ.get('XDG_STATE_HOME')
+        self.addCleanup(lambda: os.environ.pop('XDG_STATE_HOME') if env is None
+                        else os.environ.__setitem__('XDG_STATE_HOME', env))
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                self.assertRaises(SystemExit):
+            regress.compare(list(self.sites.values()), candidates='', strict=True)
+        with open(os.path.join(self.tmp, 'wp-static-archive', 'compare', 'example.org_2016.txt'),
+                  encoding='utf-8') as fh:
+            self.assertIn('## REMOVED (1)\nabout/index.html', fh.read())
+
+    def test_several_builds_ask_for_sudo_once_and_log_each(self):
         calls = []
 
         class Done:
@@ -109,13 +125,14 @@ class Regress(unittest.TestCase):
         os.environ['XDG_STATE_HOME'], env = self.tmp, os.environ.get('XDG_STATE_HOME')
         self.addCleanup(lambda: os.environ.pop('XDG_STATE_HOME') if env is None
                         else os.environ.__setitem__('XDG_STATE_HOME', env))
-        with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as e:
-            regress.candidates(self.base, ['example.org/2016'])
-        self.assertEqual(e.exception.code, 0)
+        jobs = [(s, ['--candidate', s.url, s.install]) for s in self.sites.values()]
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(regress.run_builds(jobs, 'candidate'), 0)
         self.assertEqual(calls[0], ['sudo', '-v'])
-        self.assertEqual(calls[1][1:], ['--candidate', 'https://example.org/2016/', '/srv/wp/2016',
-                                         os.path.join(self.base, 'example.org', '2016')])
-        self.assertEqual(sorted(os.listdir(self.static)), ['2015', '2016'])
+        self.assertEqual(calls[1], [regress.BUILD, '--candidate', 'https://example.org/2015/', '/srv/wp/2015'])
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp, 'wp-static-archive', 'logs',
+                                                    'example.org_2016.candidate.log')))
 
     @unittest.skipUnless(shutil.which('cp'), 'no cp')
     def test_restore_swaps_the_folder_and_keeps_the_rebuilt_copy(self):
@@ -123,7 +140,7 @@ class Regress(unittest.TestCase):
         live = os.path.join(self.static, '2015')
         write(os.path.join(live, 'index.html'), 'regressed')
         with contextlib.redirect_stdout(io.StringIO()):
-            regress.restore(self.base, ['example.org/2015'])
+            regress.restore(self.base, self.sites['2015'])
         with open(os.path.join(live, 'index.html'), encoding='utf-8') as fh:
             self.assertEqual(fh.read(), '<p>2015</p>')
         kept = [d for d in os.listdir(self.static) if d.startswith('2015.regressed-')]
@@ -132,7 +149,7 @@ class Regress(unittest.TestCase):
 
     def test_restore_without_a_snapshot_changes_nothing(self):
         with self.assertRaises(SystemExit):
-            regress.restore(self.base, ['example.org/2015'])
+            regress.restore(self.base, self.sites['2015'])
         self.assertEqual(sorted(os.listdir(self.static)), ['2015', '2016'])
 
 
