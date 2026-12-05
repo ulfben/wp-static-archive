@@ -6,6 +6,7 @@ UPDATE_EXPECTED=1 python3 -m unittest tests.test_routes, then review the diff.
 """
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -99,6 +100,20 @@ class Block(unittest.TestCase):
     def block(self, *args):
         return run('block', '--archive', self.archive, '--root', '/var/www/example.org/static',
                    '--htpasswd', '/etc/nginx/htpasswd-example.org', *args).stdout.decode()
+
+    def test_whole_block_unchanged(self):
+        """Every kind of rule, in one whole block. tests/expected/routes/block.txt
+        is what build.sh's own new_block printed before this moved here, so the
+        blocks on servers stay as they are (the date is DATE)."""
+        run('write', '--out', self.archive / '.archive' / 'routes.json', '--path', '/2015/',
+            '--plain-permalinks', '--query-loop-pages', '--flash-to-mp4',
+            '--redirection', FIXTURE / 'redirection.tsv', '--moved', FIXTURE / 'moved.tsv',
+            '--protect', '/2015/protected/', '/2015/secret/')
+        actual = re.sub(r'(made by wp-static-archive on )\d{4}-\d{2}-\d{2}', r'\1DATE', self.block())
+        expected = EXPECTED / 'block.txt'
+        if os.environ.get('UPDATE_EXPECTED'):
+            expected.write_bytes(actual.encode())
+        self.assertEqual(expected.read_bytes().decode(), actual)
 
     def test_new_block(self):
         b = self.block()
