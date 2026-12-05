@@ -23,6 +23,8 @@ built around, with as little JavaScript as possible:
     ones, a jQuery toggle a <details>, script-drawn scrollbars native scrolling.
   * Google Fonts are copied into the archive (archive-fonts/), so pages do not
     depend on Google and old http:// links are not blocked as mixed content.
+    A variable font's rule repeated for every weight becomes one rule with a
+    weight range.
   * Small theme fixes for what modern WordPress styles did to old themes
     (themes/<theme>.css, added to pages that use that theme).
   * Theme and page-builder scripts that only did what HTML and CSS do now
@@ -677,7 +679,38 @@ def fonts(f, t, done, is_css=False):
             return m.group(0)
         done.add('Google Fonts copied into the archive')
         return f'url({ref_from(f, dest)})'
-    return GSTATIC.sub(direct, t)
+    return merge_font_weights(GSTATIC.sub(direct, t), done)
+
+
+# Google serves variable fonts (Roboto, Open Sans, ...) as one file per alphabet
+# and style, but its CSS repeats the rule for every weight asked for, all
+# pointing at that file: the Fonts Plugin inlines 162 such rules (99 KB) into
+# every page. Rules that differ only in a weight of an unbroken run of hundreds
+# become one rule with that weight range, which renders those weights the same.
+FONT_FACE = re.compile(r'(?:/\*[^*]*\*/\s*)?@font-face\s*\{([^{}]*)\}[ \t]*\n?')
+FONT_WEIGHT = re.compile(r'font-weight:\s*(\d00)\s*;')
+
+
+def merge_font_weights(t, done):
+    if t.count('@font-face') < 2:
+        return t
+    groups = {}
+    for m in FONT_FACE.finditer(t):
+        w = FONT_WEIGHT.findall(m.group(1))
+        if len(w) == 1:
+            groups.setdefault(FONT_WEIGHT.sub('', m.group(1)), []).append((m, int(w[0])))
+    drop, first = set(), {}
+    for rules in groups.values():
+        weights = sorted(w for _, w in rules)
+        if len(rules) < 2 or weights != list(range(weights[0], weights[-1] + 100, 100)):
+            continue
+        m = rules[0][0]
+        first[m.start()] = FONT_WEIGHT.sub(f'font-weight: {weights[0]} {weights[-1]};', m.group(0), count=1)
+        drop.update(r.start() for r, _ in rules[1:])
+    if not first:
+        return t
+    done.add('font rules for each weight of a variable font -> one rule with a weight range')
+    return FONT_FACE.sub(lambda m: first.get(m.start(), '' if m.start() in drop else m.group(0)), t)
 
 
 # ------------------------------------------------------------------ theme fixes

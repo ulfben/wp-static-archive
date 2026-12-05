@@ -171,3 +171,26 @@ class Modernize(ArchiveFixture):
         self.assertNotIn('Cached:', text)
         self.assertNotIn('from cache', text)
         self.assertIn('<table></table>', text)
+
+    def test_font_weights_of_a_variable_font_merge(self):
+        def face(family, style, weight, file, rng='U+0000-00FF'):
+            return (f"/* latin */\n@font-face {{\n  font-family: '{family}';\n  font-style: {style};\n"
+                    f"  font-weight: {weight};\n  src: url(archive-fonts/{file}.woff2) format('woff2');\n"
+                    f"  unicode-range: {rng};\n}}\n")
+        css = ''.join(face('Roboto', s, w, f'r-{s}') for s in ('normal', 'italic') for w in range(100, 1000, 100))
+        css += face('Roboto', 'normal', 400, 'r-normal', 'U+0100-024F')       # alone: stays
+        css += face('Lato', 'normal', 400, 'lato') + face('Lato', 'normal', 700, 'lato')   # a gap: stays
+        css += face('Oswald', 'normal', 400, 'o-400') + face('Oswald', 'normal', 500, 'o-500')  # two files
+        page = self.site / 'faces.html'
+        page.write_text(f'<html><head><style>\n{css}</style></head><body><p>x</p></body></html>', encoding='utf-8')
+        self.modernize()
+        text = slurp(page)
+        self.assertEqual(2 + 1 + 2 + 2, text.count('@font-face'))
+        for style in ('normal', 'italic'):
+            self.assertIn(f"font-style: {style};\n  font-weight: 100 900;\n  src: url(archive-fonts/r-{style}.woff2)", text)
+        self.assertEqual(2, text.count('font-weight: 100 900;'))
+        self.assertEqual(text.count('/* latin */'), text.count('@font-face'))   # each kept rule keeps its comment
+        for kept in ('lato.woff2', 'o-400.woff2', 'o-500.woff2', 'font-weight: 700;'):
+            self.assertIn(kept, text)
+        self.modernize()
+        self.assertEqual(text, slurp(page))
