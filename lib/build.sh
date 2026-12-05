@@ -258,6 +258,19 @@ cleanup() {
 trap cleanup EXIT
 
 write_root() { $SUDO tee "$1" >/dev/null; }             # stdin -> root-owned file
+# Replace a root-owned file with what a command prints, when the command reads
+# that file itself. Never `cmd FILE | write_root FILE`: tee empties FILE when it
+# opens it, and if that comes before cmd has read it, cmd reads nothing. (It
+# did: an emptied site config passed nginx -t and took the site off port 80.)
+# So the output goes to a file first, and an empty result for a file that
+# wasn't empty is refused.
+replace_root() {
+  local f=$1 new; shift
+  new=$(mktemp "$BK/new.XXXX")
+  "$@" > "$new" || die "could not write the new $f"
+  [[ -s $new || ! -s $f ]] || die "the new $f came out empty; left as it was"
+  write_root "$f" < "$new"
+}
 backup() {                                               # remember a file's current state
   local f=$1 key; key=$(echo "$f" | tr / _)
   [[ -e $BK/$key || -e $BK/$key.absent ]] && return 0
@@ -467,10 +480,11 @@ if [[ $WAS_STATIC -eq 1 ]]; then
   if [[ -n $PHP_PASS && -n $DOCROOT ]]; then
     log "already static: WordPress answers $URLPATH to this run only while it is rebuilt"
     TOKEN=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-    { without_block; gated_block; } | write_root "$SNIP"
+    with_gated_block() { without_block; gated_block; }
+    replace_root "$SNIP" with_gated_block
   else                                            # PUBLIC_REBUILD=1, checked above
     log "already static: PUBLIC_REBUILD=1, so $URLPATH leaves $SNIPNAME and WordPress answers everyone while it is rebuilt"
-    without_block | write_root "$SNIP"
+    replace_root "$SNIP" without_block
   fi
   apply_nginx
 fi
@@ -1151,7 +1165,7 @@ for c in "${CONFS[@]}"; do
   grep -qF "include snippets/$SNIPNAME;" "$c" && continue
   log "including $SNIPNAME in $c"
   backup "$c"
-  sed -E "\#^\s*root\s+${DOCROOT//./\\.}/?\s*;#a\    include snippets/$SNIPNAME;" "$c" | write_root "$c"
+  replace_root "$c" sed -E "\#^\s*root\s+${DOCROOT//./\\.}/?\s*;#a\    include snippets/$SNIPNAME;" "$c"
 done
 apply_nginx
 
