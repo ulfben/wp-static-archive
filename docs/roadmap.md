@@ -234,13 +234,16 @@ Steps (PR A unless noted):
   rewritten around the two kinds of command: first contact (`build URL
   --install`) and sites the tool knows (everything else).
 - [ ] On the server after merge: `import-nginx`, check `list` shows every
-  archive, then a candidate run and a deploy with the new commands.
-- [ ] PR B: `wp-static-archive-verify` and `wp-static-archive-submit` become
+  archive, then a candidate run and a deploy with the new commands. (Done
+  but the deploy: import, list, and a candidate and compare of 2018.)
+- [x] PR B: `wp-static-archive-verify` and `wp-static-archive-submit` become
   `verify` and `submit`, finding sites through the same list.
 
 Done when: one executable, every server task from `help`, nothing under
 `tests/` that a person runs to operate a server, and nginx read only by the
-commands that change it (and once by `import-nginx`).
+commands that change it (and once by `import-nginx`). `submit` also reads a
+site's nginx block, if there is one, for logins added by hand: a capture
+can't be taken back, so it stays on the safe side.
 
 ### Phase 5: Browser checks
 

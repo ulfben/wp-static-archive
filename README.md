@@ -48,9 +48,9 @@ re-applied on every rebuild.
 - Keeps a list of the sites it archived, so every later command takes a short
   name (`deploy 2015`), and works on many sites at once: snapshot, compare,
   inventory, restore.
-- `wp-static-archive-verify` compares each archive with its install to catch
+- `verify` compares each archive with its install to catch
   missing pages, text, comments and files.
-- `wp-static-archive-submit` asks the Wayback Machine to capture every live
+- `submit` asks the Wayback Machine to capture every live
   archive, so a copy survives your server
   ([docs/wayback.md](docs/wayback.md)).
 
@@ -87,8 +87,7 @@ The tool itself, as the user who will run it (not root). `~/bin` is on the
 ```sh
 git clone https://github.com/ulfben/wp-static-archive.git ~/wp-static-archive
 mkdir -p ~/bin ~/.config/wp-static-archive/fixes
-ln -s ~/wp-static-archive/wp-static-archive ~/wp-static-archive/wp-static-archive-verify \
-      ~/wp-static-archive/wp-static-archive-submit ~/bin/
+ln -s ~/wp-static-archive/wp-static-archive ~/bin/
 ```
 
 Update with `git -C ~/wp-static-archive pull`.
@@ -112,8 +111,8 @@ other site has that path.
 wp-static-archive build 2015                 # again, after a fix
 wp-static-archive deploy 2015                # serve it in WordPress's place (sudo)
 wp-static-archive list
-wp-static-archive-verify
-wp-static-archive-submit --dry-run
+wp-static-archive verify 2015                # compare the archive with the install
+wp-static-archive submit --dry-run           # what the Wayback Machine would get
 ```
 
 `build` only builds: no sudo, and nothing outside the output folder changes.

@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 
-VERIFY = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'wp-static-archive-verify'))
+VERIFY = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'lib' / 'verify.py'))
 
 
 class VerifyReferences(unittest.TestCase):

@@ -183,7 +183,7 @@ basic-auth password file first (the tool tells you the command).
 Then verify the live archive against the install:
 
 ```sh
-wp-static-archive-verify example.org/2015
+wp-static-archive verify 2015
 ```
 
 It should report 0 problems. The details are in

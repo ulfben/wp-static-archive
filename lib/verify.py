@@ -1,13 +1,10 @@
-#!/usr/bin/env python3
 """Check every static archive against the WordPress install it was made from.
 
-    wp-static-archive-verify                   # all archives
-    wp-static-archive-verify example.org/2015 ...
+    wp-static-archive verify                 # every live site
+    wp-static-archive verify 2015 gga09 ...
 
-Read-only: needs no sudo and changes nothing. It finds the archives from the
-nginx blocks wp-static-archive wrote (NGINX_DIR/snippets/static-archive-*.conf,
-NGINX_DIR from the environment or the config file, default /etc/nginx)
-and, for each one, checks that:
+Read-only: needs no sudo and changes nothing. It finds the sites in the list
+of sites (lib/sites.py) and, for each one, checks that:
 
   pages   every published post and page, and every category and tag with
           posts, has a saved page in the archive
@@ -30,7 +27,6 @@ same counts and the problem lines as <host>_<path>.json for scripts and
 agents, and the summary to stdout. Exit status 1 if anything was lost.
 """
 import fnmatch
-import glob
 import html
 import json
 import os
@@ -43,24 +39,7 @@ import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
 
-def config_value(name, default):
-    """NAME from the environment, else from the config file the build reads."""
-    if os.environ.get(name):
-        return os.environ[name]
-    conf = os.path.join(os.environ.get('WP_STATIC_ARCHIVE_CONFIG') or os.path.join(
-        os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'wp-static-archive'), 'config')
-    try:
-        for line in open(conf, encoding='utf-8'):
-            m = re.match(r'\s*(?:export\s+)?' + name + r'''=(['"]?)(.*)\1\s*$''', line)
-            if m:
-                return os.path.expanduser(m.group(2))
-    except OSError:
-        pass
-    return default
-
-
-SNIPPETS = os.path.join(config_value('NGINX_DIR', '/etc/nginx'), 'snippets', 'static-archive-*.conf')
-HELPER = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'lib', 'wp-helper.php')
+HELPER = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'wp-helper.php')
 REPORTS = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),
                        'wp-static-archive', 'verify')
 UA = 'wp-static-archive-verify'
@@ -77,19 +56,6 @@ IMG_EXT = ['jpg', 'jpeg', 'png', 'gif', 'JPG', 'JPEG', 'PNG', 'GIF']
 
 
 # ------------------------------------------------------------------ discovery
-
-def archives():
-    """(host, url path, WordPress dir, archive dir) for every archive nginx serves."""
-    for conf in sorted(glob.glob(SNIPPETS)):
-        host = re.search(r'static-archive-(.+)\.conf$', conf).group(1)
-        text = open(conf, encoding='utf-8').read()
-        for m in re.finditer(r'# BEGIN static-archive (\S+)\n(.*?)# END static-archive', text, re.S):
-            path, body = m.group(1), m.group(2)
-            wp = re.search(r' from (/\S+?)\.?$', body, re.M)
-            root = re.search(r'^\s*root\s+(\S+);', body, re.M)
-            if wp and root:
-                yield host, path, wp.group(1), os.path.join(root.group(1), path.strip('/'))
-
 
 # ------------------------------------------------------------------ text
 
@@ -600,15 +566,14 @@ COLS = [('pages', 'pages'), ('pages missing', 'pg miss'), ('text lines', 'lines'
         ('disk changed', 'size diff')]
 
 
-def main():
-    wanted = [w.strip('/') for w in sys.argv[1:]]
-    found = list(archives())
+def main(chosen, live):
+    """Check the chosen sites (lib/sites.py Site); `live` are all live sites,
+    for links from one archive to another on the same host."""
+    found = [(s.host, s.path, s.install, s.archive) for s in live]
     os.makedirs(REPORTS, exist_ok=True)
     sites = []
-    for host, path, wp, root in found:
-        name = host + path.rstrip('/')
-        if wanted and name not in wanted:
-            continue
+    for c in chosen:
+        name, host, path, wp, root = c.name, c.host, c.path, c.install, c.archive
         if not os.path.isdir(wp) or not os.path.isdir(root):
             print(f'{name}: skipped, {wp if not os.path.isdir(wp) else root} is gone', file=sys.stderr)
             continue
@@ -631,8 +596,4 @@ def main():
         print(f'{s.name:<{w}}  ' + '  '.join(f'{s.counts.get(k, 0):>{len(h)}}' for k, h in COLS)
               + f'  {s.problems:>8}')
     print(f'\nDetails: {REPORTS}/<host>_<path>.txt (lines in CAPITALS are problems).')
-    sys.exit(1 if any(s.problems for s in sites) else 0)
-
-
-if __name__ == '__main__':
-    main()
+    return 1 if any(s.problems for s in sites) else 0

@@ -72,7 +72,7 @@ if ($mode === 'random-order') {
 }
 
 /*
- * verify-dump (used by wp-static-archive-verify): one JSON line per published post or
+ * verify-dump (used by wp-static-archive verify): one JSON line per published post or
  * page (its URL, title, content as the live site rendered it, approved comments)
  * and per category/tag with posts. Password-protected content is rendered
  * unlocked, as the archive keeps it behind its login. Reads only.

@@ -1,6 +1,8 @@
 """wp-static-archive: the command line. Every call starts with a command."""
 import argparse, difflib, os, sys
 
+import runpy
+
 import archives
 import sites as sitelist
 
@@ -37,6 +39,11 @@ Sites in the list (SITE: its URL, host/path, or just the path, like 2015):
   restore SITE --snapshot DIR    put one site's snapshot back, and its nginx block
   inventory [SITE...]            files each archive would leave out or hold for
                                  review, with the fix-list lines (changes nothing)
+  verify [SITE...]               compare each live archive with its install: pages,
+                                 text, comments, files (read-only)
+  submit [SITE...] [--dry-run] [--files]
+                                 ask the Wayback Machine to capture the live
+                                 archives (docs/wayback.md); --dry-run lists them
   list [SITE...]                 the list of sites
   import-nginx                   add the archives nginx serves to the list (once,
                                  for archives deployed before the list existed)
@@ -130,6 +137,15 @@ def parser():
     c = cmd('inventory', 'What each archive would leave out or hold for review, read-only.',
             'With the fix-list lines to add, in one report.')
     c.add_argument('sites', metavar='SITE', nargs='*')
+
+    c = cmd('verify', 'Compare each live archive with the WordPress install it was made from.',
+            'Pages, post text and comments, files the posts refer to, and the files the\n'
+            'build copies. Read-only. Reports in ~/.local/state/wp-static-archive/verify/\n'
+            '(<host>_<path>.txt and .json). Exit status 1 if anything was lost.')
+    c.add_argument('sites', metavar='SITE', nargs='*')
+
+    # submit keeps its own options (lib/submit.py); this entry is for the overview
+    sub.add_parser('submit', help='Submit live archives to the Wayback Machine.', add_help=False)
 
     c = cmd('list', 'The list of sites: name, status, URL, install and archive folder.')
     c.add_argument('sites', metavar='SITE', nargs='*')
@@ -267,6 +283,24 @@ def do_import(a, known):
     print(f'\n{len(found)} sites in {sitelist.list_file()}')
 
 
+def verify(chosen, every):
+    import verify as v
+    return v.main(chosen, every)
+
+
+def submit(args):
+    """lib/submit.py, which parses its own options."""
+    argv = sys.argv
+    sys.argv = ['wp-static-archive submit', *args]
+    try:
+        runpy.run_path(os.path.join(LIB, 'submit.py'), run_name='__main__')
+    except SystemExit as e:
+        return e.code if isinstance(e.code, int) or e.code is None else (print(e.code, file=sys.stderr) or 1)
+    finally:
+        sys.argv = argv
+    return 0
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     p, sub = parser()
@@ -278,10 +312,14 @@ def main(argv=None):
         close = difflib.get_close_matches(argv[0], names, n=1)
         die(f"unknown command '{argv[0]}'" + (f'; did you mean {close[0]}?' if close else '')
             + ' (wp-static-archive help lists them)')
+    if argv[0] == 'submit':
+        return submit(argv[1:])
     a = p.parse_args(argv)
     if a.command == 'help':
         if not a.topic:
             print(OVERVIEW, end='')
+        elif a.topic == 'submit':
+            return submit(['--help'])
         elif a.topic in names:
             sub.choices[a.topic].print_help()
         else:
@@ -292,5 +330,6 @@ def main(argv=None):
            'list': do_list, 'import-nginx': do_import,
            'snapshot': lambda a, k: archives.snapshot(os.path.abspath(a.dir), live(k, a.sites)),
            'restore': lambda a, k: archives.restore(os.path.abspath(a.snapshot), live(k, [a.site])[0]),
-           'inventory': lambda a, k: archives.inventory(live(k, a.sites), sitelist.config_dir())}
+           'inventory': lambda a, k: archives.inventory(live(k, a.sites), sitelist.config_dir()),
+           'verify': lambda a, k: verify(live(k, a.sites), live(k, []))}
     return run[a.command](a, known) or 0
