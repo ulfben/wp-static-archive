@@ -16,7 +16,7 @@ built around, with as little JavaScript as possible:
     media editor that some themes loaded on every page, page preloaders.
   * Social widgets (Twitter, Facebook, Instagram) become the plain links and
     quotes they fall back to; dead embeds (a closed poll, a radio player that
-    refuses framing) become links; a Google map (JS API with a key) becomes an
+    refuses framing) become links; a Google map (JS API with a key, or an old http:// frame) becomes an
     OpenStreetMap embed and a link.
   * jQuery-driven slideshows and carousels become a CSS crossfade, a jQuery
     video background a native <video>, jQuery drop-down menus and tooltips CSS
@@ -266,6 +266,34 @@ INSTAGRAM = re.compile(r'<blockquote class="instagram-media"(.*?)</blockquote>',
 SR_FRAME = re.compile(r'<iframe\b[^>]*\bsrc="https?://(?:www\.)?sverigesradio\.se/embed/publication/(\d+)[^"]*"[^>]*>\s*</iframe>', re.I)
 POLL_FRAME = re.compile(r'<iframe\b[^>]*\bsrc=[\'"]https?://poll\.fbapp\.io/[^>]*>\s*</iframe>', re.I)
 OTTER_MAP = re.compile(r'<div style="height:([^"]*)" class="wp-block-themeisle-blocks-google-map" id="([\w-]+)"></div>')
+# The embed code Google Maps gave out until ~2013: an iframe of maps.google.com
+# with the map in its query (ll= centre, z= zoom, q= the place searched for).
+# Old copies use http://, which browsers block on an https page. The code came
+# with a "View larger map" link below the frame, which the caption replaces;
+# a paragraph holding only those two becomes the figure.
+GOOGLE_MAP_FRAME = re.compile(r'''(<p>\s*)?<iframe\b[^>]*\bsrc=["'](?:https?:)?//maps\.google\.[a-z.]+/maps\?'''
+                              r'''((?=[^"']*output=embed)[^"']*)["'][^>]*>\s*</iframe>'''
+                              r'''(?:\s*<br\s*/?>\s*(?:<small>)?<a\b[^>]*\bhref=["'](?:https?:)?//maps\.google\.[^>]*>'''
+                              r'''\s*View larger map\s*</a>(?:</small>)?)?(\s*</p>)?''', re.I)
+
+
+def osm_figure(lat, lon, zoom, style, place='', marker=True):
+    """An OpenStreetMap embed of lat/lon at a Google zoom level, with a caption link."""
+    d = 360 / 2 ** zoom * 1.2
+    bbox = f'{lon - d:.5f},{lat - d / 2:.5f},{lon + d:.5f},{lat + d / 2:.5f}'
+    pin = f'&amp;marker={lat},{lon}' if marker else ''
+    view = f'#map={zoom}/{lat}/{lon}'
+    if marker:
+        link = f'https://www.openstreetmap.org/?mlat={lat}&amp;mlon={lon}{view}'
+    elif place:
+        link = 'https://www.openstreetmap.org/search?query=' + html.escape(urllib.parse.quote(place)) + view
+    else:
+        link = 'https://www.openstreetmap.org/' + view
+    place = html.escape(place)
+    title = f'Map: {place}' if place else 'Map'
+    return (f'<figure class="archive-map"><iframe title="{title}" loading="lazy" style="{style}" '
+            f'src="https://www.openstreetmap.org/export/embed.html?bbox={bbox}&amp;layer=mapnik{pin}">'
+            f'</iframe><figcaption><a href="{link}">{place or "Open the map in OpenStreetMap"}</a></figcaption></figure>')
 
 # "Share this" buttons: links that ask a social network to post the current
 # page. In an archive they share nothing worth sharing and lead to dead or
@@ -351,18 +379,29 @@ def widgets(page, t, done):
         lat, lon, place, zoom = get('latitude'), get('longitude'), get('location') or '', int(get('zoom') or 15)
         if not (lat and lon):
             return m.group(0)
-        lat, lon = float(lat), float(lon)
-        d = 360 / 2 ** zoom * 1.2
-        bbox = f'{lon - d:.5f},{lat - d / 2:.5f},{lon + d:.5f},{lat + d / 2:.5f}'
         done.add('Google map (API key, JS) -> OpenStreetMap embed and link')
-        place = html.escape(html.unescape(place).strip())
-        title = f'Map: {place}' if place else 'Map'
-        caption = place or 'Open the map in OpenStreetMap'
-        return (f'<figure class="archive-map"><iframe title="{title}" loading="lazy" style="height:{height}" '
-                f'src="https://www.openstreetmap.org/export/embed.html?bbox={bbox}&amp;layer=mapnik&amp;marker={lat},{lon}">'
-                f'</iframe><figcaption><a href="https://www.openstreetmap.org/?mlat={lat}&amp;mlon={lon}#map={zoom}/{lat}/{lon}">'
-                f'{caption}</a></figcaption></figure>')
+        return osm_figure(float(lat), float(lon), zoom, f'height:{height}', html.unescape(place).strip())
     t = OTTER_MAP.sub(osm, t)
+
+    def old_map(m):
+        q = urllib.parse.parse_qs(html.unescape(m.group(2)))
+        one = lambda k: (q.get(k) or [''])[0]
+        ll = re.fullmatch(r'\s*(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)\s*', one('ll') or one('center'))
+        if not ll:
+            return m.group(0)
+        zoom = int(one('z')) if one('z').isdigit() else 15
+        frame = re.search(r'<iframe\b[^>]*>', m.group(0)).group(0)
+        size = [f'{k}:{v}px' for k, v in (('height', attr(ATTR('height'), frame)),
+                                         ('max-width', attr(ATTR('width'), frame))) if v and v.isdigit()]
+        done.add('Google Maps frame (http://, blocked on https pages) -> OpenStreetMap embed and link')
+        # the frame's centre is not where its pin was (Google moved the map
+        # to fit the pin's bubble), so the map has no pin; the place is named
+        fig = osm_figure(float(ll.group(1)), float(ll.group(2)), zoom, ';'.join(size) or 'height:300px',
+                         one('q').strip(), marker=False)
+        if m.group(1) and m.group(3):                # the paragraph held only the map
+            return fig
+        return (m.group(1) or '') + fig + (m.group(3) or '')
+    t = GOOGLE_MAP_FRAME.sub(old_map, t)
     t = share_buttons(t, done)
     return t
 

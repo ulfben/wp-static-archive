@@ -172,6 +172,23 @@ class Modernize(ArchiveFixture):
         self.assertNotIn('from cache', text)
         self.assertIn('<table></table>', text)
 
+    def test_old_google_maps_frame(self):
+        self.modernize()
+        self.assert_expected('google-map-frame.html')
+        page = slurp(self.site / 'google-map-frame.html')
+        self.assertNotIn('<iframe src="http://maps.google', page)
+        self.assertNotIn('View larger map', page)               # the caption links to the map now
+        # the paragraph that held only the map and its link is the figure now
+        self.assertIn('<h2>Venue</h2>\n<figure class="archive-map">', page)
+        self.assertIn('bbox=18.26235,57.62712,18.31508,57.65349&amp;layer=mapnik"', page)   # z=14 around ll=, no pin
+        self.assertIn('style="height:217px;max-width:512px"', page)
+        self.assertIn('<a href="https://www.openstreetmap.org/search?query=Wisby%20Strand%2C%20Strandv%C3%A4gen%204'
+                      '%2CVisby%2C%20Sweden#map=14/57.640302/18.288717">Wisby Strand, Strandvägen 4,Visby, Sweden</a>', page)
+        self.assertIn('Find us here: <figure class="archive-map">', page)      # maps.google.se, no place: a map link
+        self.assertIn('<a href="https://www.openstreetmap.org/#map=12/57.6/18.3">Open the map in OpenStreetMap</a>', page)
+        self.assertIn('https://maps.google.com/maps?q=Somewhere&amp;output=embed', page)   # no centre: left alone
+        self.assertIn('<p><a href="http://maps.google.com/maps?q=Wisby+Strand">Wisby Strand</a></p>', page)  # a link works
+
     def test_font_weights_of_a_variable_font_merge(self):
         def face(family, style, weight, file, rng='U+0000-00FF'):
             return (f"/* latin */\n@font-face {{\n  font-family: '{family}';\n  font-style: {style};\n"
