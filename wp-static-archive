@@ -60,7 +60,7 @@ set -euo pipefail
 
 # Version of this tool (everything in this repository). Bump it when the output
 # changes; every archived page names the version that built it.
-VERSION=2026.12.05.6
+VERSION=2026.12.05.7
 
 CONFIG_DIR=${WP_STATIC_ARCHIVE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/wp-static-archive}
 if [[ -f $CONFIG_DIR/config ]]; then
