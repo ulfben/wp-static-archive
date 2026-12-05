@@ -26,6 +26,9 @@ Sites in the list (SITE: its URL, host/path, or just the path, like 2015):
   deploy SITE... | --all         build and serve with nginx in WordPress's place,
                                  or rebuild what is served (sudo). --all: every
                                  live site
+  deploy SITE... | --all --candidate [--dir DIR]
+                                 publish each site's candidate as it is: no
+                                 rebuild, no WordPress needed (sudo)
   candidate SITE... | --all [--dir DIR]
                                  build a new copy of a live site next to it
                                  (<archive>.candidate, or DIR/<host>/<path>), to
@@ -100,13 +103,19 @@ def parser():
             'Needs sudo (asked once). Refuses to publish a copy that lacks published\n'
             'posts, or holds files no one has decided about yet (see the build report).\n'
             'A live site is rebuilt: WordPress answers only this run while it is\n'
-            'mirrored, the public keeps the archive. Any failure puts nginx and the\n'
-            'previous archive back. --all: every live site, one after another, with a\n'
-            'log each.')
+            'mirrored, the public keeps the archive. Each published build has a folder\n'
+            'of its own (<archive>.builds/<time>/<path>) and the nginx reload switches\n'
+            'to it, so no request gets new files under the old rules. Any failure puts\n'
+            'nginx back; the previous archive is never touched. --all: every live site,\n'
+            'one after another, with a log each. --candidate: publish the candidate\n'
+            'next to each site (or under --dir) instead of building again; its report\n'
+            'must be ready to deploy, for this site and install.')
     c.add_argument('sites', metavar='SITE', nargs='*')
     c.add_argument('--all', action='store_true', help='every live site')
     c.add_argument('--install', metavar='DIR', help='for one new SITE: the WordPress install')
     c.add_argument('--output', metavar='DIR', help='for one site not live yet: where to put it')
+    c.add_argument('--candidate', action='store_true', help="publish each site's candidate as it is")
+    c.add_argument('--dir', metavar='DIR', help='with --candidate: the folder candidate --dir built into')
 
     c = cmd('candidate', 'Build a new copy of a live site next to it, to compare before deploying.',
             'The live archive and nginx end as they were; for the length of the mirror\n'
@@ -289,6 +298,15 @@ def do_deploy(a, known):
         die('deploy needs SITEs, or --all for every live site')
     if (a.install or a.output) and len(a.sites) != 1:
         die('--install and --output are for deploying one site')
+    if a.candidate:
+        if a.install or a.output:
+            die('--install and --output are for a build; deploy --candidate publishes a candidate as it is')
+        by_url = {s.url: s for s in known}
+        jobs = []
+        for c in archives_for(known, a):
+            s = by_url[c.url]
+            jobs.append((s, ['--promote', c.archive, s.url, s.install] + ([s.base] if s.archive else [])))
+        return archives.run_builds(jobs, 'deployed')
     if a.all:
         todo = chosen(known, [], every=True)
     elif len(a.sites) == 1:
@@ -297,7 +315,7 @@ def do_deploy(a, known):
         todo = chosen(known, a.sites)
     jobs = []
     for s in todo:
-        out = a.output or (s.archive if s.status == 'live' else None)
+        out = a.output or (s.base if s.status == 'live' else None)
         jobs.append((s, ['--deploy', s.url, s.install] + ([out] if out else [])))
     return archives.run_builds(jobs, 'deployed')
 
@@ -323,15 +341,15 @@ def live(known, words):
 
 def candidate_of(site, base=None):
     """Where a site's candidate is: next to its archive, or under candidate --dir's DIR."""
-    return archives.in_dir(base, site) if base else site.archive + '.candidate'
+    return archives.in_dir(base, site) if base else site.base + '.candidate'
 
 
 def archives_for(known, a):
     """The archive each chosen site's command reads, as sites whose archive is
     that folder. SITEs named may be built or live; none named, every live
     site. --candidate: the candidate next to each (or under --dir), which must
-    be that site's (its report.json says so). The one way verify, inventory
-    and (later) promote and check pick an archive."""
+    be that site's (its report.json says so). The one way verify, inventory,
+    deploy --candidate and (later) check pick an archive."""
     if a.dir and not a.candidate:
         die('--dir goes with --candidate')
     out = []

@@ -5,6 +5,10 @@ CONFIG_DIR/sites, one tab-separated line per site:
   URL  WordPress install  archive folder  status
 
 status is `built` (a copy, not served) or `live` (served in WordPress's place).
+A live archive is in a folder of its own for each published build,
+<name>.builds/<time>/<path> (nginx serves that folder's root with the URL
+path below it, and the reload switches to the next one); <name> is where
+the site's candidate goes, as <name>.candidate.
 lib/build.sh adds or updates a line after every successful build and deploy;
 a candidate leaves the list as it is. It is plain text: read it, or delete a
 line to forget a site (its files stay where they are).
@@ -44,6 +48,23 @@ class Site(namedtuple('Site', 'url install archive status')):
     @property
     def sub(self):
         return self.path.strip('/')
+
+    @property
+    def base(self):
+        """The archive's name: its folder without the .builds/<time> part a
+        published build is in. Candidates go next to it."""
+        return base_of(self.archive)
+
+
+BUILDS = re.compile(r'(.+)\.builds[/\\][^/\\]+([/\\].+)')     # either separator: tests run on Windows too
+
+
+def base_of(archive):
+    """An archive folder's name: <name> for <name>.builds/<time>/<path>, where
+    <name> ends in <path>; any other folder is its own name."""
+    m = BUILDS.fullmatch(archive or '')
+    same = m and m.group(1).replace('\\', '/').endswith(m.group(2).replace('\\', '/'))
+    return m.group(1) if same else archive
 
 
 def config_dir():

@@ -91,17 +91,22 @@ export USER_AGENT="wp-static-archive/$VERSION"   # also used by lib/fixup.py
 
 die() { echo "error: $*" >&2; exit 1; }
 log() { echo "[$(date +%H:%M:%S)] $*"; }
-usage="usage: lib/build.sh [--deploy | --candidate] <site-url/> <wp-install-dir> [output-dir] (use wp-static-archive)"
+usage="usage: lib/build.sh [--deploy | --candidate | --promote BUILD] <site-url/> <wp-install-dir> [output-dir] (use wp-static-archive)"
 
 # Build (the default), --deploy (build, then serve it), or --candidate: build a
 # new copy of a path that is already static next to the live one (by default
 # <archive>.candidate), to compare before deploying. A candidate never touches
-# the live archive, and nginx ends as it was.
-BUILD_ONLY=1; CANDIDATE=0
+# the live archive, and nginx ends as it was. --promote BUILD: serve a build
+# that is already made (a candidate) as it is, without WordPress.
+# A deploy or promote never replaces the folder nginx serves: each published
+# build gets a folder of its own, <output-dir>.builds/<time><path>, its block
+# names that folder, and the reload is the switch (step 4).
+BUILD_ONLY=1; CANDIDATE=0; PROMOTE=0; FROM=""
 while [[ ${1:-} == --* ]]; do
   case $1 in
     --deploy) BUILD_ONLY=0 ;;
     --candidate) CANDIDATE=1 ;;
+    --promote) BUILD_ONLY=0; PROMOTE=1; FROM=${2:-}; [[ -n $FROM ]] || die "--promote needs the build to publish; $usage"; shift ;;
     *) die "unknown option $1; $usage" ;;
   esac
   shift
@@ -113,7 +118,7 @@ URL=$1; WP=${2%/}
 HOST=${BASH_REMATCH[1]}; URLPATH=${BASH_REMATCH[2]}      # example.org, /2015/ (or /)
 SUB=${URLPATH%/}                                          # /2015 (or empty at the root)
 SITE_NAME=$HOST$SUB                                          # its name in the list of sites
-[[ -f $WP/wp-config.php ]] || die "no wp-config.php in $WP"
+[[ $PROMOTE -eq 1 || -f $WP/wp-config.php ]] || die "no wp-config.php in $WP"
 [[ $EXTERNAL_LINKS =~ ^(keep|annotate|wayback|off)$ ]] ||
   die "EXTERNAL_LINKS must be keep, annotate, wayback or off (is: $EXTERNAL_LINKS)"
 [[ $PROTECTED_CONTENT =~ ^(skip|archive)$ ]] ||
@@ -122,11 +127,12 @@ SITE_NAME=$HOST$SUB                                          # its name in the l
 [[ $LINK_LOOKUP_MINUTES =~ ^[0-9]+([.][0-9]+)?$ ]] ||
   die "LINK_LOOKUP_MINUTES must be a number of minutes, 0 for no limit (is: $LINK_LOOKUP_MINUTES)"
 NEEDS=(wp wget rsync curl perl python3)
+[[ $PROMOTE -eq 0 ]] || NEEDS=(curl python3)          # nothing is built
 [[ $BUILD_ONLY -eq 1 || -n ${NGINX_TEST:-} ]] || NEEDS+=(nginx)
 MISSING_TOOLS=()
 for t in "${NEEDS[@]}"; do command -v "$t" >/dev/null || MISSING_TOOLS+=("$t"); done
 (( ${#MISSING_TOOLS[@]} == 0 )) || die "not installed: ${MISSING_TOOLS[*]} (see Requirements in README.md)"
-command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null ||
+[[ $PROMOTE -eq 1 ]] || command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null ||
   echo "warning: ffmpeg/ffprobe not installed; Flash video, if any, stays unplayable" >&2
 
 # nginx locations and helpers.
@@ -157,29 +163,46 @@ else
   # in a shared static/ folder where sub-path archives of other sites live.
   OUT=${3:-$(dirname "$DOCROOT")/static-$(basename "$DOCROOT")}
 fi
+# An archive's name: <name> for a published build in <name>.builds/<time><path>
+# (lib/sites.py base_of), where <name> ends in <path>; any other folder is its
+# own name. Candidates go next to the name, <name>.candidate.
+base_of() {
+  if [[ $1 =~ ^(.+)\.builds/[^/]+(/.+)$ && ${BASH_REMATCH[1]} == *"${BASH_REMATCH[2]}" ]]; then
+    printf '%s' "${BASH_REMATCH[1]}"
+  else
+    printf '%s' "$1"
+  fi
+}
+# The folder this path's nginx block serves now, if it has one.
+SERVED=""
+[[ -f $SNIP ]] && SERVED=$(awk -v b="$BEGIN" -v e="$END" '$0==b{on=1} $0==e{on=0}
+                            on && $1=="root" {sub(/;.*/, "", $2); print $2; exit}' "$SNIP")
 # A candidate goes next to the archive it may replace: the folder this path's
-# nginx block serves, or else the default one. Never into either.
-LIVE_OUTS=(); SERVED=""
+# nginx block serves, or else the default one. Never into either, nor into a
+# folder of a published build.
+LIVE_OUTS=()
 if [[ $CANDIDATE -eq 1 ]]; then
-  [[ -f $SNIP ]] && SERVED=$(awk -v b="$BEGIN" -v e="$END" '$0==b{on=1} $0==e{on=0}
-                              on && $1=="root" {sub(/;.*/, "", $2); print $2; exit}' "$SNIP")
-  [[ -n $SERVED ]] && LIVE_OUTS+=("$SERVED$SUB")
+  [[ -n $SERVED ]] && LIVE_OUTS+=("$SERVED$SUB" "$(base_of "$SERVED$SUB")")
   [[ -n $DOCROOT && -n $SUB ]] && LIVE_OUTS+=("$(dirname "$DOCROOT")/static$SUB")
-  [[ $# -eq 3 ]] || OUT="${LIVE_OUTS[0]:-$OUT}.candidate"
+  [[ $# -eq 3 ]] || OUT="$(base_of "${LIVE_OUTS[0]:-$OUT}").candidate"
 fi
+# A deploy goes by the archive's name; its build gets a folder of its own below.
+[[ $BUILD_ONLY -eq 1 ]] || OUT=$(base_of "$OUT")
 # Absolute and without .. (symlinks kept: nginx serves the path as given).
 OUT=$(realpath -ms -- "$OUT")
 # The build replaces OUT and deletes what was there, so check what it really is:
 # never the install, inside it or around it (with symlinks resolved), and never
-# a folder of something else.
-WP_REAL=$(realpath -e -- "$WP"); OUT_REAL=$(realpath -m -- "$OUT")
+# a folder of something else. (A promote reads no install: it may be gone.)
+WP_REAL=$(realpath -m -- "$WP"); OUT_REAL=$(realpath -m -- "$OUT")
+[[ $PROMOTE -eq 1 ]] || WP_REAL=$(realpath -e -- "$WP")
 within() { [[ $1 == "$2" || $1 == "$2"/* || $2 == / ]]; }
 within "$OUT_REAL" "$WP_REAL" && die "output dir $OUT is the install or inside it ($WP_REAL)"
 within "$WP_REAL" "$OUT_REAL" && die "output dir $OUT holds the install ($WP_REAL)"
 for live in "${LIVE_OUTS[@]}"; do
-  [[ $(realpath -m -- "$live") == "$OUT_REAL" ]] &&
-    die "$OUT is the live archive of $URLPATH; a candidate goes next to it
-       (leave out the output dir for $live.candidate)"
+  live=$(realpath -m -- "$live")
+  [[ $live == "$OUT_REAL" ]] || within "$OUT_REAL" "$live.builds" || continue
+  die "$OUT is the live archive of $URLPATH; a candidate goes next to it
+       (leave out the output dir for $(base_of "$live").candidate)"
 done
 if [[ -e $OUT || -L $OUT ]]; then
   [[ -d $OUT ]] || die "output dir $OUT exists and is not a folder"
@@ -236,6 +259,7 @@ $NESTED
 fi
 
 WORK=""; BK=""; DIRTY=0; SWAPPED=0; PREV=""
+GEN=""; GEN_ROOT=""; GEN_HOME=""; PUBLISHED=""
 cleanup() {
   local rc=$?
   # A failure after step 3h: the new build is in $OUT and the archive that was
@@ -254,6 +278,19 @@ cleanup() {
   if [[ $DIRTY -eq 1 ]]; then
     echo "!! restoring previous nginx files" >&2
     restore_nginx || { keep_bk=1; echo "!! restore failed: check $BK and run nginx -t by hand" >&2; }
+  fi
+  # A failure while publishing (step 4): nginx serves the previous archive
+  # again (above), which was never touched. The new build goes back where it
+  # came from (a promoted candidate), or next to the archive to look at.
+  if [[ -n $GEN && -e $GEN ]]; then
+    local back=${GEN_HOME:-$OUT.failed-$(date +%Y%m%d-%H%M%S)}
+    chmod 700 "$GEN" || true
+    if mv -- "$GEN" "$back"; then
+      drop_empty "$GEN"
+      echo "!! not published; the build is in $back" >&2
+    else
+      echo "!! could not move $GEN to $back: do it by hand" >&2
+    fi
   fi
   [[ -n $WORK ]] && rm -rf "$WORK"
   [[ -n $BK && $keep_bk -eq 0 ]] && rm -rf "$BK"
@@ -366,13 +403,133 @@ $END
 EOF
 }
 
-# A rebuild reuses the old block (hand edits survive), with the rules from
-# routes.json it lacks (basic auth for protected pages, redirects, pagination)
-# added before its closing brace.
-kept_block_merged() {
-  printf '%s\n' "$KEPT_BLOCK" > "$BK/kept-block"
-  python3 -I "$ROUTES" block --archive "$OUT" --root "$STATIC_ROOT" --kept "$BK/kept-block" \
-    --htpasswd "$NGINX_DIR/htpasswd-$HOST" || die "lib/routes.py block failed"
+# ---------------------------------------------------------------- publishing
+# A deploy and a promote publish the same way. Nothing nginx serves is ever
+# replaced: the build gets a folder of its own, $OUT.builds/<time><path>
+# (nginx serves root + URL path), and the path's block names that folder. The
+# reload is the switch: old workers finish on the old folder with the old
+# rules, new ones start on the new folder with its own, so no request gets
+# new files under old rules (a page that just became protected included).
+# The previous folder stays until the new build is checked live; a failure
+# before that is undone by putting nginx back alone.
+
+# Before anything moves: the build's folder, the password file its protected
+# pages need, and its block from its routes.json: a new one, or the block
+# nginx has now with its hand edits, switched to the new folder (a kept block
+# that would serve a protected page without the login is refused). Returns 1,
+# with the reason in $BK/why, if it can't be published.
+prepare_publish() {
+  local arch=$1 n
+  GEN_ROOT="$OUT.builds/$(date +%Y%m%d-%H%M%S)"; GEN="$GEN_ROOT$SUB"
+  if [[ -e $GEN_ROOT ]]; then
+    echo "$GEN_ROOT exists already; publish again in a second" > "$BK/why"; GEN=""; return 1
+  fi
+  n=$(python3 -I -c 'import json, sys; print(len(json.load(open(sys.argv[1], encoding="utf-8"))["protected"]))' \
+        "$arch/.archive/routes.json" 2>"$BK/why") || { GEN=""; return 1; }
+  if (( n )) && ! $SUDO test -s "$NGINX_DIR/htpasswd-$HOST"; then
+    cat > "$BK/why" <<EOF
+$n pages were password-protected in WordPress and need
+       $NGINX_DIR/htpasswd-$HOST, which does not exist. Create it once with
+         sudo htpasswd -c $NGINX_DIR/htpasswd-$HOST <user>
+       then deploy again.
+EOF
+    GEN=""; return 1
+  fi
+  local kept=()
+  if [[ -n $KEPT_BLOCK ]]; then printf '%s\n' "$KEPT_BLOCK" > "$BK/kept-block"; kept=(--kept "$BK/kept-block"); fi
+  python3 -I "$ROUTES" block --archive "$arch" --root "$GEN_ROOT" --from "$WP" "${kept[@]}" \
+    --htpasswd "$NGINX_DIR/htpasswd-$HOST" > "$BK/block.new" 2>"$BK/why" || { GEN=""; return 1; }
+}
+
+# The empty folders a build folder leaves when it goes, up to $OUT.builds.
+drop_empty() {
+  local dir
+  dir=$(dirname -- "$1")
+  while [[ $dir == "$OUT.builds/"* ]]; do
+    rmdir -- "$dir" 2>/dev/null || break
+    dir=$(dirname -- "$dir")
+  done
+  rmdir -- "$OUT.builds" 2>/dev/null || true
+}
+
+# The build in $GEN (still 0700): its block into the snippet, nginx -t, the
+# folder opened to nginx, the reload, the live check, then the previous
+# archive goes. Sets PUBLISHED.
+publish() {
+  log "publishing $URLPATH from $GEN"
+  backup "$SNIP"; DIRTY=1
+  { [[ -f $SNIP ]] && without_block; cat "$BK/block.new"; } > "$BK/snippet.new"
+  if [[ ! -f $SNIP ]]; then
+    { echo "# Static archives for $HOST, managed by wp-static-archive."
+      echo "# Each block is one archived path; the WordPress install is kept for rollback."
+      echo; cat "$BK/snippet.new"; } > "$BK/snippet.tmp"
+    mv "$BK/snippet.tmp" "$BK/snippet.new"
+  fi
+  write_root "$SNIP" < "$BK/snippet.new"
+  local c
+  for c in "${CONFS[@]}"; do
+    grep -qF "include snippets/$SNIPNAME;" "$c" && continue
+    log "including $SNIPNAME in $c"
+    backup "$c"
+    replace_root "$c" sed -E "\#^\s*root\s+${DOCROOT//./\\.}/?\s*;#a\    include snippets/$SNIPNAME;" "$c"
+  done
+  $NGINX_TEST || die "nginx -t failed"
+  chmod 755 "$GEN"
+  $NGINX_RELOAD
+  live_check
+  DIRTY=0; PUBLISHED=$GEN; GEN=""
+  drop_previous
+}
+
+# The new build is what $URL serves, not only "an archive": the old one says
+# "Static archive of" too, and old workers may still answer for a moment after
+# the reload. nginx's ETag is the file's time and size, so the front page's
+# must be this build's index.html. (The query keeps a cache out of it; every
+# path serves its index.html whatever the query, unless it is a Query Loop
+# page.) Without an ETag (a proxy may drop it), the page must be this build's
+# index.html byte for byte, and the previous one's must differ.
+live_check() {
+  [[ -z ${SKIP_LIVE_CHECK:-} ]] || return 0
+  log "checking that $URL serves the new build"
+  local want="" mt sz probe head etag got="" i prev_index=""
+  if [[ -f $GEN/index.html ]]; then
+    read -r mt sz < <(stat -c '%Y %s' "$GEN/index.html")
+    want=$(printf '"%x-%x"' "$mt" "$sz")
+  fi
+  [[ -n $SERVED && -f $SERVED$SUB/index.html ]] && prev_index="$SERVED$SUB/index.html"
+  probe="${URL}?wp-static-archive-check=$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"
+  # Retry while nginx's old workers finish after the reload.
+  for i in 1 2 3 4 5; do
+    sleep 1
+    head=$(curl -sS --max-time 10 -D - -o "$BK/live.html" "$probe" 2>&1 | tr -d '\r') || head=""
+    etag=$(grep -i '^etag:' <<< "$head" | head -n1 | sed 's/^[^:]*:[[:space:]]*//; s#^W/##' || true)
+    if [[ -z $want ]]; then
+      grep -qF 'Static archive of' "$BK/live.html" 2>/dev/null && return 0
+    elif [[ -n $etag ]]; then
+      [[ $etag == "$want" ]] && return 0
+    elif cmp -s "$BK/live.html" "$GEN/index.html" && { [[ -z $prev_index ]] || ! cmp -s "$GEN/index.html" "$prev_index"; }; then
+      return 0
+    fi
+    got="$(head -n1 <<< "$head") ETag ${etag:-none}, this build's ${want:-none}"
+  done
+  die "$URL does not serve the new build after the reload (it answers: ${got:-nothing})"
+}
+
+# Once the new build is live: the previous archive, which the old block served,
+# and an older copy at the archive's name ($OUT: an archive from before builds
+# had folders of their own, or a build-only copy). Only archives of this site,
+# by their report; anything else stays, with a note.
+drop_previous() {
+  local old
+  for old in ${SERVED:+"$SERVED$SUB"} "$OUT"; do
+    [[ -d $old && $(realpath -m -- "$old") != "$(realpath -m -- "$PUBLISHED")" ]] || continue
+    if ! python3 -I "$LIB/report.py" owner "$old" "$URL" >/dev/null; then
+      echo "note: the previous archive in $old stays (its report does not name $URL); remove it by hand" >&2
+      continue
+    fi
+    rm -rf -- "$old" && drop_empty "$old" ||
+      echo "warning: could not remove the previous archive in $old" >&2
+  done
 }
 
 # ---------------------------------------------------------------- 1. pre-flight
@@ -390,6 +547,38 @@ for c in "${CONFS[@]}"; do
   fi
 done
 WAS_STATIC=0; block_present && WAS_STATIC=1
+
+# --promote: publish a build as it is. No WordPress, no crawl: its report must
+# be ready to deploy (today's rules), for this site and built from this install.
+if [[ $PROMOTE -eq 1 ]]; then
+  [[ -n $SUB ]] || die "deploying WordPress at the root of a site is not supported yet"
+  FROM=$(realpath -ms -- "$FROM")
+  [[ -d $FROM/.archive ]] || die "$FROM is not a build (no .archive/ in it)"
+  [[ -z $SERVED || $(realpath -m -- "$SERVED$SUB") != "$(realpath -m -- "$FROM")" ]] ||
+    die "$FROM is what $URLPATH serves already"
+  VERDICT=$(python3 -I "$LIB/report.py" check "$FROM" --url "$URL" --install "$(realpath -ms -- "$WP")" 2>&1) ||
+    die "not published:
+$VERDICT
+       $FROM and nginx are as they were."
+  $SUDO true || die "needs sudo for nginx"
+  BK=$(mktemp -d)
+  KEPT_BLOCK=""; [[ $WAS_STATIC -eq 1 ]] && KEPT_BLOCK=$(extract_block)
+  prepare_publish "$FROM" || die "not published: $(cat "$BK/why")
+       $FROM and nginx are as they were."
+  mkdir -p -- "$(dirname -- "$GEN")"
+  GEN_HOME=$FROM
+  mv -- "$FROM" "$GEN"
+  publish
+  python3 -I "$LIB/report.py" status "$PUBLISHED" live ||
+    echo "warning: could not mark $PUBLISHED/.archive/report.json live" >&2
+  OUT=$PUBLISHED
+  record_site live
+  echo
+  echo "published $URL as it was built, from $FROM"
+  echo "  archive:              $PUBLISHED"
+  echo "  live:                 yes (nginx block in $SNIP)"
+  exit 0
+fi
 # The site's PHP backend (a socket or host:port), for the rebuild block above.
 PHP_PASS=""
 (( ${#CONFS[@]} )) &&
@@ -860,8 +1049,8 @@ eval "$(grep -E '^[A-Z_]+=[0-9]+$' <<< "$FIXOUT")"
 # 3e4. Routes (lib/routes.py): what the server must do beyond serving files, in
 #      .archive/routes.json, which does not depend on the server: plain
 #      permalinks, Query Loop pagination, Flash links to the .mp4, redirects,
-#      basic-auth paths. The nginx block is generated from it (new_block,
-#      kept_block_merged), once the archive is in place.
+#      basic-auth paths. The nginx block is generated from it (lib/routes.py block,
+#      prepare_publish and new_block), from the archive alone.
 printf '%s\n' "$REDIRECTION_TSV" > "$WORK/redirection.tsv"
 ROUTE_FLAGS=()
 [[ -z $PERMA ]] && ROUTE_FLAGS+=(--plain-permalinks)
@@ -1013,23 +1202,21 @@ report() {
 }
 
 # A deploy refused at step 3h: the build never goes where nginx serves. It is
-# kept to look at, in $OUT if nothing is there yet (a first deploy), otherwise
-# next to it as a candidate ($OUT.candidate, which compare --candidates and a
-# later promote know), and nginx and the live archive end as they were.
+# kept to look at, next to the archive as a candidate ($OUT.candidate, which
+# compare --candidates and deploy --candidate know), and nginx and the live
+# archive end as they were.
 refuse() {
-  local keep=$OUT was=$OUT
-  if [[ -e $OUT ]]; then
-    keep="$OUT.candidate"
-    if [[ -e $keep && ! -d $keep/.archive && -n $(ls -A -- "$keep" 2>/dev/null) ]]; then
-      keep="$OUT.refused-$(date +%Y%m%d-%H%M%S)"          # not an archive: never replaced
-    fi
-    rm -rf -- "$keep"
+  local keep="$OUT.candidate" was
+  was=${SERVED:+$SERVED$SUB}; was=${was:-$OUT}
+  if [[ -e $keep && ! -d $keep/.archive && -n $(ls -A -- "$keep" 2>/dev/null) ]]; then
+    keep="$OUT.refused-$(date +%Y%m%d-%H%M%S)"          # not an archive: never replaced
   fi
+  rm -rf -- "$keep"
   mv "$SITE" "$keep"
   OUT=$keep
   report refused
   echo
-  [[ $keep == "$was" ]] || echo "$was is as it was; this build is in $keep" >&2
+  echo "$was is as it was; this build is in $keep" >&2
   die "$1"
 }
 
@@ -1055,22 +1242,23 @@ $VERDICT
        Missing posts and pages: see .archive/unpublished.txt (ALLOW_MISSING=1 publishes anyway).
        Files for review: allow: or remove: for each in $FIXES_FILE (.archive/inventory.txt
        suggests the lines). Then deploy again. nginx was not changed."
-  # Password-protected pages are served behind basic auth; without the password
-  # file nginx would answer them with 500.
-  if (( ${#PROTECT_PATHS[@]} )) && ! $SUDO test -s "$NGINX_DIR/htpasswd-$HOST"; then
-    refuse "${#PROTECT_PATHS[@]} pages were password-protected in WordPress and need
-       $NGINX_DIR/htpasswd-$HOST, which does not exist. Create it once with
-         sudo htpasswd -c $NGINX_DIR/htpasswd-$HOST <user>
-       then deploy again. nginx was not changed."
-  fi
+  # Its folder, the password file for protected pages (without it nginx would
+  # answer them with 500), and its block, which a kept block must allow.
+  prepare_publish "$SITE" || refuse "not published: $(cat "$BK/why")
+       nginx was not changed."
 fi
 
-# 3i. Move into place, keeping the previous copy until the new one is live. A
-#     deploy opens its folder to nginx here: the block that serves it is
-#     already there (a rebuild) or written next (step 4).
-if [[ $BUILD_ONLY -eq 0 ]]; then chmod 755 "$SITE"; fi
-if [[ -e $OUT ]]; then PREV="$OUT.prev-$(date +%Y%m%d-%H%M%S)"; mv "$OUT" "$PREV"; SWAPPED=1; fi
-mv "$SITE" "$OUT"
+# 3i. Move into place. A deploy's build goes into a folder of its own, still
+#     private: nothing serves it until step 4 names it. A build or candidate
+#     replaces its own folder (nothing serves those), keeping the previous
+#     copy until the new one is there.
+if [[ $BUILD_ONLY -eq 0 ]]; then
+  mkdir -p -- "$(dirname -- "$GEN")"
+  mv "$SITE" "$GEN"
+else
+  if [[ -e $OUT ]]; then PREV="$OUT.prev-$(date +%Y%m%d-%H%M%S)"; mv "$OUT" "$PREV"; SWAPPED=1; fi
+  mv "$SITE" "$OUT"
+fi
 
 if [[ $CANDIDATE -eq 1 ]]; then
   if [[ $DIRTY -eq 1 ]]; then
@@ -1120,45 +1308,10 @@ if [[ $BUILD_ONLY -eq 1 ]]; then
 fi
 
 # ---------------------------------------------------------------- 4. serve it
-log "adding $URLPATH to $SNIPNAME"
-backup "$SNIP"; DIRTY=1
-{ [[ -f $SNIP ]] && without_block
-  if [[ -n $KEPT_BLOCK ]]; then kept_block_merged; else new_block; fi
-} > "$BK/snippet.new"
-if [[ ! -f $SNIP ]]; then
-  { echo "# Static archives for $HOST, managed by wp-static-archive."
-    echo "# Each block is one archived path; the WordPress install is kept for rollback."
-    echo; cat "$BK/snippet.new"; } > "$BK/snippet.tmp"
-  mv "$BK/snippet.tmp" "$BK/snippet.new"
-fi
-write_root "$SNIP" < "$BK/snippet.new"
-for c in "${CONFS[@]}"; do
-  grep -qF "include snippets/$SNIPNAME;" "$c" && continue
-  log "including $SNIPNAME in $c"
-  backup "$c"
-  replace_root "$c" sed -E "\#^\s*root\s+${DOCROOT//./\\.}/?\s*;#a\    include snippets/$SNIPNAME;" "$c"
-done
-apply_nginx
-
-# ---------------------------------------------------------------- 5. live check
-if [[ -z ${SKIP_LIVE_CHECK:-} ]]; then
-  log "checking $URL"
-  # Fetch into a variable first: `curl | grep -q` fails under pipefail when grep
-  # stops early and curl gets SIGPIPE on a large page. Retry while nginx's old
-  # workers finish after the reload.
-  live=""
-  for i in 1 2 3 4 5; do
-    sleep 1
-    page=$(curl -fsS "$URL" 2>&1) || page=""
-    [[ $page == *'Static archive of'* ]] && { live=1; break; }
-  done
-  if [[ -z $live ]]; then
-    got=$(curl -sS -o /dev/null -w '%{http_code} %{content_type} %{size_download} bytes %{redirect_url}' "$URL" 2>&1 || true)
-    die "$URL does not serve the static copy after reload (it answers: $got)"
-  fi
-fi
-DIRTY=0; SWAPPED=0
-[[ -n $PREV ]] && rm -rf "$PREV"
+# The block that names the build's folder, the reload, and the live check
+# (publish, above). From here a failure puts nginx back as it was.
+publish
+OUT=$PUBLISHED
 report live
 record_site live
 echo "  live:                 yes (nginx block in $SNIP)"

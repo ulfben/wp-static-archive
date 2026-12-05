@@ -154,3 +154,52 @@ class Block(unittest.TestCase):
         self.assertNotEqual(0, p.returncode)
         self.assertEqual(b'', p.stdout)
         self.assertIn(b'schema_version 2', p.stderr)
+
+    def kept(self, edit):
+        """routes.py block --kept on this archive's own block after EDIT, as a process."""
+        path = self.archive.parent / 'kept'
+        path.write_text(edit(self.block()), encoding='utf-8', newline='\n')
+        return subprocess.run([sys.executable, '-I', str(ROUTES), 'block', '--archive', str(self.archive),
+                               '--root', '/var/www/example.org/static/2015.builds/20261206-101500',
+                               '--htpasswd', '/etc/nginx/htpasswd-example.org', '--kept', str(path)],
+                              capture_output=True)
+
+    def test_kept_block_serves_the_new_folder(self):
+        old = self.block()
+        p = self.kept(lambda b: b)
+        self.assertEqual(0, p.returncode, p.stderr)
+        new = p.stdout.decode()
+        changed = [(a, b) for a, b in zip(old.split('\n'), new.split('\n')) if a != b]
+        self.assertEqual([('    root /var/www/example.org/static;',
+                           '    root /var/www/example.org/static/2015.builds/20261206-101500;')], changed)
+        # a root in a location inside it is not the block's own
+        inner = old.replace('    root /var/www/example.org/static;\n', '').replace(
+            '    index index.html;\n', '    index index.html;\n    location /2015/x/ {\n        root /x;\n    }\n')
+        p = self.kept(lambda b: inner)
+        self.assertEqual(3, p.returncode)
+        self.assertIn(b'no root of its own', p.stderr)
+
+    def test_kept_block_never_serves_a_protected_page_open(self):
+        hand = lambda body: (lambda b: b.replace(
+            '    index index.html;\n', '    index index.html;\n' + body))
+        # A location of its own for the protected page, by hand, without the login:
+        # the merge used to count the page as protected. nginx -t passes it.
+        for body in ('    location ^~ /2015/protected/ {   # by hand\n        expires 1d;\n    }\n',
+                     '    location /2015/protected/old/ { try_files $uri =404; }\n',
+                     '    location ^~ /2015/protected/ {\n        auth_basic off;\n    }\n'):
+            p = self.kept(lambda b: hand(body)(b.replace(
+                '    location ^~ /2015/protected/ {                       # behind the archive login\n'
+                '        auth_basic "Archive";\n'
+                '        auth_basic_user_file /etc/nginx/htpasswd-example.org;\n'
+                '    }\n', '')))
+            self.assertEqual(3, p.returncode, body)
+            self.assertEqual(b'', p.stdout)
+            self.assertIn(b'without the archive\'s login: location', p.stderr)
+        # With its own login, a redirect, or the whole archive behind one: fine.
+        for body in ('    location ^~ /2015/protected/x/ {\n        auth_basic "Mine";\n'
+                     '        auth_basic_user_file /etc/nginx/other;\n    }\n',
+                     '    location = /2015/protected/old/ { return 301 /2015/protected/; }\n'):
+            self.assertEqual(0, self.kept(hand(body)).returncode, body)
+        whole = lambda b: hand('    auth_basic "All";\n    auth_basic_user_file /etc/nginx/x;\n'
+                               '    location ^~ /2015/protected/y/ { expires 1d; }\n')(b)
+        self.assertEqual(0, self.kept(whole).returncode)
