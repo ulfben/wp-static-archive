@@ -248,11 +248,15 @@ cleanup() {
       echo "!! could not put $PREV back in $OUT: do it by hand" >&2
     fi
   fi
+  # The nginx backups in $BK go with the run, unless restoring from them failed:
+  # then they are what a person needs to put nginx back by hand.
+  local keep_bk=0
   if [[ $DIRTY -eq 1 ]]; then
     echo "!! restoring previous nginx files" >&2
-    restore_nginx || echo "!! restore failed: check $BK and run nginx -t by hand" >&2
+    restore_nginx || { keep_bk=1; echo "!! restore failed: check $BK and run nginx -t by hand" >&2; }
   fi
   [[ -n $WORK ]] && rm -rf "$WORK"
+  [[ -n $BK && $keep_bk -eq 0 ]] && rm -rf "$BK"
   exit $rc
 }
 trap cleanup EXIT
