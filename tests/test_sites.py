@@ -82,5 +82,19 @@ class List(unittest.TestCase):
         self.assertEqual(len(found), 2)
 
 
+class Overlap(unittest.TestCase):
+    def test_another_sites_folder_around_or_inside_is_named(self):
+        known = [Site('https://example.org/2015/', '/srv/wp/2015', '/srv/static/2015', 'live'),
+                 Site('https://example.org/2016/', '/srv/wp/2016', '/srv/static/2016', 'live'),
+                 Site('https://new.example/', '/srv/new', '', 'built')]
+        names = lambda url, folder: [s.name for s in sites.overlapping(known, url, folder)]
+        self.assertEqual(names('https://example.org/2015/', '/srv/static/2015'), [])     # its own
+        self.assertEqual(names('https://example.org/2017/', '/srv/static/2015'), ['example.org/2015'])
+        self.assertEqual(names('https://example.org/2017/', '/srv/static'), ['example.org/2015', 'example.org/2016'])
+        self.assertEqual(names('https://example.org/2017/', '/srv/static/2015/x'), ['example.org/2015'])
+        self.assertEqual(names('https://example.org/2017/', '/srv/static/2015x'), [])
+        self.assertEqual(names('https://example.org/2017/', '/srv/static/2017'), [])
+
+
 if __name__ == '__main__':
     unittest.main()

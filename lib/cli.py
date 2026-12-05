@@ -1,5 +1,5 @@
 """wp-static-archive: the command line. Every call starts with a command."""
-import argparse, difflib, os, sys
+import argparse, difflib, getpass, os, sys, tempfile
 
 import runpy
 
@@ -165,6 +165,63 @@ def commands():
     return list(parser()[1].choices)
 
 
+# ------------------------------------------------------------------ the lock
+
+# Commands that change something: one at a time on the host, whoever runs them
+# and with whichever config, so two can't both rewrite a site's nginx snippet,
+# the list of sites or an archive folder. A second one is refused, not queued.
+CHANGES = ('build', 'deploy', 'candidate', 'restore', 'snapshot', 'import-nginx')
+_held = None                                  # (path, fd) once this process holds the lock
+
+
+def lock_path():
+    if os.environ.get('WP_STATIC_ARCHIVE_LOCK'):
+        return os.environ['WP_STATIC_ARCHIVE_LOCK']
+    d = '/run/lock' if os.path.isdir('/run/lock') else tempfile.gettempdir()
+    return os.path.join(d, 'wp-static-archive.lock')
+
+
+def hold_lock(command):
+    """Take the host-wide lock for the rest of this process, or refuse. flock
+    needs only a file descriptor, so a lock file another user made (mode 0644)
+    can be locked read-only."""
+    global _held
+    try:
+        import fcntl
+    except ImportError:                       # not a POSIX system: nothing to lock against
+        return None
+    path = lock_path()
+    if _held and _held[0] == path:            # this process has it already
+        return _held[1]
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            os.fchmod(fd, 0o644)              # readable by every user, whatever the umask
+        except OSError:
+            pass
+    except PermissionError:
+        try:
+            fd = os.open(path, os.O_RDONLY)
+        except OSError as e:
+            die(f'cannot open the lock file {path} ({e}); set WP_STATIC_ARCHIVE_LOCK to another path')
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        try:
+            holder = os.pread(fd, 200, 0).decode('utf-8', 'replace').strip()
+        except OSError:
+            holder = ''
+        die('another wp-static-archive command is changing things on this host'
+            + (f' ({holder})' if holder else '') + f'; run {command} again when it is done')
+    try:
+        os.ftruncate(fd, 0)
+        os.pwrite(fd, f'pid {os.getpid()}, {getpass.getuser()}: {command}\n'.encode(), 0)
+    except OSError:
+        pass                                  # another user's lock file: locked, just not labelled
+    _held = (path, fd)
+    return fd
+
+
 # ------------------------------------------------------------------ helpers
 
 def die(msg):
@@ -325,6 +382,8 @@ def main(argv=None):
         else:
             die(f"no command '{a.topic}'; wp-static-archive help lists them")
         return 0
+    if a.command in CHANGES:
+        hold_lock(' '.join(argv))             # before the list of sites is read
     known = sitelist.load()
     run = {'build': do_build, 'deploy': do_deploy, 'candidate': do_candidate, 'compare': do_compare,
            'list': do_list, 'import-nginx': do_import,

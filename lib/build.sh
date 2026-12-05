@@ -186,7 +186,18 @@ if [[ -e $OUT || -L $OUT ]]; then
   [[ -d $OUT/.archive || -z $(ls -A -- "$OUT") ]] ||
     die "output dir $OUT is not empty and is not an archive (no .archive/ in it).
        A build replaces the whole folder: move it away or pick another output dir."
+  # And this site's archive, by its report: never another site's.
+  if [[ -n $(ls -A -- "$OUT") ]]; then
+    OWNER=$(python3 -I "$HERE/report.py" owner "$OUT" "$URL") ||
+      die "$OWNER.
+       A build replaces the whole folder, so it only replaces an archive of $URL:
+       move it away or pick another output dir."
+  fi
 fi
+# Nor a folder another site in the list has its archive in, around or below.
+OVERLAP=$(python3 -I "$HERE/sites.py" overlap --config "$CONFIG_DIR" "$URL" "$OUT") ||
+  die "$OVERLAP.
+       Each site needs an archive folder of its own: pick another output dir."
 # nginx serves the archive with root <dir> and location <path>, so OUT must end
 # in the path. A build-only copy elsewhere is fine; routes.json describes it.
 SERVABLE=1; [[ $OUT == *"$SUB" ]] || SERVABLE=0
@@ -679,6 +690,15 @@ if [[ -s $WORK/rsync.err ]]; then
   log "$(grep -c . "$WORK/rsync.err") files could not be hard-linked, copying them"
   rsync -a --exclude-from="$WORK/exclude.txt" --ignore-existing "$WP/" "$SITE/"
 fi
+# 3c1. Symbolic links: rsync kept them as links, and nginx would follow one
+#      wherever it points (notes.txt -> wp-config.php). None stays: a link to an
+#      ordinary file the archive has becomes a copy of it, the rest are left out
+#      (lib/inventory.py --links-from; .archive/links.txt says which and why).
+LINKSOUT=$(python3 -I "$INVENTORY" --site "$SITE" --reports "$WORK" --links-from "$WP") ||
+  die "lib/inventory.py --links-from failed (see above)"
+eval "$(grep -E '^INV_LINKS_[A-Z_]+=[0-9]+$' <<< "$LINKSOUT")"
+(( INV_LINKS_LEFT_OUT )) &&
+  echo "warning: $INV_LINKS_LEFT_OUT symbolic links in the install were left out (see .archive/links.txt)" >&2
 # 3c2. Soft 404s: a missing image that the live site answered with an HTML page
 #      (status 200) was saved as photo.jpg.html. Drop those pages and point the
 #      links back at the real (missing) file name, so they show up as missing.
@@ -960,6 +980,7 @@ report_json() {
   C_shortcodes_failed=${RESTORE_FAILED:-0} C_wordpress_links_left=$LEFT C_unmarked_pages=$UNMARKED \
   C_files=$INV_FILES C_files_unreferenced=$INV_UNREFERENCED C_files_excluded=$INV_EXCLUDED \
   C_files_allowed=$INV_ALLOWED C_files_pending_review=$INV_PENDING C_random_order=$RANDOM_ORDER \
+  C_links_copied=${INV_LINKS_COPIED:-0} C_links_left_out=${INV_LINKS_LEFT_OUT:-0} \
   python3 -I "$LIB/report.py" write "${2:-$OUT}" || die "lib/report.py could not write the report"
 }
 
@@ -1000,6 +1021,7 @@ report() {
   echo "  Flash videos -> .mp4: $VIDEOS ($VIDEO_FAILED failed)   (.archive/videos.txt)"
   echo "  Flash players replaced: ${FLASH:-0}, lost shortcodes restored on ${RESTORED:-0} pages (${RESTORE_FAILED:-0} failed)"
   echo "  files:                $INV_FILES ($INV_UNREFERENCED linked from no page; $INV_EXCLUDED left out as dumps/keys; $INV_ALLOWED allowed, $INV_PENDING awaiting review)   (.archive/inventory.txt)"
+  echo "  symbolic links:       ${INV_LINKS_COPIED:-0} copied as files, ${INV_LINKS_LEFT_OUT:-0} left out   (.archive/links.txt)"
   echo "  random order:         $RANDOM_ORDER shortcodes   (a new order on every build; .archive/random-order.txt says where to edit)"
   echo "  pages still naming wp-json/xmlrpc/feed: $LEFT"
   echo "  pages without the static-archive marker: $UNMARKED"
@@ -1030,7 +1052,7 @@ refuse() {
 #     folder: a deploy that is refused never reaches $OUT, which nginx may be
 #     serving (a rebuild), so nothing it holds is public even for a moment.
 mkdir -p "$SITE/.archive"
-cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected.txt,redirects.tsv,routes.json,videos.txt,restored.txt,fixes.txt,sitefixes.txt,rotation.txt,modernize.txt,external.txt,unpublished.txt,urls.txt,random-order.txt,inventory.txt,inventory-pending.txt,inventory-excluded.txt} "$SITE/.archive/" 2>/dev/null || true
+cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected.txt,redirects.tsv,routes.json,videos.txt,restored.txt,fixes.txt,sitefixes.txt,rotation.txt,modernize.txt,external.txt,unpublished.txt,urls.txt,random-order.txt,inventory.txt,inventory-pending.txt,inventory-excluded.txt,links.txt,links-left-out.txt} "$SITE/.archive/" 2>/dev/null || true
 [[ -f $FIXES_FILE ]] && cp "$FIXES_FILE" "$SITE/.archive/fix-list.txt"
 # Hard-linked files share permissions with the live install, so leave those alone.
 find "$SITE" -type d -exec chmod u=rwx,g=rx,o=rx {} +

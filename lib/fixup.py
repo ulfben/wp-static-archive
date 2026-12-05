@@ -386,6 +386,19 @@ def ci_dir(root, rel):
     return cur
 
 
+def through_link(root, path):
+    """Whether path, below root, is or goes through a symbolic link."""
+    rel = os.path.relpath(path, root)
+    if rel == os.curdir or rel.startswith(os.pardir):
+        return True
+    p = root
+    for part in rel.split(os.sep):
+        p = os.path.join(p, part)
+        if os.path.islink(p):
+            return True
+    return False
+
+
 def case_or_install(local):
     """Find a file that is missing only because of letter case (in its name or its
     folders), only because it was never mirrored, or only because of a wrong image
@@ -414,6 +427,10 @@ def case_or_install(local):
         return os.path.join(ad, hit)
     sd = ci_dir(a.wp, rel_d)                  # in the install: copy it in
     hit = match(sd)
+    # Never through a symbolic link: the file copy left those out on purpose
+    # (lib/inventory.py --links-from), and a page linking to one changes nothing.
+    if hit and through_link(a.wp, os.path.join(sd, hit)):
+        hit = None
     if hit:
         dest_dir = os.path.join(SITE, os.path.relpath(sd, a.wp))
         os.makedirs(dest_dir, exist_ok=True)

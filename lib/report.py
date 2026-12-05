@@ -7,6 +7,9 @@ whether an archive may be published.
   report.py check ARCHIVE [--url URL]
                              exit 0 if ARCHIVE may be published; 1 if not, and
                              why; 2 if it has no report this version can read
+  report.py owner ARCHIVE URL
+                             exit 0 if ARCHIVE is an archive of URL (so a build
+                             of URL may replace it); 1 if not, saying whose
 
 ARCHIVE is an archive folder (the one holding .archive/). Every command that
 publishes asks `check` (or verdict()/load() from Python), so no second copy of
@@ -27,6 +30,7 @@ WARN = (('missing', 'broken local links (missing.txt)'),
         ('flash_videos_failed', 'Flash videos not converted (videos.txt)'),
         ('shortcodes_failed', 'lost shortcodes not restored'),
         ('external_undecided', 'link hosts without a decision (external.txt)'),
+        ('links_left_out', 'symbolic links in the install left out (links.txt)'),
         ('random_order', 'shortcodes in random order, so rebuilds differ (random-order.txt)'))
 
 
@@ -70,6 +74,22 @@ def load(archive):
     if not isinstance(r.get('counts'), dict) or not isinstance(r.get('deploy'), dict):
         raise Unusable(f'{path} lacks its counts or deploy verdict')
     return r
+
+
+def owner(archive):
+    """The site an archive folder belongs to, by its report's url (any schema:
+    only the url is read), or Unusable."""
+    path = os.path.join(archive, '.archive', 'report.json')
+    try:
+        with open(path, encoding='utf-8') as fh:
+            r = json.load(fh)
+    except FileNotFoundError:
+        raise Unusable(f'{archive} has no .archive/report.json to say whose archive it is')
+    except (OSError, ValueError) as e:
+        raise Unusable(f'{path} cannot be read ({e})')
+    if not isinstance(r, dict) or r.get('tool') != TOOL or not isinstance(r.get('url'), str):
+        raise Unusable(f'{path} does not name the site it is an archive of')
+    return r['url']
 
 
 def pending_review(report):
@@ -120,9 +140,22 @@ def main(argv=None):
     c = sub.add_parser('check')
     c.add_argument('archive')
     c.add_argument('--url', help='the site it must be an archive of')
+    o = sub.add_parser('owner', help='exit 0 if ARCHIVE is an archive of URL; else say whose, and exit 1')
+    o.add_argument('archive')
+    o.add_argument('url')
     a = p.parse_args(argv)
     if a.cmd == 'write':
         write(a.archive)
+        return 0
+    if a.cmd == 'owner':
+        try:
+            url = owner(a.archive)
+        except Unusable as e:
+            print(e)
+            return 1
+        if url != a.url:
+            print(f'{a.archive} is the archive of {url}, not {a.url}')
+            return 1
         return 0
     try:
         r = load(a.archive)

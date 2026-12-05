@@ -161,6 +161,55 @@ NGINX_DIR=/tmp/no-nginx only_build /tmp/out > /tmp/anywhere.log 2>&1 ||
   { cat /tmp/anywhere.log; fail 'rebuilding /tmp/out failed'; }
 rm -rf /tmp/out /tmp/precious /tmp/install-link
 
+echo '=== Symbolic links in the install: copies or left out, never followed ==='
+# nginx follows a link wherever it points: notes.txt -> wp-config.php would serve
+# the database password. A link to an ordinary archived file becomes a copy.
+red_file=$(find "$install/wp-content/uploads" -name red.png -print -quit)
+red_rel=${red_file#"$install/"}
+pic_rel=${red_rel%red.png}pic.png
+ln -s red.png "$install/$pic_rel"
+ln -s wp-config.php "$install/notes.txt"
+ln -s /etc/passwd "$install/wp-content/uploads/users.txt"
+NGINX_DIR=/tmp/no-nginx only_build /tmp/links-out > /tmp/links.log 2>&1 ||
+  { cat /tmp/links.log; fail 'a build with symbolic links in the install failed'; }
+[[ -z $(find /tmp/links-out -type l -print -quit) ]] ||
+  { find /tmp/links-out -type l; fail 'the archive holds symbolic links'; }
+[[ ! -e /tmp/links-out/notes.txt && ! -e /tmp/links-out/wp-content/uploads/users.txt ]] ||
+  fail 'a link to wp-config.php or outside the install was archived'
+[[ -f /tmp/links-out/$pic_rel ]] && cmp -s "/tmp/links-out/$pic_rel" "/tmp/links-out/$red_rel" ||
+  fail 'the link to red.png did not become a copy of it'
+for line in "$pic_rel	copy of $red_rel" \
+            'notes.txt	left out: points at wp-config.php, which the archive leaves out' \
+            'wp-content/uploads/users.txt	left out: points outside the install'; do
+  grep -Fxq "$line" /tmp/links-out/.archive/links.txt ||
+    { cat /tmp/links-out/.archive/links.txt; fail "links.txt lacks: $line"; }
+done
+grep -Fq '2 symbolic links in the install were left out' /tmp/links.log ||
+  { cat /tmp/links.log; fail 'the build did not warn about the links it left out'; }
+python3 -c 'import json, sys; r = json.load(open(sys.argv[1]))
+assert r["counts"]["links_copied"] == 1 and r["counts"]["links_left_out"] == 2, r["counts"]
+assert any("symbolic links" in w for w in r["deploy"]["warnings"]), r["deploy"]' \
+  /tmp/links-out/.archive/report.json || fail 'report.json does not count the links'
+rm -f "$install/$pic_rel" "$install/notes.txt" "$install/wp-content/uploads/users.txt"
+
+echo '=== An archive belongs to its site: never replaced by, or mixed with, another ==='
+other=http://example.org/2016/
+build_other() {
+  NGINX_DIR=/tmp/no-nginx timeout --kill-after=5s 60s ./wp-static-archive build "$other" \
+    --install "$install" --output "$1" > /tmp/identity.log 2>&1
+}
+if build_other /tmp/links-out; then fail "built $other over the archive of $url"; fi
+grep -Fq "is the archive of $url, not $other" /tmp/identity.log ||
+  { cat /tmp/identity.log; fail 'a build over another archive was refused for another reason'; }
+if build_other /tmp/links-out/inside; then fail "built $other inside the archive of $url"; fi
+grep -Fq 'overlaps the archive of example.org/2015' /tmp/identity.log ||
+  { cat /tmp/identity.log; fail 'a build inside another archive was refused for another reason'; }
+python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["url"] == sys.argv[2]' \
+  /tmp/links-out/.archive/report.json "$url" && [[ ! -e /tmp/links-out/inside ]] ||
+  fail 'a refused build changed the other archive'
+if ./wp-static-archive list | grep -q 'example.org/2016'; then fail 'a refused build listed its site'; fi
+rm -rf /tmp/links-out
+
 echo '=== File inventory: dumps left out, documents held for review ==='
 printf 'name,email\n' > "$install/wp-content/uploads/attendees.csv"
 printf 'SQLite format 3' > "$install/wp-content/uploads/old-site.sqlite"

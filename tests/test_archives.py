@@ -1,6 +1,7 @@
 """lib/archives.py: compare --strict, candidates and restore, on made-up archives
 and a made-up nginx dir (for restore's block)."""
 import contextlib, io, os, shutil, sys, tempfile, unittest
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'lib'))
@@ -146,6 +147,47 @@ class Regress(unittest.TestCase):
         kept = [d for d in os.listdir(self.static) if d.startswith('2015.regressed-')]
         self.assertEqual(len(kept), 1)
         self.assertFalse([d for d in os.listdir(self.static) if '.restoring-' in d])
+
+    def restore_with(self, test, reload):
+        """Restore 2015 after its block and its folder changed since the snapshot,
+        with nginx -t and the reload answering as given."""
+        self.snapshot()
+        live = os.path.join(self.static, '2015')
+        write(os.path.join(live, 'index.html'), 'regressed')
+        changed = block('/2015/', self.static, '\n    # changed by a later deploy') + block('/2016/', self.static)
+        write(self.snippet, changed)
+        env = {'SUDO': '', 'NGINX_TEST': test, 'NGINX_RELOAD': reload}
+        with patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()):
+            try:
+                regress.restore(self.base, self.sites['2015'])
+                ok = True
+            except SystemExit:
+                ok = False
+        with open(os.path.join(live, 'index.html'), encoding='utf-8') as fh, \
+                open(self.snippet, encoding='utf-8') as sn:
+            page, snippet = fh.read(), sn.read()
+        return ok, page, snippet, changed, sorted(os.listdir(self.static))
+
+    @unittest.skipUnless(shutil.which('cp') and shutil.which('tee') and shutil.which('false'), 'no POSIX tools')
+    def test_restore_puts_back_the_block_with_the_folder(self):
+        ok, page, snippet, changed, _ = self.restore_with('true', 'true')
+        self.assertTrue(ok)
+        self.assertEqual(page, '<p>2015</p>')
+        self.assertEqual(snippet, block('/2015/', self.static) + block('/2016/', self.static))
+
+    @unittest.skipUnless(shutil.which('cp') and shutil.which('tee') and shutil.which('false'), 'no POSIX tools')
+    def test_restore_whose_block_fails_nginx_t_changes_nothing(self):
+        ok, page, snippet, changed, folders = self.restore_with('false', 'true')
+        self.assertFalse(ok)
+        self.assertEqual((page, snippet), ('regressed', changed))
+        self.assertEqual(folders, ['2015', '2016'])
+
+    @unittest.skipUnless(shutil.which('cp') and shutil.which('tee') and shutil.which('false'), 'no POSIX tools')
+    def test_restore_that_cannot_reload_puts_both_back(self):
+        ok, page, snippet, changed, folders = self.restore_with('true', 'false')
+        self.assertFalse(ok)
+        self.assertEqual((page, snippet), ('regressed', changed))
+        self.assertEqual(folders, ['2015', '2016'])
 
     def test_restore_without_a_snapshot_changes_nothing(self):
         with self.assertRaises(SystemExit):
