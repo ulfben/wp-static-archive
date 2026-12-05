@@ -223,7 +223,7 @@ assert r['path'] == '/2015/' and r['protected'] == ['/2015/protected/'], r
 assert {x['from'] for x in r['redirects'] if x['source'] == 'redirection'} >= \
     {'/2015/old-about/', '/2015/old-gallery/'}, r['redirects']
 PY
-./wp-static-archive-verify example.org/2015 | tee /tmp/verify.log || {
+./wp-static-archive verify 2015 | tee /tmp/verify.log || {
   cat "${XDG_STATE_HOME:-$HOME/.local/state}/wp-static-archive/verify/example.org_2015.txt" || true
   fail 'verify found problems'
 }
@@ -294,6 +294,8 @@ while kill -0 "$pid" 2>/dev/null; do
   sleep 0.2
 done
 wait "$pid" || { cat /tmp/candidate.log; fail 'candidate build failed'; }
+grep -Fq 'wp-static-archive compare --candidates example.org/2015 shows' /tmp/candidate.log ||
+  { tail -n 5 /tmp/candidate.log; fail 'the candidate does not name the site in its closing hint'; }
 (( leaked == 0 )) || fail 'the public got WordPress while a candidate was built'
 (( gated == 1 )) || fail 'never saw the temporary route for the candidate'
 (( routed == 1 )) || fail 'never got WordPress through the temporary route'
@@ -312,7 +314,7 @@ rm -rf "$out.candidate"
 echo '=== Verify detects a missing page and missing text ==='
 verify_problem() {
   local result=0
-  ./wp-static-archive-verify example.org/2015 > /tmp/verify-broken.log || result=$?
+  ./wp-static-archive verify 2015 > /tmp/verify-broken.log || result=$?
   (( result == 1 )) || fail "expected verify to exit 1 for $1, got $result"
   local report="$XDG_STATE_HOME/wp-static-archive/verify/example.org_2015.txt"
   grep -F "$1  page $about $url"'about/' "$report" ||

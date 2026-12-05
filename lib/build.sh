@@ -108,7 +108,7 @@ URL=$1; WP=${2%/}
 [[ $URL =~ ^https?://([^/]+)(/(.*/)?)$ ]] || die "site URL must end in /"
 HOST=${BASH_REMATCH[1]}; URLPATH=${BASH_REMATCH[2]}      # example.org, /2015/ (or /)
 SUB=${URLPATH%/}                                          # /2015 (or empty at the root)
-SITE=$HOST$SUB                                            # its name in the list of sites
+SITE_NAME=$HOST$SUB                                          # its name in the list of sites
 [[ -f $WP/wp-config.php ]] || die "no wp-config.php in $WP"
 [[ $EXTERNAL_LINKS =~ ^(keep|annotate|wayback|off)$ ]] ||
   die "EXTERNAL_LINKS must be keep, annotate, wayback or off (is: $EXTERNAL_LINKS)"
@@ -414,8 +414,8 @@ elif [[ $CANDIDATE -eq 1 && $WAS_STATIC -eq 1 ]]; then
   $SUDO true || die "needs sudo to let WordPress answer this run while the candidate is built"
 elif [[ $WAS_STATIC -eq 1 ]]; then
   die "$URLPATH is served from a static archive already. Build a new copy next to it
-       with wp-static-archive candidate $SITE (the live archive stays as it is), or
-       rebuild and publish it with wp-static-archive deploy $SITE"
+       with wp-static-archive candidate $SITE_NAME (the live archive stays as it is), or
+       rebuild and publish it with wp-static-archive deploy $SITE_NAME"
 fi
 BK=$(mktemp -d)
 mkdir -p "$(dirname "$OUT")"
@@ -997,7 +997,7 @@ PY
 # The list of sites (lib/sites.py): how the other commands find this one again.
 record_site() {
   python3 -I "$LIB/sites.py" record --config "$CONFIG_DIR" "$URL" "$(realpath -ms -- "$WP")" "$OUT" "$1" ||
-    echo "warning: could not add $SITE to the list of sites in $CONFIG_DIR/sites" >&2
+    echo "warning: could not add $SITE_NAME to the list of sites in $CONFIG_DIR/sites" >&2
 }
 
 report() {
@@ -1050,8 +1050,8 @@ if [[ $CANDIDATE -eq 1 ]]; then
     echo "candidate only: $URLPATH is not static yet, so this is a plain build; nginx untouched."
   fi
   echo "Compare it with the live archive, and check the deploy verdict in .archive/report.json."
-  echo "wp-static-archive compare --candidates $SITE shows what a deploy would change;"
-  echo "wp-static-archive deploy $SITE publishes a new build."
+  echo "wp-static-archive compare --candidates $SITE_NAME shows what a deploy would change;"
+  echo "wp-static-archive deploy $SITE_NAME publishes a new build."
   exit 0
 fi
 
@@ -1064,7 +1064,7 @@ if [[ $BUILD_ONLY -eq 1 ]]; then
     echo "nginx block to print; .archive/routes.json says what a server must do to"
     echo "serve it at $URLPATH. Build into a folder ending in $SUB for an nginx block."
   elif [[ -n $SUB ]]; then
-    echo "built only: nginx untouched. To serve it: wp-static-archive deploy $SITE,"
+    echo "built only: nginx untouched. To serve it: wp-static-archive deploy $SITE_NAME,"
     echo "or add this to $SNIP and include that snippet in: $SERVERS"
   else
     echo "built only: nginx untouched. deploy does not handle a root install yet."

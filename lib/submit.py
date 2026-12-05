@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Submit live static archives to the Internet Archive's Wayback Machine.
 
-    wp-static-archive-submit --dry-run              # what would be submitted
-    wp-static-archive-submit                        # every page of every archive
-    wp-static-archive-submit example.org/2015 ...   # some archives only
-    wp-static-archive-submit --files                # also linked photos, video, PDFs
+    wp-static-archive submit --dry-run          # what would be submitted
+    wp-static-archive submit                    # every page of every live site
+    wp-static-archive submit 2015 gga09 ...     # some sites only
+    wp-static-archive submit --files            # also linked photos, video, PDFs
 
 Uses Save Page Now (https://web.archive.org/save) with your archive.org API
 keys, which allow more captures than anonymous use. Each page is captured
@@ -13,13 +13,15 @@ pages only link to are submitted too: full-size gallery photos, videos,
 documents.
 
 Pages behind the archive's login (password-protected in WordPress) are never
-submitted: they are found in each archive's .archive/protected.txt and in the
-nginx block's auth_basic locations. An archive whose build left files awaiting
+submitted: they are found in each archive's .archive/protected.txt and
+routes.json, and in the nginx block's auth_basic locations, if the site has
+one: a capture can't be taken back, so a login added to the block by hand
+counts too. An archive whose build left files awaiting
 review (report.json deploy.review, see lib/inventory.py) is not submitted at
 all: a capture can't be taken back.
 
-It finds the archives from the nginx blocks wp-static-archive wrote, like
-wp-static-archive-verify. It keeps a record in
+It finds the sites in the list of sites (lib/sites.py): every live one, or
+the ones named. It keeps a record in
 ~/.local/state/wp-static-archive/submitted.json, so it can be stopped and run
 again: what was captured is skipped, and Save Page Now itself skips anything
 captured within --within (default 30 days). It stops cleanly when the
@@ -40,8 +42,11 @@ https://archive.org/account/s3.php. They are never printed.
 import argparse, configparser, glob, html, http.client, json, os, re, sys, time
 import urllib.error, urllib.parse, urllib.request
 
-ap = argparse.ArgumentParser(description='Submit static archives to the Wayback Machine.')
-ap.add_argument('archives', nargs='*', help='host/path, e.g. example.org/2015 (default: all)')
+import sites as sitelist
+
+ap = argparse.ArgumentParser(prog='wp-static-archive submit',
+                             description='Submit live sites to the Wayback Machine (Save Page Now).')
+ap.add_argument('archives', nargs='*', metavar='SITE', help='a site from the list (default: every live one)')
 ap.add_argument('--dry-run', action='store_true', help='list what would be submitted, submit nothing')
 ap.add_argument('--files', action='store_true', help='also submit linked files: photos, video, documents')
 ap.add_argument('--within', default='30d', help='skip what was captured this recently (Save Page Now syntax)')
@@ -75,20 +80,35 @@ NGINX_DIR = config_value('NGINX_DIR', '/etc/nginx')
 
 
 # ------------------------------------------------------------------ what to submit
-def archives():
-    """(host, url path, archive dir, protected url prefixes) for every archive nginx serves."""
-    for conf in sorted(glob.glob(os.path.join(NGINX_DIR, 'snippets', 'static-archive-*.conf'))):
-        host = re.search(r'static-archive-(.+)\.conf$', conf).group(1)
+def nginx_locked(host, path):
+    """URL prefixes behind auth_basic in the site's nginx block, if it has one."""
+    conf = os.path.join(NGINX_DIR, 'snippets', f'static-archive-{host}.conf')
+    try:
         text = open(conf, encoding='utf-8').read()
-        for m in re.finditer(r'# BEGIN static-archive (\S+)\n(.*?)# END static-archive', text, re.S):
-            path, body = m.group(1), m.group(2)
-            root = re.search(r'^\s*root\s+(\S+);', body, re.M)
-            if not root:
-                continue
-            locked = [f'https://{host}{p}' for p, inner in
-                      re.findall(r'location\s+(?:\^~\s+)?(\S+)\s*\{([^{}]*)\}', body)
-                      if re.search(r'^\s*auth_basic\s+(?!off)', inner, re.M)]
-            yield host, path, os.path.normpath(os.path.join(root.group(1), path.strip('/'))), locked
+    except OSError:
+        return []
+    m = re.search(rf'# BEGIN static-archive {re.escape(path)}\n(.*?)# END static-archive', text, re.S)
+    if not m:
+        return []
+    return [f'https://{host}{p}' for p, inner in
+            re.findall(r'location\s+(?:\^~\s+)?(\S+)\s*\{([^{}]*)\}', m.group(1))
+            if re.search(r'^\s*auth_basic\s+(?!off)', inner, re.M)]
+
+
+def routes_locked(host, root):
+    """The paths routes.json puts behind the archive's login."""
+    try:
+        routes = json.load(open(os.path.join(root, '.archive', 'routes.json'), encoding='utf-8'))
+    except (OSError, ValueError):
+        return []
+    return [f'https://{host}{p}' for p in routes.get('protected') or []]
+
+
+def archives(sites):
+    """(name, host, url path, archive dir, protected url prefixes) for each site."""
+    for s in sites:
+        root = os.path.normpath(s.archive)
+        yield s.name, s.host, s.path, root, nginx_locked(s.host, s.path) + routes_locked(s.host, root)
 
 
 def page_url(base, rel):
@@ -145,12 +165,15 @@ def targets(host, path, root, locked):
     return pages, sorted(files)
 
 
-wanted = [w.strip('/') for w in a.archives]
+known = sitelist.load()
+try:
+    chosen = [sitelist.find(known, w) for w in a.archives] or [s for s in known if s.status == 'live']
+except sitelist.Unknown as e:
+    sys.exit(f'error: {e}')
+if not chosen:
+    sys.exit(f'no live sites in {sitelist.list_file()}')
 work = []
-for host, path, root, locked in archives():
-    name = f'{host}{path}'.rstrip('/')
-    if wanted and name not in wanted:
-        continue
+for name, host, path, root, locked in archives(chosen):
     try:
         review = (json.load(open(os.path.join(root, '.archive', 'report.json'), encoding='utf-8'))
                   .get('deploy') or {}).get('review') or []
@@ -162,9 +185,6 @@ for host, path, root, locked in archives():
     pages, files = targets(host, path, root, locked)
     work.append((name, pages, files))
     print(f'{name}: {len(pages)} pages' + (f', {len(files)} linked files' if a.files else ''))
-missing = set(wanted) - {n for n, _, _ in work} - {f'{h}{p}'.rstrip('/') for h, p, *_ in archives()}
-if missing:
-    sys.exit(f'not found among the archives nginx serves: {", ".join(sorted(missing))}')
 # Every archive's pages before any linked file: the files (full-size photos,
 # video) use up most of a day's bandwidth, and the pages matter most.
 queue = [u for _, pages, _ in work for u in pages] + [u for _, _, files in work for u in files]

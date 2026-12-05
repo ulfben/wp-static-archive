@@ -13,7 +13,7 @@ This file adds the rules for changing the tool itself.
   leave it to the person, or ask first. So is `restore`. `candidate` (a
   rebuild of a live site into a folder next to it) changes nothing the public
   sees, but it needs sudo for a temporary nginx route: ask first too.
-  `list`, `compare`, `snapshot` and `inventory` only read (a snapshot writes
+  `list`, `compare`, `snapshot`, `inventory` and `verify` only read (a snapshot writes
   hard links into a new folder).
 - **Never delete or modify the WordPress install or its database.** The tool
   only reads them. The install is the rollback.
@@ -29,7 +29,7 @@ This file adds the rules for changing the tool itself.
   and archived behind basic auth only with `PROTECTED_CONTENT=archive`;
   never put a password in a fix list, a report or a commit.
 - **Submitting to the Wayback Machine is publishing.** Run
-  `wp-static-archive-submit --dry-run` freely; a real run sends the person's
+  `wp-static-archive submit --dry-run` freely; a real run sends the person's
   pages to a public archive under their account: ask first. Never read,
   print or copy their archive.org keys.
 
@@ -51,8 +51,8 @@ This file adds the rules for changing the tool itself.
 | `lib/routes.py` | Writes `.archive/routes.json` (redirects, basic-auth paths, plain-permalink and pagination mapping, Flash links), which does not depend on the server, and generates the nginx rules from it. |
 | `lib/wp-helper.php` | Run with `wp eval-file`: public URLs, legacy shortcode renders, data for verify. Read-only. |
 | `themes/<slug>.css` | CSS added to every page that loads `themes/<slug>/`. For what modern WordPress styles break in old themes. |
-| `wp-static-archive-verify` | Compares each live archive with its install: pages, text, files, disk. Read-only. |
-| `wp-static-archive-submit` | Submits live archives to the Wayback Machine's Save Page Now with the user's archive.org keys. Only `--dry-run` is read-only. |
+| `lib/verify.py` | `verify`: compares each live archive with its install: pages, text, files, disk. Read-only. |
+| `lib/submit.py` | `submit`: submits live archives to the Wayback Machine's Save Page Now with the user's archive.org keys. Only `--dry-run` is read-only. Parses its own options; `lib/cli.py` hands them over. |
 | `docs/` | `workflow.md` (how to archive a site), `fix-lists.md` (fix list format), `external-links.md`, `wayback.md`, `roadmap.md` (planned work; check items off as they land). |
 
 Site-specific data never goes in this repository: settings and fix lists live

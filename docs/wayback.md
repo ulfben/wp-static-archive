@@ -1,28 +1,29 @@
 # Saving the archives in the Wayback Machine
 
-Once an archive is live, `wp-static-archive-submit` asks the Internet Archive's
+Once an archive is live, `wp-static-archive submit` asks the Internet Archive's
 [Wayback Machine](https://web.archive.org/) to capture it, so a copy survives
 even if your server doesn't. It uses Save Page Now, the same thing as the
 "Save Page" box on web.archive.org, with your archive.org account's keys.
 
 ```sh
-wp-static-archive-submit --dry-run          # what would be submitted; no keys needed
-wp-static-archive-submit                    # every page of every live archive
-wp-static-archive-submit example.org/2015   # one archive
-wp-static-archive-submit --files            # also the photos, video and documents pages link to
+wp-static-archive submit --dry-run          # what would be submitted; no keys needed
+wp-static-archive submit                    # every page of every live site
+wp-static-archive submit 2015               # one site (its name from the list of sites)
+wp-static-archive submit --files            # also the photos, video and documents pages link to
 ```
 
 ## What it submits
 
-- Every page of every archive nginx serves (found from the blocks
-  `wp-static-archive` wrote, like `wp-static-archive-verify`), at its public
-  address. Each capture includes what the page embeds: images, stylesheets,
+- Every page of every live site in the list of sites
+  (`~/.config/wp-static-archive/sites`), at its public address. Each capture includes what the page embeds: images, stylesheets,
   scripts.
 - With `--files`: the files pages only *link* to, such as full-size gallery
   photos, videos and PDFs. These are not captured with the page, so without
   `--files` a gallery's thumbnails are saved but not the photos they open.
 - Never the password-protected pages: they are skipped using each archive's
-  `.archive/protected.txt` and the nginx block's basic-auth locations.
+  `.archive/protected.txt` and `routes.json`, and the basic-auth locations
+  in the site's nginx block, if it has one (so a login added by hand counts
+  too).
 - Never an archive with files awaiting review (`deploy.review` in its
   `.archive/report.json`): a capture can't be taken back.
 

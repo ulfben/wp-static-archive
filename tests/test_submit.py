@@ -1,17 +1,18 @@
-"""wp-static-archive-submit: which addresses it would send, and how it sends
+"""wp-static-archive submit: which addresses it would send, and how it sends
 them to a fake Save Page Now on this machine (never to archive.org).
 
-The archive in tests/fixtures/submit/static/2010 is served by the nginx block
-in static-archive-site.example.conf.in, which has the same shape as the ones
-wp-static-archive writes. Settings, keys and state are kept in a temporary
-home, so the person's own never take part.
+The archive in tests/fixtures/submit/static/2010 is in a list of sites of its
+own, and served by the nginx block in static-archive-site.example.conf.in,
+which has the same shape as the ones wp-static-archive writes (its login is
+one of the places protected pages are found). Settings, keys and state are
+kept in a temporary home, so the person's own never take part.
 """
 import http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading, unittest
 import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FIX = os.path.join(ROOT, 'tests', 'fixtures', 'submit')
-SUBMIT = os.path.join(ROOT, 'wp-static-archive-submit')
+TOOL = os.path.join(ROOT, 'wp-static-archive')
 BASE = 'https://site.example/2010/'
 
 PAGES = {BASE, BASE + 'news/', BASE + '?p=12'}
@@ -38,12 +39,18 @@ class Home(unittest.TestCase):
         self.env.update(HOME=self.home, USERPROFILE=self.home, NGINX_DIR=os.path.join(self.home, 'nginx'),
                         XDG_STATE_HOME=os.path.join(self.home, 'state'),
                         WP_STATIC_ARCHIVE_CONFIG=os.path.join(self.home, 'config'), PYTHONIOENCODING='utf-8')
+        self.add_site('https://site.example/2010/')
+
+    def add_site(self, url):
+        os.makedirs(os.path.join(self.home, 'config'), exist_ok=True)
+        with open(os.path.join(self.home, 'config', 'sites'), 'a', encoding='utf-8') as fh:
+            fh.write(f'{url}\t/srv/wp/2010\t{os.path.join(FIX, "static", "2010")}\tlive\n')
 
     def tearDown(self):
         shutil.rmtree(self.home, ignore_errors=True)
 
     def run_submit(self, *args):
-        return subprocess.run([sys.executable, SUBMIT, *args], capture_output=True, text=True,
+        return subprocess.run([sys.executable, TOOL, 'submit', *args], capture_output=True, text=True,
                               encoding='utf-8', env=self.env, timeout=60)
 
 
@@ -60,6 +67,7 @@ class Submit(Home):
         with open(os.path.join(self.home, 'nginx', 'snippets', 'static-archive-other.example.conf'), 'w',
                   encoding='utf-8') as fh:
             fh.write(conf)
+        self.add_site('https://other.example/2010/')
         p = self.run_submit('--dry-run', '--list', '--files')
         self.assertEqual(p.returncode, 0, p.stderr)
         order = [l.strip() for l in p.stdout.splitlines() if l.startswith('  https://')]
@@ -100,7 +108,7 @@ class Submit(Home):
         self.assertNotIn('account:', p.stdout)
 
     def test_keys_never_printed(self):
-        os.makedirs(os.path.join(self.home, 'config'))
+        os.makedirs(os.path.join(self.home, 'config'), exist_ok=True)
         keys = os.path.join(self.home, 'config', 'wayback-keys')
         with open(keys, 'w', encoding='utf-8') as fh:
             fh.write('WAYBACK_ACCESS_KEY=ACCESS-SENTINEL\nWAYBACK_SECRET_KEY=SECRET-SENTINEL\n')

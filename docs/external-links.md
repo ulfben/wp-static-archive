@@ -81,7 +81,7 @@ across them.
   `<a class="archive-snapshot" href="https://web.archive.org/web/<time>/<url>" title="Archived copy from June 2011, in the Internet Archive">(archived)</a>`.
   The page's CSS shows it as a small icon in the link colour; the text is
   hidden but still read by screen readers, and the title gives the date on
-  hover. `wp-static-archive-verify` ignores these when it compares text.
+  hover. `wp-static-archive verify` ignores these when it compares text.
 - A link that was changed keeps its original address in `data-archive-was`,
   so nothing is lost and a later build or a person can undo it.
 
