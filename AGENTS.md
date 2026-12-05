@@ -54,7 +54,7 @@ This file adds the rules for changing the tool itself.
 | `lib/report.py` | `.archive/report.json`, and the one deploy verdict: `report.py check` decides whether an archive may be published, for `deploy` (before anything is replaced) and `submit`. A missing or unknown report is never a pass. |
 | `lib/ownsite.py` | Fetches the site's own pages with a rebuild's token, which a redirect to another host never carries. |
 | `lib/inventory.py` | Classifies every archived file by name (left out: dumps, keys, credentials; held for review: archives, documents, "backup" names); `allow:`/`remove:` in the fix list decide. `deploy` and submit refuse while anything awaits review. |
-| `lib/routes.py` | Writes `.archive/routes.json` (redirects, basic-auth paths, plain-permalink and pagination mapping, Flash links), which does not depend on the server, and generates the nginx rules from it. |
+| `lib/routes.py` | Writes `.archive/routes.json` (redirects, basic-auth paths, plain-permalink and pagination mapping, Flash links), which does not depend on the server, and generates the path's nginx block from an archive's `routes.json` (`block`; with `--kept`, the rules a kept block lacks), so publishing needs only the archive. |
 | `lib/wp-helper.php` | Run with `wp eval-file`: public URLs, legacy shortcode renders, data for verify. Read-only. |
 | `themes/<slug>.css` | CSS added to every page that loads `themes/<slug>/`. For what modern WordPress styles break in old themes. |
 | `lib/verify.py` | `verify`: compares each archive (or with `--candidate`, its candidate) with its install: pages, text, files, disk. Read-only. |
