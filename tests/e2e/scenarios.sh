@@ -630,4 +630,10 @@ cp -a "$root_out" /tmp/first-root-archive
 root_build build root.example.org > /tmp/root-rebuild.log || fail 'root rebuild failed'
 python3 "$fixture/compare-archives.py" /tmp/first-root-archive "$root_out"
 
+echo '=== No run leaves its nginx backups behind ==='
+# Every build above, deploys, candidates and refusals included, had a backup
+# folder (mktemp -d); each goes with its run, unless restoring from it failed.
+left=$(for d in /tmp/tmp.*; do [[ -e $d/files || -e $d/snippet.new ]] && echo "$d"; done)
+[[ -z $left ]] || { ls -la $left; fail "backup folders left behind: $(wc -l <<< "$left")"; }
+
 echo 'All end-to-end scenarios passed.'
