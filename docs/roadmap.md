@@ -177,8 +177,17 @@ In this order, so every later step runs against a faithful server:
   protected pages behind a login made for the run. On Linux nginx dies with
   the run however it ends. Checked on the 18 live archives with their kept
   blocks: the same status codes and front pages as production.
-- [ ] `lib/check.py`: one site, one page, both widths, in an isolated
+- [x] `lib/check.py`: one site, one page, both widths, in an isolated
   context: console, requests, images, screenshot; the JSON and text report.
+  Pages given with `--page` (the front page by default); an archive is
+  served privately, `--public URL` checks a live site. Requests for the
+  site's own public address (absolute links, redirects) are answered by the
+  private server, so a check never leaves the archive. An outside image
+  that wasn't sent isn't a broken image. Script calls into the page are
+  bounded too (a page that never yields times out). A test checks that no
+  other script mentions Playwright. On the 18 live front pages, served
+  privately: no errors once that last fix was in, the outside embeds and
+  images listed as notes, 5–10 s a site.
 - [ ] Every page for the cheap checks, with timeouts, a time budget per page
   and a few pages at a time; outside requests sorted by the external-links
   decisions.
