@@ -1,6 +1,6 @@
 services:
   db:
-    image: mariadb:11.4
+    image: mariadb:13.1
     tmpfs:
       - /var/lib/mysql:size=512m
     environment:
