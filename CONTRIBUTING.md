@@ -24,6 +24,8 @@ behind it. In particular:
   `git ls-files -z -- '*.sh' | xargs -0 -r shellcheck --norc --format=gcc`.
 - **Check Python changes.** Run `ruff check` from the repository root. CI uses
   Ruff 0.17.6.
+- **Check workflow changes.** Run `actionlint -shellcheck= -pyflakes=` from
+  the repository root. CI uses actionlint 1.7.12.
 - **Run it for real.** Build at least one real WordPress site with your change
   (`wp-static-archive build` is enough for most changes) and say which site type and
   versions you used. A change that was only reasoned about, not run, is not
