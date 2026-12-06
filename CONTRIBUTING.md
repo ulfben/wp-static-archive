@@ -19,6 +19,9 @@ behind it. In particular:
 
 - **Run the tests.** `python3 -m unittest discover -s tests -t .` must pass,
   and a bug fix adds a fixture or test that fails without it.
+- **Check shell changes.** CI runs ShellCheck 0.10.0 on tracked shell scripts.
+  With ShellCheck on your PATH, run the same check from the repository root:
+  `git ls-files -z -- '*.sh' | xargs -0 -r shellcheck --norc --format=gcc`.
 - **Run it for real.** Build at least one real WordPress site with your change
   (`wp-static-archive build` is enough for most changes) and say which site type and
   versions you used. A change that was only reasoned about, not run, is not
