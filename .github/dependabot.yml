@@ -18,8 +18,14 @@ updates:
     schedule:
       interval: weekly
 
-  # MariaDB (compose.yml).
+  # MariaDB (compose.yml): patch releases only. The end-to-end run should look
+  # like the installs the tool retires, which run older LTS versions, and
+  # Dependabot can't tell an LTS (12.3, 13.3, ...) from a short-lived rolling
+  # release (13.1). A move to a newer LTS is made by hand.
   - package-ecosystem: docker-compose
     directory: /tests/e2e
     schedule:
       interval: weekly
+    ignore:
+      - dependency-name: mariadb
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
