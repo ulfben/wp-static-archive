@@ -155,10 +155,13 @@ Decisions:
   for `--candidate`, to see what a deploy would change visually, next to
   `compare`'s file diff). `wordpress`: before the first deploy, the same
   pages from WordPress (the only time it still answers the public).
-- **Not every outside request is a problem.** An embed the external-links
-  decisions keep (docs/external-links.md) is information; an outside
-  request nobody decided on is for review; an outside service that doesn't
-  answer is a warning. Errors are what is broken in the archive itself: a
+- **Not every outside request is a problem.** Sorted as docs/workflow.md
+  asks a person to sort them: embedded content the visitor came to see (a
+  frame: a video, a map) is information; anything else from elsewhere
+  (scripts, styles, fonts, images, data) is for review, since the page may
+  need it; an outside service that doesn't answer is a warning. (The
+  external-links decisions are about links people follow, not about what a
+  page loads, so there is nothing there to sort by.) Errors are what is broken in the archive itself: a
   missing local file, a script exception (exit 1, like `verify`).
 - **No pass/fail on looks.** Layout differences are listed for a person to
   judge, since some are the point (a dead countdown removed, a widget
@@ -188,9 +191,14 @@ In this order, so every later step runs against a faithful server:
   other script mentions Playwright. On the 18 live front pages, served
   privately: no errors once that last fix was in, the outside embeds and
   images listed as notes, 5–10 s a site.
-- [ ] Every page for the cheap checks, with timeouts, a time budget per page
-  and a few pages at a time; outside requests sorted by the external-links
-  decisions.
+- [x] Every page for the cheap checks, with timeouts, a time budget per page
+  and a few pages at a time; outside requests sorted (see "Not every
+  outside request" above). Every `.html` file outside `.archive/`, by the
+  address the archive's links use, at desktop width; the front page also at
+  phone width, with screenshots (the sample replaces it in the next step);
+  `--page` checks only the pages given. Three at a time (`--jobs`), with
+  asyncio; about 2.6 s a page and width with a screenshot. Stopped, it
+  cleans up and writes no report.
 - [ ] The stable sample for screenshots.
 - [ ] `--against`: the second source, and the layout comparison.
 - [ ] Behaviour tests for what modernize adds (lightbox, slideshow, video).
