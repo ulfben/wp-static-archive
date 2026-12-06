@@ -17,15 +17,8 @@ Most agents read AGENTS.md (or CLAUDE.md) on their own.
 Agent-written or not, a PR is yours: you have read the diff and you stand
 behind it. In particular:
 
-- **Run the tests.** `python3 -m unittest discover -s tests -t .` must pass,
-  and a bug fix adds a fixture or test that fails without it.
-- **Check shell changes.** CI runs ShellCheck 0.10.0 on tracked shell scripts.
-  With ShellCheck on your PATH, run the same check from the repository root:
-  `git ls-files -z -- '*.sh' | xargs -0 -r shellcheck --norc --format=gcc`.
-- **Check Python changes.** Run `ruff check` from the repository root. CI uses
-  Ruff 0.17.6.
-- **Check workflow changes.** Run `actionlint -shellcheck= -pyflakes=` from
-  the repository root. CI uses actionlint 1.7.12.
+- **Run the local checks.** Use the [commands below](#local-checks). A bug fix
+  adds a fixture or test that fails without it.
 - **Run it for real.** Build at least one real WordPress site with your change
   (`wp-static-archive build` is enough for most changes) and say which site type and
   versions you used. A change that was only reasoned about, not run, is not
@@ -38,6 +31,26 @@ behind it. In particular:
 - **No private data.** Never include real site names, server names, paths,
   passwords or reports from someone's site in code, comments, examples or
   commits. Use example.org.
+
+## Local checks
+
+Run this block from the repository root in Bash on Linux. Use Python 3.10 or
+later and put the lint tools on your PATH. CI uses ShellCheck 0.10.0,
+Ruff 0.17.6, and actionlint 1.7.12.
+
+```bash
+(
+  set -euo pipefail
+  git ls-files -z -- '*.sh' | xargs -0 -r shellcheck --norc --format=gcc
+  ruff check
+  actionlint -shellcheck= -pyflakes=
+  PYTHONWARNINGS=error::DeprecationWarning,error::SyntaxWarning \
+    python3 -m unittest discover -s tests -t . -v
+)
+```
+
+With Docker Compose available, run `tests/e2e/run.sh` for the end-to-end fixture
+suite.
 
 ## Reporting a bug
 
