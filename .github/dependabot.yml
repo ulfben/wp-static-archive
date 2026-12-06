@@ -1,0 +1,25 @@
+# Dependabot proposes updates for what CI depends on. Pull requests only:
+# nothing merges without review.
+version: 2
+updates:
+  # The actions in .github/workflows, pinned by commit SHA. Dependabot moves
+  # the SHA and the version comment beside it together.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # The test images of the end-to-end run: WordPress, WP-CLI (Dockerfile).
+  - package-ecosystem: docker
+    directory: /tests/e2e
+    schedule:
+      interval: weekly
+
+  # MariaDB (compose.yml).
+  - package-ecosystem: docker-compose
+    directory: /tests/e2e
+    schedule:
+      interval: weekly
