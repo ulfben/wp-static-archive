@@ -160,6 +160,30 @@ class Promote(unittest.TestCase):
         self.assertEqual(3, len(self.builds()))
         self.assertIn(failed, self.builds())
 
+    def test_a_failed_nginx_file_restore_keeps_backups_without_reloading(self):
+        sudo = f'{self.bin}/sudo'
+        write(sudo, '''#!/bin/sh
+if [ "$1" = tee ] && [ "$2" = "$FAKE_SNIPPET" ] && [ "$(cat "$FAKE_COUNT")" = 1 ]; then
+    exit 1
+fi
+exec "$@"
+''', 0o755)
+        tmpdir = f'{self.t}/tmp'
+        os.mkdir(tmpdir)
+        p = self.promote(SUDO=sudo, FAKE_CURL_DOWN='1', TMPDIR=tmpdir)
+
+        self.assertNotEqual(0, p.returncode)
+        with open(f'{self.t}/reloads', encoding='utf-8') as fh:
+            self.assertEqual('1', fh.read().strip())
+        self.assertIn(f'could not restore {self.snippet}', p.stderr)
+        self.assertIn('restore failed: check', p.stderr)
+        self.assertNotEqual(self.first, self.served())
+        with open(f'{self.t}/loaded.conf', encoding='utf-8') as fh:
+            self.assertIn(f'return 200 "{os.path.basename(self.served())}"', fh.read())
+        self.assertEqual(2, len(self.builds()))
+        backups = [f'{tmpdir}/{name}' for name in os.listdir(tmpdir)]
+        self.assertTrue(any(os.path.isfile(f'{folder}/files') for folder in backups))
+
     @unittest.skipIf(hasattr(os, 'geteuid') and os.geteuid() == 0, 'root writes anywhere')
     def test_a_list_of_sites_that_cannot_be_written_fails_the_publish(self):
         os.makedirs(self.config)

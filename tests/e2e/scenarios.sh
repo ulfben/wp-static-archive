@@ -93,6 +93,8 @@ wp post create --post_status=publish --post_title='Second Post' \
   --post_date='2015-05-02 10:00:00' --post_content='The second archive post.'
 
 # Generate two local images so the gallery exercises actual media files.
+# The dollar-prefixed names below are PHP variables.
+# shellcheck disable=SC2016
 php -r '
 foreach (["red" => [255, 0, 0], "blue" => [0, 0, 255]] as $name => $rgb) {
     $image = imagecreatetruecolor(200, 150);
@@ -140,22 +142,28 @@ mkdir -p /tmp/no-nginx
 NGINX_DIR=/tmp/no-nginx only_build /tmp/out > /tmp/anywhere.log 2>&1 ||
   { cat /tmp/anywhere.log; fail 'a build without nginx config into /tmp/out failed'; }
 grep -Fq 'Original page content.' /tmp/out/about/index.html || fail '/tmp/out lacks the About page'
-grep -Fq 'routes.json says what a server must do' /tmp/anywhere.log && ! grep -Fq 'location ^~' /tmp/anywhere.log ||
-  { cat /tmp/anywhere.log; fail 'a build into /tmp/out printed an nginx block'; }
+if ! grep -Fq 'routes.json says what a server must do' /tmp/anywhere.log ||
+   grep -Fq 'location ^~' /tmp/anywhere.log; then
+  cat /tmp/anywhere.log
+  fail 'a build into /tmp/out printed an nginx block'
+fi
 python3 -c 'import json, sys; r = json.load(open(sys.argv[1]))
 assert r["status"] == "built" and r["protected_content"] == "skip", r
 assert r["counts"]["protected_skipped"] == 1 and r["counts"]["protected_paths"] == 0, r["counts"]
 assert r["counts"]["random_order"] == 1, r["counts"]' \
   /tmp/out/.archive/report.json || fail '/tmp/out report.json is wrong'
-grep -Fq "[gallery ids=\"$red\" orderby=\"rand\" link=\"file\"]" /tmp/out/.archive/random-order.txt &&
-  grep -Fq 'wp-admin/post.php?post=' /tmp/out/.archive/random-order.txt ||
-  { cat /tmp/out/.archive/random-order.txt; fail 'random-order.txt does not list the shuffled gallery'; }
+if ! grep -Fq "[gallery ids=\"$red\" orderby=\"rand\" link=\"file\"]" /tmp/out/.archive/random-order.txt ||
+   ! grep -Fq 'wp-admin/post.php?post=' /tmp/out/.archive/random-order.txt; then
+  cat /tmp/out/.archive/random-order.txt
+  fail 'random-order.txt does not list the shuffled gallery'
+fi
 # Protected content is opt-in: by default the page keeps a note, not its text.
 ! grep -Fq 'Protected archive text.' /tmp/out/protected/index.html ||
   fail 'a default build archived the protected text'
-grep -Fq 'not part of this archive' /tmp/out/protected/index.html &&
-  ! grep -Fq 'action=postpass' /tmp/out/protected/index.html ||
+if ! grep -Fq 'not part of this archive' /tmp/out/protected/index.html ||
+   grep -Fq 'action=postpass' /tmp/out/protected/index.html; then
   fail 'the protected page did not get the note in place of the password box'
+fi
 # Refused before anything is written: inside the install (by a relative path
 # with ..), around it, and a folder that is not an archive.
 mkdir -p /tmp/precious && echo keep > /tmp/precious/notes.txt
@@ -189,7 +197,8 @@ NGINX_DIR=/tmp/no-nginx only_build /tmp/links-out > /tmp/links.log 2>&1 ||
   { find /tmp/links-out -type l; fail 'the archive holds symbolic links'; }
 [[ ! -e /tmp/links-out/notes.txt && ! -e /tmp/links-out/wp-content/uploads/users.txt ]] ||
   fail 'a link to wp-config.php or outside the install was archived'
-[[ -f /tmp/links-out/$pic_rel ]] && cmp -s "/tmp/links-out/$pic_rel" "/tmp/links-out/$red_rel" ||
+[[ -f /tmp/links-out/$pic_rel ]] || fail 'the link to red.png did not become a regular file'
+cmp -s "/tmp/links-out/$pic_rel" "/tmp/links-out/$red_rel" ||
   fail 'the link to red.png did not become a copy of it'
 for line in "$pic_rel	copy of $red_rel" \
             'notes.txt	left out: points at wp-config.php, which the archive leaves out' \
@@ -218,8 +227,8 @@ if build_other /tmp/links-out/inside; then fail "built $other inside the archive
 grep -Fq 'overlaps the archive of example.org/2015' /tmp/identity.log ||
   { cat /tmp/identity.log; fail 'a build inside another archive was refused for another reason'; }
 python3 -c 'import json, sys; assert json.load(open(sys.argv[1]))["url"] == sys.argv[2]' \
-  /tmp/links-out/.archive/report.json "$url" && [[ ! -e /tmp/links-out/inside ]] ||
-  fail 'a refused build changed the other archive'
+  /tmp/links-out/.archive/report.json "$url" || fail 'a refused build changed the other archive owner'
+[[ ! -e /tmp/links-out/inside ]] || fail 'a refused build wrote inside the other archive'
 if ./wp-static-archive list | grep -q 'example.org/2016'; then fail 'a refused build listed its site'; fi
 rm -rf /tmp/links-out
 
@@ -332,9 +341,11 @@ assert r["status"] == "refused" and not r["deploy"]["ready"], r["status"]' \
 # What a deploy refused for: the same inventory, read from the kept build.
 ./wp-static-archive inventory 2015 --candidate > /tmp/inventory-candidate.log 2>&1 ||
   { cat /tmp/inventory-candidate.log; fail 'inventory --candidate failed'; }
-grep -Eq '^example\.org/2015 \(candidate\): .* 1 awaiting review$' /tmp/inventory-candidate.log &&
-  grep -Fq 'wp-content/uploads/minutes.docx' /tmp/inventory-candidate.log ||
-  { cat /tmp/inventory-candidate.log; fail 'inventory --candidate does not hold the document for review'; }
+if ! grep -Eq '^example\.org/2015 \(candidate\): .* 1 awaiting review$' /tmp/inventory-candidate.log ||
+   ! grep -Fq 'wp-content/uploads/minutes.docx' /tmp/inventory-candidate.log; then
+  cat /tmp/inventory-candidate.log
+  fail 'inventory --candidate does not hold the document for review'
+fi
 [[ $(status "${url}wp-content/uploads/minutes.docx") == 404 ]] || fail 'the document is served after the refusal'
 await_page "${url}about/" 'Original page content.'
 rm -f "$install/wp-content/uploads/minutes.docx"
@@ -394,7 +405,11 @@ pid=$!
 # While it builds, WordPress answers only the tool (with its token); the public
 # keeps the archive.
 gated=0; leaked=0; routed=0
-token_of() { sed -n 's/.*\$http_x_wp_static_archive = "\([0-9a-f]*\)".*/\1/p' "$snippet"; }
+token_of() {
+  # Match the literal nginx variable in the snippet.
+  # shellcheck disable=SC2016
+  sed -n 's/.*\$http_x_wp_static_archive = "\([0-9a-f]*\)".*/\1/p' "$snippet"
+}
 while kill -0 "$pid" 2>/dev/null; do
   grep -q 'requests with this run' "$snippet" && gated=1
   # With the token, WordPress answers: pages, and addresses that are neither a
@@ -518,7 +533,7 @@ while kill -0 "$pid" 2>/dev/null; do
 done
 wait "$pid" || { cat /tmp/promote.log; fail 'deploy --candidate failed'; }
 # And after it, a while longer.
-for i in $(seq 20); do
+for ((i = 0; i < 20; i++)); do
   page=$(curl -sS --max-time 5 "${url}members/" 2>/dev/null) || page=
   [[ $page == *'new and closed'* ]] && leaked=1
 done
@@ -602,9 +617,11 @@ nginx -s reload
 if build "$out" >/tmp/nobackend.log 2>&1; then
   fail 'a rebuild without a PHP backend was deployed'
 fi
-grep -Fq 'needs WordPress to answer for it without the public seeing it' /tmp/nobackend.log &&
-  grep -Fq 'PUBLIC_REBUILD=1' /tmp/nobackend.log ||
-  { cat /tmp/nobackend.log; fail 'the rebuild without a PHP backend was refused for another reason'; }
+if ! grep -Fq 'needs WordPress to answer for it without the public seeing it' /tmp/nobackend.log ||
+   ! grep -Fq 'PUBLIC_REBUILD=1' /tmp/nobackend.log; then
+  cat /tmp/nobackend.log
+  fail 'the rebuild without a PHP backend was refused for another reason'
+fi
 ! grep -Fq 'mirroring' /tmp/nobackend.log || fail 'wget started without a PHP backend'
 cmp /tmp/live-snippet.conf "$snippet" || fail 'the refused rebuild changed the nginx snippet'
 # PUBLIC_REBUILD=1 takes the block out; with WordPress not routed at all, the
@@ -654,6 +671,8 @@ cp "$fixture/nginx.conf" "$config"
 rm "$snippet"
 # Plain permalinks serve the front page for these paths. Give the first
 # relative link a trailing slash so wget resolves the next one beneath it.
+# nginx expands $uri when serving the redirect.
+# shellcheck disable=SC2016
 sed -i '/    location \/ {/i\    location ~ /contact@example\\.org$ { return 301 $uri/; }\n' "$config"
 nginx -t -q
 nginx -s reload
@@ -730,16 +749,18 @@ rm -r "$root_install/blog"
 
 root_build build "${root_args[@]}" | tee /tmp/root-build.log ||
   fail 'root build failed'
-grep -Fq 'location ^~ / {' /tmp/root-build.log && grep -Fq "root $root_out;" /tmp/root-build.log ||
+if ! grep -Fq 'location ^~ / {' /tmp/root-build.log || ! grep -Fq "root $root_out;" /tmp/root-build.log; then
   fail 'root build did not print a block for /'
+fi
 [[ ! -e /etc/nginx/snippets/static-archive-root.example.org.conf ]] || fail 'root build touched nginx'
 grep -Fq 'Static archive of' "$root_out/index.html" || fail 'root archive front page is not marked'
 grep -Fq 'A project page no menu links to.' "$root_out/projects/old-project/index.html" ||
   fail 'root archive lacks the unlinked child page'
 block_post=$(find "$root_out/2024" -path '*block-post/index.html' -print -quit)
 [[ -n $block_post ]] || fail 'root archive lacks the block post'
-grep -Fq 'Left column text.' "$block_post" && grep -Fq 'A quoted line.' "$block_post" ||
+if ! grep -Fq 'Left column text.' "$block_post" || ! grep -Fq 'A quoted line.' "$block_post"; then
   fail 'root archive lost block content'
+fi
 grep -Fq 'Fixed by the root fix list.' "$block_post" || fail 'root fix list (_root.txt) was not applied'
 grep -rqF 'Hi, this is a comment.' "$root_out" --include='*.html' || fail 'root archive lost the comment'
 [[ -f $root_out/category/events/index.html && -f $root_out/tag/archive/index.html ]] ||
@@ -765,7 +786,15 @@ python3 "$fixture/compare-archives.py" /tmp/first-root-archive "$root_out"
 echo '=== No run leaves its nginx backups behind ==='
 # Every build above, deploys, candidates and refusals included, had a backup
 # folder (mktemp -d); each goes with its run, unless restoring from it failed.
-left=$(for d in /tmp/tmp.*; do [[ -e $d/files || -e $d/snippet.new ]] && echo "$d"; done)
-[[ -z $left ]] || { ls -la $left; fail "backup folders left behind: $(wc -l <<< "$left")"; }
+left=()
+for d in /tmp/tmp.*; do
+  if [[ -e $d/files || -e $d/snippet.new ]]; then
+    left+=("$d")
+  fi
+done
+if (( ${#left[@]} )); then
+  ls -la -- "${left[@]}"
+  fail "backup folders left behind: ${#left[@]}"
+fi
 
 echo 'All end-to-end scenarios passed.'

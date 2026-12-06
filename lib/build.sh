@@ -72,8 +72,9 @@ VERSION=$(tr -d '[:space:]' < "$HERE/../VERSION")
 
 CONFIG_DIR=${WP_STATIC_ARCHIVE_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/wp-static-archive}
 if [[ -f $CONFIG_DIR/config ]]; then
-  # shellcheck disable=SC1091
   ENV_BEFORE=$(declare -p ARCHIVED_BY TOOL_URL FIXES_DIR CACHE_DIR NGINX_DIR SUDO EXTERNAL_LINKS LINK_HOSTS LINK_LOOKUP_MINUTES COPY_MODE PROTECTED_CONTENT 2>/dev/null || true)
+  # This is the operator's local configuration file.
+  # shellcheck source=/dev/null
   . "$CONFIG_DIR/config"
   eval "$ENV_BEFORE"                                   # the environment wins
 fi
@@ -265,7 +266,8 @@ cleanup() {
   # A failure after step 3h: the new build is in $OUT and the archive that was
   # live is in $PREV. Swap them back before nginx serves $OUT again.
   if [[ $SWAPPED -eq 1 ]]; then
-    local failed="$OUT.failed-$(date +%Y%m%d-%H%M%S)"
+    local failed
+    printf -v failed '%s.failed-%(%Y%m%d-%H%M%S)T' "$OUT" -1
     if mv "$OUT" "$failed" && mv "$PREV" "$OUT"; then
       echo "!! put the previous archive back in $OUT; the failed build is in $failed" >&2
     else
@@ -318,18 +320,27 @@ replace_root() {
   write_root "$f" < "$new"
 }
 backup() {                                               # remember a file's current state
-  local f=$1 key; key=$(echo "$f" | tr / _)
+  local f=$1 key; key=${f//\//_}
   [[ -e $BK/$key || -e $BK/$key.absent ]] && return 0
   if [[ -e $f ]]; then cp -p "$f" "$BK/$key"; else touch "$BK/$key.absent"; fi
   echo "$f" >> "$BK/files"
 }
 restore_nginx() {
-  local f key
+  local f key failed=0
   [[ -f $BK/files ]] || return 0
   while read -r f; do
-    key=$(echo "$f" | tr / _)
-    if [[ -e $BK/$key.absent ]]; then $SUDO rm -f "$f"; else write_root "$f" < "$BK/$key"; fi
-  done < "$BK/files"
+    key=${f//\//_}
+    if [[ -e $BK/$key.absent ]]; then
+      $SUDO rm -f "$f" && continue
+    elif write_root "$f" < "$BK/$key"; then
+      continue
+    fi
+    echo "!! could not restore $f" >&2
+    failed=1
+  done < "$BK/files" || return 1
+  # Cleanup calls this function in an OR-list, where Bash disables errexit.
+  # Try every backup and keep them if any file failed to restore.
+  (( failed == 0 )) || return 1
   if ! $NGINX_TEST; then
     echo "!! restored files fail nginx -t, so nginx was NOT reloaded; check by hand" >&2
     return 1
@@ -374,6 +385,8 @@ TOKEN=""
 gated_block() {
   local v rx
   v="wpsa_$(printf '%s' "$SUB" | tr -c 'A-Za-z0-9' _)"
+  # The dollar sign is one of the regex metacharacters sed must escape.
+  # shellcheck disable=SC2016
   rx=$(printf '%s' "$URLPATH" | sed 's/[][\.*^$()+?{}|]/\\&/g')
   head -n -1 <<< "$KEPT_BLOCK"
   cat <<EOF
@@ -655,7 +668,7 @@ fi
 # Plain permalinks (/path/?page_id=5) are the site's real page addresses, so they
 # must be mirrored, and nginx must map the query back to the saved file. With
 # pretty permalinks the same query forms are only short links and are skipped.
-PERMA=$(cd "$WP" && wp option get permalink_structure --skip-plugins --skip-themes 2>/dev/null || true)
+PERMA=$(cd "$WP" && wp option get permalink_structure --skip-plugins --skip-themes 2>/dev/null) || true
 if [[ -z $PERMA ]]; then
   REJECT_QUERY='[?&](replytocom|share|color)='
 else
@@ -666,12 +679,12 @@ fi
 # (non-regex) URL redirects under this path become rules in the block (routes,
 # step 3e4). Read now, while the database is certain to be there.
 REDIRECTION_TSV=""
-PFX=$(cd "$WP" && wp db prefix --skip-plugins --skip-themes 2>/dev/null || true)
+PFX=$(cd "$WP" && wp db prefix --skip-plugins --skip-themes 2>/dev/null) || true
 if [[ -n $PFX ]] && (cd "$WP" && wp db query "SELECT 1 FROM ${PFX}redirection_items LIMIT 1" \
       --skip-plugins --skip-themes >/dev/null 2>&1); then
   REDIRECTION_TSV=$(cd "$WP" && wp db query "SELECT url, action_data, action_code FROM ${PFX}redirection_items
              WHERE status='enabled' AND regex=0 AND action_type='url' AND match_type='url'" \
-             --skip-column-names --skip-plugins --skip-themes 2>/dev/null || true)
+             --skip-column-names --skip-plugins --skip-themes 2>/dev/null) || true
 fi
 if [[ $BUILD_ONLY -eq 0 ]]; then
   $SUDO true || die "needs sudo for the nginx step (or use wp-static-archive build to only build)"
@@ -1063,6 +1076,8 @@ find "$SITE" -type f -name '*.html' -print0 | xargs -0 -r perl -0pi -e '
 #      footer, a "Log in" widget) would 404: drop the href, so the element stays
 #      but stops being a link.
 export ARCH_HOST=$HOST ARCH_PATH=$URLPATH
+# Perl expands its own variables using the exported settings.
+# shellcheck disable=SC2016
 find "$SITE" -type f -name '*.html' -print0 | xargs -0 -r perl -0pi -e '
   BEGIN { $h = quotemeta $ENV{ARCH_HOST}; $p = quotemeta $ENV{ARCH_PATH} }
   s{\shref=(["\x27])(?:https?://$h)?$p(?:[^"\x27]*/)?(?:feed/?|wp-json/[^"\x27]*|xmlrpc\.php[^"\x27]*|wp-login\.php[^"\x27]*|wp-admin/[^"\x27]*)\1}{}gi;
@@ -1151,6 +1166,8 @@ export MARK="<!-- Static archive of $URL
      from WordPress $WPVER using $TOOL.
      Not served by WordPress. -->
 <meta name=\"generator\" content=\"static archive (wp-static-archive $VERSION, $STAMP; was WordPress $WPVER)\" />"
+# Perl reads the marker from its environment.
+# shellcheck disable=SC2016
 find "$SITE" -type f -name '*.html' -print0 | xargs -0 -r perl -0pi -e '
   s{<meta\s+name=["\x27]generator["\x27][^>]*>\s*}{}gi;
   s{(<head\b[^>]*>)}{$1\n$ENV{MARK}}i;
