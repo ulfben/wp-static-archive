@@ -1,0 +1,6 @@
+target-version = "py310"
+include = ["*.py", "wp-static-archive"]
+extend-exclude = ["tests/expected", "tests/fixtures"]
+
+[lint]
+select = ["F"]

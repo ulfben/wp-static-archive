@@ -22,6 +22,8 @@ behind it. In particular:
 - **Check shell changes.** CI runs ShellCheck 0.10.0 on tracked shell scripts.
   With ShellCheck on your PATH, run the same check from the repository root:
   `git ls-files -z -- '*.sh' | xargs -0 -r shellcheck --norc --format=gcc`.
+- **Check Python changes.** Run `ruff check` from the repository root. CI uses
+  Ruff 0.17.6.
 - **Run it for real.** Build at least one real WordPress site with your change
   (`wp-static-archive build` is enough for most changes) and say which site type and
   versions you used. A change that was only reasoned about, not run, is not

@@ -546,7 +546,7 @@ rel = lambda f: os.path.relpath(f, SITE).replace(os.sep, '/')
 out = [f'# Links to other sites: {len(links)} links to {len(by_host)} hosts on '
        f'{len({f for f, _, _ in links})} pages. Mode: {a.mode}.',
        f'# Per-host decisions: {a.hosts or "(none)"} ({len(RULES)} rules). See docs/external-links.md.',
-       *([f'# Report only: no page was changed; "done" below is what a build would do.'] if a.report_only else []),
+       *(['# Report only: no page was changed; "done" below is what a build would do.'] if a.report_only else []),
        *([f'# {len(PENDING)} snapshot lookups did not fit in the {a.budget:g}-minute budget; links that need'
           f' them were left as they were. The next build continues (cached lookups are free).']
          if PENDING else []),

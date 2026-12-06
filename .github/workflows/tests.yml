@@ -30,6 +30,27 @@ jobs:
           git ls-files -z -- '*.sh' |
             xargs -0 -r "$RUNNER_TEMP/shellcheck-v0.10.0/shellcheck" --norc --format=gcc
 
+  ruff:
+    name: Ruff
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Ruff 0.17.6
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/ruff-x86_64-unknown-linux-gnu.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 -o "$archive" \
+            https://github.com/astral-sh/ruff/releases/download/0.17.6/ruff-x86_64-unknown-linux-gnu.tar.gz
+          printf '94b33791f48cd54ab35ad673a443a5c001d3e6d87effeaba9899070b700d45f3  %s\n' "$archive" |
+            sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+      - name: Lint Python
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/ruff-x86_64-unknown-linux-gnu/ruff" check --output-format=github
+
   test:
     runs-on: ubuntu-latest
     strategy:
