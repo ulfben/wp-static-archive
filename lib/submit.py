@@ -40,7 +40,7 @@ Keys: WAYBACK_ACCESS_KEY and WAYBACK_SECRET_KEY, from the environment, from
 private: chmod 600), or from the internetarchive tool's ia.ini. Get them at
 https://archive.org/account/s3.php. They are never printed.
 """
-import argparse, configparser, glob, html, http.client, json, os, re, sys, time
+import argparse, configparser, html, http.client, json, os, re, sys, time
 import urllib.error, urllib.parse, urllib.request
 
 import report as reports

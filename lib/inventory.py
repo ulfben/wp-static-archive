@@ -51,7 +51,7 @@ what still needs a decision), REPORTS/inventory-pending.txt and
 REPORTS/inventory-excluded.txt (one path per line, for report.json and the
 regression comparison), and prints INV_*=N lines for the calling script.
 """
-import argparse, fnmatch, html, os, re, shutil, sys, urllib.parse
+import argparse, fnmatch, html, os, re, shutil, urllib.parse
 
 SENSITIVE_NAME = re.compile(
     r'(^\.env(\..*)?$'                                  # .env, .env.production
