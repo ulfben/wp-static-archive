@@ -138,7 +138,12 @@ http {{
 
 class Served:
     """A running private nginx: url (http://127.0.0.1:PORT/2015/), path, and
-    the run's login (user, password) for protected pages."""
+    the run's login (user, password) for protected pages.
+
+    Those four are all `check` may use: it loads pages over HTTP and never
+    depends on which server answers. process and work are nginx's, for this
+    script and the tests. Serving with another server (roadmap, "Later")
+    means a serve() of its own that yields the same four."""
 
     def __init__(self, url, path, user, password, work, process):
         self.url, self.path, self.user, self.password = url, path, user, password

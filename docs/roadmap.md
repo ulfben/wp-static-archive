@@ -233,7 +233,9 @@ Each needs a real site that wants it, and after 1.0.
   paths, and archives of other paths on the host, from the crawl, the file
   copy and link repair, so their links count as links to another site.
 - Generators for other servers (Apache, Caddy, static hosts) from the routes
-  file.
+  file. Each also needs a `serve()` of its own (as `lib/serve.py` is for
+  nginx) yielding the address and the run's login, so `check` tests what
+  that server will publish; `check` itself needs no change.
 - Archiving installs the tool can't reach on the filesystem (no wp-cli).
 
 ## Not planned
