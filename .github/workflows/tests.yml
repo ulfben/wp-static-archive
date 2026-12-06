@@ -86,4 +86,5 @@ jobs:
       - name: Tests (offline, standard library only)
         run: python -m unittest discover -s tests -t . -v
         env:
+          WP_STATIC_ARCHIVE_TEST_NGINX: '1'   # the runner has nginx: lib/serve.py's tests run, not skip
           PYTHONWARNINGS: error::DeprecationWarning,error::SyntaxWarning   # the tool's own scripts too, so we hear before Python removes something

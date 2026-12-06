@@ -65,6 +65,7 @@ This file adds the rules for changing the tool itself.
 | `lib/routes.py` | Writes `.archive/routes.json` (redirects, basic-auth paths, plain-permalink and pagination mapping, Flash links), which does not depend on the server, and generates the path's nginx block from an archive's `routes.json` (`block`; with `--kept`, the hand-edited block with the new root and the rules it lacks), so publishing needs only the archive. Each block answers `<path>.wp-static-archive-generation` with its build folder's name, for the live check. `exposed()` refuses a block that could serve a protected page without the login; it accepts only what it can tell is safe, and is not to grow into an nginx parser. |
 | `lib/wp-helper.php` | Run with `wp eval-file`: public URLs, legacy shortcode renders, data for verify. Read-only. |
 | `themes/<slug>.css` | CSS added to every page that loads `themes/<slug>/`. For what modern WordPress styles break in old themes. |
+| `lib/serve.py` | Serves an archive (a candidate, a built one) with a private nginx: no root, a loopback port, the block a deploy would publish (`--kept` merges the hand-edited one), protected pages behind a login made for the run, everything it writes in a temporary folder removed afterwards. Read-only. For `check` (phase 5), and for a person: `lib/serve.py ARCHIVE` prints the address and serves until interrupted. |
 | `lib/verify.py` | `verify`: compares each archive (or with `--candidate`, its candidate) with its install: pages, text, files, disk. Read-only. |
 | `lib/submit.py` | `submit`: submits live archives to the Wayback Machine's Save Page Now with the user's archive.org keys. Only `--dry-run` is read-only. Parses its own options; `lib/cli.py` hands them over. |
 | `docs/` | `workflow.md` (how to archive a site), `fix-lists.md` (fix list format), `external-links.md`, `wayback.md`, `roadmap.md` (planned work; check items off as they land). |
@@ -147,9 +148,9 @@ fails without it.
       archive /tmp/test`). The guarded writes keep the original intact.
    2. Run the changed step on the copy, e.g.
       `lib/modernize.py --site /tmp/test/2015 --sub /2015 --url https://example.org/2015/ --reports /tmp/test-reports`.
-   3. Diff against the original, serve the copy
-      (`python3 -m http.server --bind 127.0.0.1`) and check the pages in a
-      browser, console included.
+   3. Diff against the original, serve the copy as nginx will
+      (`lib/serve.py /tmp/test/2015`; needs nginx, not root) and check the
+      pages in a browser, console included.
    4. Run the step again: it must report no changes.
    5. For changes to the build: `bash -n lib/build.sh`, then a full
       `wp-static-archive build` into a new folder (`--output`) and a read of
