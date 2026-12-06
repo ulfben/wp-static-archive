@@ -169,7 +169,14 @@ Steps:
 
 In this order, so every later step runs against a faithful server:
 
-- [ ] The private nginx for `--candidate` and built archives.
+- [x] The private nginx for `--candidate` and built archives: `lib/serve.py`
+  (`serve()` for `check`; run as a script, it serves an archive for a person
+  until interrupted). nginx as the user, on a free loopback port, everything
+  it writes in a `0700` temporary folder that goes with the run; the block a
+  deploy would publish (the kept, hand-edited one merged when given), with
+  protected pages behind a login made for the run. On Linux nginx dies with
+  the run however it ends. Checked on the 18 live archives with their kept
+  blocks: the same status codes and front pages as production.
 - [ ] `lib/check.py`: one site, one page, both widths, in an isolated
   context: console, requests, images, screenshot; the JSON and text report.
 - [ ] Every page for the cheap checks, with timeouts, a time budget per page
