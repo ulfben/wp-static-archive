@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """lib/check.py: what a browser sees on an archive's pages.
 
-  lib/check.py ARCHIVE [--public] [--page PATH ...] [--pages N|all] [--jobs N]
-               [--kept BLOCKFILE] [--out DIR] [--tag TAG]
+  lib/check.py ARCHIVE [--public | --against live|wordpress] [--page PATH ...]
+               [--pages N|all] [--jobs N] [--kept BLOCKFILE] [--out DIR] [--tag TAG]
 
 `verify` checks that the content survived; this checks what it can't see.
 Every page of the archive (every .html file outside .archive/) is loaded at
@@ -23,13 +23,24 @@ modernize.txt, protected.txt), and the rest by a stable hash of the URL.
 cheap checks still cover every page. --page PATH (a path or address under
 the site) checks only the pages given, each at both widths with screenshots.
 
+--against names a second source for the sample: live, the site's live archive
+from the sites list, served by a private nginx of its own; or wordpress, the
+WordPress install while it still answers, read-only (requests on its own host
+are sent, since core and uploads live there, but no other host is called).
+Each page is shown next to the same page from the second source, with the
+errors on both sides and the elements whose position or size differs
+(images, headings, links and paragraphs; 2 px is rounding). The differences
+are for a person to judge: the check does not pass or fail on how a page
+looks, and the second source's errors never change the exit status.
+
 The archive is served by a private nginx (lib/serve.py): it may be a
 candidate or a built archive, content that isn't public yet, so requests to
 other hosts are recorded but not sent, and an old script can't send private
 pages anywhere. Requests for the site's own public address (an absolute link,
 a redirect) are answered by the private server, so the check never leaves
 the archive. --public loads the same pages from the site's public address
-(report.json's url) as visitors get them, outside requests included.
+(report.json's url) as visitors get them, outside requests included; it
+cannot be combined with --against, which always serves the archive itself.
 
 Bounded: every page has a navigation timeout and a time budget, after which
 what was seen so far is reported and the page marked as timed out; JOBS
@@ -38,7 +49,10 @@ pages (default 3) are checked at a time.
 Writes only its own reports, in DIR (default
 ~/.local/state/wp-static-archive/check/, 0700): NAME.json, NAME.txt and the
 screenshots in NAME/, where NAME is the site's host and path (example.org_2010)
-plus TAG (.candidate). A new run of the same NAME replaces them.
+plus TAG (.candidate); with --against, also NAME.pairs.html, an index of the
+two sides side by side, and the screenshots are PAGE.WIDTH.candidate.png and
+PAGE.WIDTH.live.png (or .wordpress.png). A new run of the same NAME replaces
+them.
 
 Errors are what is broken in the archive itself: a script error, a page or
 local file that doesn't load (exit 1). Warnings: an outside service that
@@ -58,6 +72,7 @@ import argparse
 import asyncio
 import datetime
 import hashlib
+import html
 import json
 import os
 import re
@@ -72,6 +87,7 @@ sys.path.insert(
 )  # run with python3 -I too
 import report  # noqa: E402
 import serve  # noqa: E402
+import sites  # noqa: E402
 
 SCHEMA_VERSION = 1
 WIDTHS = {  # name: (viewport width, height, a phone?)
@@ -85,6 +101,10 @@ MAX_HEIGHT = 12000  # pixels of a full-page screenshot
 JOBS = 3  # pages at a time
 DEFAULT_PAGES = 12  # pages in the sample at both widths, screenshots
 REPORT_PAGES = ('fixes', 'modernize', 'protected')  # .archive/<name>.txt
+AGAINST = ('live', 'wordpress')  # the second source to compare the sample with
+LAYOUT_TOLERANCE = 2.0  # pixels; less than this is rounding, not a move
+LAYOUT_LIMIT = 12  # layout differences listed per page and width
+LAYOUT_PER_KIND = 400  # elements of one kind measured on a page
 EMBEDS = (
     'document',
 )  # request types that are content the visitor came to see (frames)
@@ -364,9 +384,23 @@ def sample(archive, site, limit=DEFAULT_PAGES, pages=None):
 class Target:
     """Where pages are loaded from. site: the public address (https://example.org/2010/).
     base: where the browser gets them (the same, or the private server's).
-    private: content that isn't public: outside requests are not sent."""
+    private: content that isn't public: outside requests are not sent.
+    block_outside: record requests to other hosts but never send them (the
+    default for a private target, and true for WordPress: the same site may
+    need its own assets, but a check of a test copy must not call out).
+    whole_host: another path on the site's host is still the site (WordPress
+    core and uploads, not another install)."""
 
-    def __init__(self, site, base, private, login=None, source=''):
+    def __init__(
+        self,
+        site,
+        base,
+        private,
+        login=None,
+        source='',
+        block_outside=None,
+        whole_host=False,
+    ):
         self.site, self.base, self.private, self.login, self.source = (
             site,
             base,
@@ -374,8 +408,11 @@ class Target:
             login,
             source,
         )
+        self.block_outside = private if block_outside is None else block_outside
+        self.whole_host = whole_host
         s, b = urllib.parse.urlsplit(site), urllib.parse.urlsplit(base)
         self.site_origin, self.site_path = f'{s.scheme}://{s.netloc}', s.path
+        self.site_host = s.netloc
         self.base_origin = f'{b.scheme}://{b.netloc}'
         self.https = s.scheme == 'https'
 
@@ -401,6 +438,8 @@ class Target:
         page, answered privately), or 'outside' (other hosts, and the site's
         host outside the archive's path: another site)."""
         if url.startswith(self.base):
+            return 'own'
+        if self.whole_host and urllib.parse.urlsplit(url).netloc == self.site_host:
             return 'own'
         if self.private and url.startswith(self.site):
             return 'site'
@@ -432,9 +471,133 @@ def media_failures(aborted, answered):
     return [u for u in dict.fromkeys(aborted) if u not in answered]
 
 
-async def check_width(browser, target, page_url, width, shots):
+LAYOUT_JS = (
+    r"""
+(() => {
+  const kinds = ['img', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a', 'p'];
+  const cap = %d;
+  const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+  const route = (u) => {
+    try {
+      const x = new URL(u, document.baseURI);
+      return x.pathname + x.search;
+    } catch (e) {
+      return String(u || '');
+    }
+  };
+  const out = [];
+  const seen = Object.create(null);
+  const per = Object.create(null);
+  for (const el of document.body ? document.body.querySelectorAll(kinds.join(',')) : []) {
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) continue;
+    const style = getComputedStyle(el);
+    if (style.visibility === 'hidden' || style.display === 'none') continue;
+    const kind = el.tagName.toLowerCase();
+    let label = '';
+    let extra = '';
+    if (kind === 'img') {
+      extra = route(el.getAttribute('src') || el.currentSrc || '');
+      label = clean(el.getAttribute('alt') || el.getAttribute('title') || extra);
+    } else if (kind === 'a') {
+      extra = route(el.getAttribute('href') || '');
+      const img = el.querySelector('img');
+      label = clean(el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || (img && img.alt) || extra);
+    } else {
+      label = clean(el.innerText || el.textContent || '');
+    }
+    if (!label) label = '(no text)';
+    const key = kind + '|' + label + '|' + extra;
+    seen[key] = (seen[key] || 0) + 1;
+    per[kind] = (per[kind] || 0) + 1;
+    if (per[kind] > cap) continue;
+    out.push({
+      kind: kind,
+      key: key + '#' + seen[key],
+      label: label,
+      x: Math.round((r.left + window.scrollX) * 10) / 10,
+      y: Math.round((r.top + window.scrollY) * 10) / 10,
+      width: Math.round(r.width * 10) / 10,
+      height: Math.round(r.height * 10) / 10,
+    });
+  }
+  return out;
+})()
+"""
+    % LAYOUT_PER_KIND
+)
+
+
+def layout_differences(first, second, tolerance=LAYOUT_TOLERANCE, limit=LAYOUT_LIMIT):
+    """What differs between two pages' measured elements, for a person to
+    judge: [{'kind', 'label', 'x', 'y', 'width', 'height'}] from each. Elements
+    are paired by kind, text (or image address) and their occurrence; a box
+    off by TOLERANCE pixels or less is rounding. A list of differences, each
+    with 'change', 'kind', 'label' and either 'from'/'to' or only 'from'/'to',
+    plus a count not cut by LIMIT."""
+    other = {item['key']: item for item in second}
+    items = []
+    counted = {'added': 0, 'removed': 0, 'moved': 0, 'resized': 0}
+
+    def box(item):
+        return [item[key] for key in ('x', 'y', 'width', 'height')]
+
+    for item in first:
+        match = other.pop(item['key'], None)
+        if match is None:
+            counted['removed'] += 1
+            items.append(
+                {
+                    'change': 'removed',
+                    'kind': item['kind'],
+                    'label': item['label'],
+                    'from': box(item),
+                }
+            )
+            continue
+        delta = [round(b - a, 1) for a, b in zip(box(item), box(match))]
+        moved = abs(delta[0]) > tolerance or abs(delta[1]) > tolerance
+        resized = abs(delta[2]) > tolerance or abs(delta[3]) > tolerance
+        if not moved and not resized:
+            continue
+        change = ' and '.join(
+            part for part, yes in (('moved', moved), ('resized', resized)) if yes
+        )
+        counted['moved' if moved else 'resized'] += 1
+        if moved and resized:
+            counted['resized'] += 1
+        items.append(
+            {
+                'change': change,
+                'kind': item['kind'],
+                'label': item['label'],
+                'from': box(item),
+                'to': box(match),
+            }
+        )
+    for item in other.values():
+        counted['added'] += 1
+        items.append(
+            {
+                'change': 'added',
+                'kind': item['kind'],
+                'label': item['label'],
+                'to': box(item),
+            }
+        )
+    return {
+        'compared': len(first),
+        'different': len(items),
+        'counted': counted,
+        'items': items[:limit],
+        'more': max(0, len(items) - limit),
+    }
+
+
+async def check_width(browser, target, page_url, width, shots, suffix='', layout=False):
     """One page at one width, in a context of its own; a screenshot into the
-    folder SHOTS unless it is None. A dict of what was seen."""
+    folder SHOTS unless it is None, its name ending in SUFFIX; LAYOUT measures
+    the elements a layout comparison needs. A dict of what was seen."""
     w, h, phone = WIDTHS[width]
     started = time.monotonic()
     context = await browser.new_context(
@@ -461,6 +624,8 @@ async def check_width(browser, target, page_url, width, shots):
         'mixed': [],
         'images': [],
         'screenshot': None,
+        'layout': [],
+        'layout_error': None,
     }
     blocked = set()
     aborted_media, answered_media = [], set()
@@ -473,7 +638,7 @@ async def check_width(browser, target, page_url, width, shots):
             'url': url,
             'host': urllib.parse.urlsplit(url).netloc,
             'type': resource,
-            'sent': not target.private,
+            'sent': not target.block_outside,
         }
         if entry not in seen['outside']:
             seen['outside'].append(entry)
@@ -501,7 +666,7 @@ async def check_width(browser, target, page_url, width, shots):
                 return await r.abort()
             return await r.fulfill(response=resp)
         outside(url, req.resource_type)
-        if target.private:
+        if target.block_outside:
             blocked.add(url)
             return await r.abort('blockedbyclient')
         return await r.continue_()
@@ -598,6 +763,14 @@ async def check_width(browser, target, page_url, width, shots):
                 )
                 if target.kind(u) != 'outside'
             ]
+            if layout:
+                try:
+                    seen['layout'] = await ask(LAYOUT_JS)
+                except Exception as e:  # noqa: BLE001
+                    if timeout(e):
+                        seen['timed_out'] = True
+                    else:  # don't lose the screenshot over a measurement
+                        seen['layout_error'] = first_line(e)
             if shots:
                 height = await ask(
                     'Math.max(document.documentElement.scrollHeight, document.body ? '
@@ -606,7 +779,7 @@ async def check_width(browser, target, page_url, width, shots):
                 shot = os.path.join(
                     shots,
                     f'{page_slug(urllib.parse.urljoin(target.site, page_url), target.site)}'
-                    f'.{width}.png',
+                    f'.{width}{suffix}.png',
                 )
                 await page.screenshot(
                     path=shot,
@@ -661,6 +834,8 @@ def findings(seen):
         warnings.append(
             f'timed out after {seen["seconds"]} s; what was seen so far is listed'
         )
+    if seen.get('layout_error'):
+        warnings.append(f'layout was not measured: {seen["layout_error"]}')
     for u in seen['mixed']:
         warnings.append(f'mixed content (http on an https site): {u}')
     return errors, warnings
@@ -693,9 +868,13 @@ def outside_hosts(results):
     return hosts
 
 
-async def check_all(target, pages, full, shots, jobs, progress):
+async def check_all(
+    target, pages, full, shots, jobs, progress, suffix='', layout=False
+):
     """Every page in PAGES at desktop width, and those in FULL at every width
-    with screenshots; JOBS at a time. A list of {'url', 'widths'} in PAGES' order."""
+    with screenshots and, when LAYOUT, the elements to compare; JOBS at a
+    time. Screenshot names end in SUFFIX. A list of {'url', 'widths'} in
+    PAGES' order."""
     from playwright.async_api import async_playwright
 
     gate = asyncio.Semaphore(jobs)
@@ -703,7 +882,8 @@ async def check_all(target, pages, full, shots, jobs, progress):
 
     async def one(browser, page_url):
         nonlocal done
-        widths = list(WIDTHS) if page_url in full else ['desktop']
+        shown = page_url in full
+        widths = list(WIDTHS) if shown else ['desktop']
         seen = []
         for w in widths:
             async with gate:
@@ -713,7 +893,9 @@ async def check_all(target, pages, full, shots, jobs, progress):
                         target,
                         page_url,
                         w,
-                        shots if page_url in full else None,
+                        shots if shown else None,
+                        suffix,
+                        layout and shown,
                     )
                 )
         done += 1
@@ -733,7 +915,130 @@ async def check_all(target, pages, full, shots, jobs, progress):
             await browser.close()
 
 
-def write_reports(target, results, out, name, started, chosen=None):
+def against_name(kind):
+    """How the second source is called in a report."""
+    return 'the live archive' if kind == 'live' else 'WordPress'
+
+
+def box_text(box):
+    """A measured element's box for a person: x,y widthxheight."""
+    return f'{box[0]:g},{box[1]:g} {box[2]:g}x{box[3]:g}'
+
+
+def layout_text(item, second_name):
+    """One layout difference as a line for a person."""
+    head = f'{item["kind"]} "{item["label"]}"'
+    if item['change'] == 'removed':
+        return f'{head} only in the archive ({box_text(item["from"])})'
+    if item['change'] == 'added':
+        return f'{head} only in {second_name} ({box_text(item["to"])})'
+    return (
+        f'{head} {item["change"]} ({box_text(item["from"])} -> {box_text(item["to"])})'
+    )
+
+
+def layout_summary(diff):
+    """What kinds of layout difference DIFF has, as a short phrase."""
+    parts = [f'{n} {kind}' for kind, n in diff['counted'].items() if n]
+    return ', '.join(parts) if parts else 'no changes'
+
+
+def write_pairs(out, name, pairs, kind, site):
+    """An index of the screenshot pairs, side by side, with the layout
+    differences under each. Returns its file name, or None with no pairs."""
+    if not pairs:
+        return None
+    filename = name + '.pairs.html'
+    second = against_name(kind)
+
+    def issues(where, errors, warnings):
+        if not errors and not warnings:
+            return ''
+        items = ''.join(f'<li>error: {html.escape(x)}</li>' for x in errors)
+        items += ''.join(f'<li>warning: {html.escape(x)}</li>' for x in warnings)
+        return (
+            f'<details><summary>{html.escape(where)}: {len(errors)} errors, '
+            f'{len(warnings)} warnings</summary><ul>{items}</ul></details>'
+        )
+
+    def figure(title, filename, status, seconds):
+        if filename:
+            src = html.escape(f'{name}/{filename}', quote=True)
+            picture = f'<a href="{src}"><img src="{src}" alt=""></a>'
+        else:
+            picture = '<div class="missing">no screenshot</div>'
+        when = 'no response' if status is None else f'HTTP {status}'
+        return (
+            f'<figure>{picture}<figcaption>{html.escape(title)}: {when}, '
+            f'{seconds} s</figcaption></figure>'
+        )
+
+    rows = []
+    for pair in pairs:
+        diff = pair['layout']
+        if diff['different']:
+            items = ''.join(
+                f'<li>{html.escape(layout_text(x, second))}</li>' for x in diff['items']
+            )
+            if diff['more']:
+                items += f'<li>and {diff["more"]} more</li>'
+            layout = (
+                f'<p>{diff["different"]} of {diff["compared"]} elements differ '
+                f'({html.escape(layout_summary(diff))}).</p>'
+                f'<ul class="diff">{items}</ul>'
+            )
+        else:
+            layout = (
+                f'<p class="none">No layout differences among '
+                f'{diff["compared"]} elements.</p>'
+            )
+        rows.append(
+            '<section class="pair">'
+            f'<h2>{html.escape(pair["url"])} <small>{html.escape(pair["width"])}</small></h2>'
+            '<div class="shots">'
+            + figure('archive', pair['screenshot'], pair['status'], pair['seconds'])
+            + figure(
+                second,
+                pair['against_screenshot'],
+                pair['against_status'],
+                pair['against_seconds'],
+            )
+            + '</div>'
+            + issues('archive', pair['errors'], pair['warnings'])
+            + issues(second, pair['against_errors'], pair['against_warnings'])
+            + layout
+            + '</section>'
+        )
+    document = f"""<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<title>Screenshot pairs: {html.escape(site)}</title>
+<style>
+body {{ font: 14px/1.5 system-ui, sans-serif; margin: 1rem auto; max-width: 90rem;
+       padding: 0 1rem; background: #fafafa; color: #222; }}
+h1 {{ font-size: 1.25rem; }} h2 {{ font-size: 1rem; margin: 1.5rem 0 .4rem; }}
+h2 small {{ color: #666; font-weight: normal; }}
+.pair {{ border-top: 1px solid #ddd; }}
+.shots {{ display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }}
+figure {{ margin: 0; }} img {{ max-width: 100%; border: 1px solid #ccc; background: #fff; }}
+figcaption {{ color: #555; font-size: .85rem; margin-top: .25rem; }}
+.missing {{ border: 1px dashed #aaa; padding: 2rem; text-align: center; color: #777; }}
+.none {{ color: #555; }} .diff {{ margin: .4rem 0; }}
+details {{ margin: .4rem 0; }} summary {{ cursor: pointer; }}
+@media (max-width: 800px) {{ .shots {{ grid-template-columns: 1fr; }} }}
+</style>
+<h1>Screenshot pairs: {html.escape(site)} against {html.escape(second)}</h1>
+<p>Layout differences are information for a person to judge; the check does
+not pass or fail on how a page looks. <a href="{html.escape(name + '.txt')}">Text
+report</a> · <a href="{html.escape(name + '.json')}">JSON</a></p>
+{''.join(rows)}
+</html>
+"""
+    with open(os.path.join(out, filename), 'w', encoding='utf-8') as fh:
+        fh.write(document)
+    return filename
+
+
+def write_reports(target, results, out, name, started, chosen=None, against=None):
     data = {
         'schema_version': SCHEMA_VERSION,
         'tool': report.TOOL,
@@ -754,6 +1059,90 @@ def write_reports(target, results, out, name, started, chosen=None):
             }
             for item in chosen
         ]
+    pairs = []
+    if against is not None:
+        second_results = against['results']
+        second_target = against['target']
+        kind = against['kind']
+        by_url = {pg['url']: pg for pg in second_results}
+        second_errors = second_warnings = 0
+        elements = elements_different = pairs_different = 0
+        for pg in results:
+            match = by_url.get(pg['url'])
+            if match is None:
+                continue
+            second_widths = {w['width']: w for w in match['widths']}
+            for seen in pg['widths']:
+                other = second_widths.get(seen['width'])
+                if other is None:
+                    continue
+                if not (
+                    seen.get('screenshot')
+                    or seen.get('layout')
+                    or other.get('screenshot')
+                    or other.get('layout')
+                ):
+                    continue
+                archive_errors, archive_warnings = findings(seen)
+                other_errors, other_warnings = findings(other)
+                diff = layout_differences(
+                    seen.get('layout') or [], other.get('layout') or []
+                )
+                seen['against'] = {
+                    'status': other['status'],
+                    'final_url': other['final_url'],
+                    'timed_out': other['timed_out'],
+                    'seconds': other['seconds'],
+                    'screenshot': other['screenshot'],
+                    'errors': other_errors,
+                    'warnings': other_warnings,
+                    'layout': diff,
+                }
+                pairs.append(
+                    {
+                        'url': pg['url'],
+                        'width': seen['width'],
+                        'status': seen['status'],
+                        'seconds': seen['seconds'],
+                        'screenshot': seen['screenshot'],
+                        'errors': archive_errors,
+                        'warnings': archive_warnings,
+                        'against_status': other['status'],
+                        'against_seconds': other['seconds'],
+                        'against_screenshot': other['screenshot'],
+                        'against_errors': other_errors,
+                        'against_warnings': other_warnings,
+                        'layout': diff,
+                    }
+                )
+                second_errors += len(other_errors)
+                second_warnings += len(other_warnings)
+                elements += diff['compared']
+                elements_different += diff['different']
+                pairs_different += bool(diff['different'])
+        pairs_file = write_pairs(out, name, pairs, kind, target.site)
+        data['against'] = {
+            'kind': kind,
+            'site': second_target.site,
+            'source': second_target.source,
+            'private': second_target.private,
+            'blocked_outside': second_target.block_outside,
+            'errors': second_errors,
+            'warnings': second_warnings,
+            'pairs': len(pairs),
+            'pairs_different': pairs_different,
+            'elements_compared': elements,
+            'elements_different': elements_different,
+        }
+        if pairs_file:
+            data['against']['pairs_file'] = pairs_file
+    for pg in results:
+        for seen in pg['widths']:
+            seen.pop('layout', None)
+    if against is not None:
+        for pg in against['results']:
+            for seen in pg['widths']:
+                seen.pop('layout', None)
     errors = warnings = 0
     body = []
     if chosen:
@@ -766,15 +1155,64 @@ def write_reports(target, results, out, name, started, chosen=None):
             e, w = findings(seen)
             errors += len(e)
             warnings += len(w)
-            if e or w or seen['screenshot']:
+            both = [seen['screenshot']] if seen['screenshot'] else []
+            if seen.get('against') and seen['against']['screenshot']:
+                both.append(seen['against']['screenshot'])
+            if e or w or both:
                 body.append(
                     f'{pg["url"]}  {seen["width"]}  HTTP {seen["status"]}  {seen["seconds"]} s'
-                    + (f'  {seen["screenshot"]}' if seen['screenshot'] else '')
+                    + (f'  {" | ".join(both)}' if both else '')
                 )
                 body += [f'  error    {x}' for x in e] + [f'  warning  {x}' for x in w]
+    if against is not None:
+        second = against_name(against['kind'])
+        body += [
+            '',
+            f'Layout against {second} (for a person to judge; not a pass or fail):',
+        ]
+        if data['against'].get('pairs_file'):
+            body.append(
+                f'  screenshot pairs: {os.path.join(out, data["against"]["pairs_file"])}'
+            )
+        if pairs:
+            body.append(
+                f'  {pairs_different} of {len(pairs)} pairs have layout differences; '
+                f'{elements} elements compared, {elements_different} differences'
+            )
+        else:
+            body.append('  no page was loaded at both widths to compare')
+        for pair in pairs:
+            if not (
+                pair['layout']['different']
+                or pair['against_errors']
+                or pair['against_warnings']
+            ):
+                continue
+            body.append(
+                f'  {pair["url"]}  {pair["width"]}  '
+                f'{pair["screenshot"] or "no screenshot"} | '
+                f'{pair["against_screenshot"] or "no screenshot"}'
+            )
+            diff = pair['layout']
+            if diff['different']:
+                body.append(
+                    f'    layout  {diff["different"]} of {diff["compared"]} elements '
+                    f'differ ({layout_summary(diff)})'
+                )
+                body += [f'    layout  {layout_text(x, second)}' for x in diff['items']]
+                if diff['more']:
+                    body.append(f'    layout  and {diff["more"]} more')
+            body += [
+                f'    {against["kind"]} error  {x}' for x in pair['against_errors']
+            ]
+            body += [
+                f'    {against["kind"]} warning  {x}' for x in pair['against_warnings']
+            ]
+        if pairs and not pairs_different and not second_errors and not second_warnings:
+            body.append(f'  no layout differences in {len(pairs)} pairs')
     hosts = outside_hosts(results)
     data.update(errors=errors, warnings=warnings, outside=hosts)
-    sent = '' if not target.private else ', not sent'
+    sent = '' if not target.block_outside else ', not sent'
     for review, title in (
         (
             True,
@@ -822,7 +1260,12 @@ def run(
     jobs=JOBS,
     progress=lambda done, total: None,
     chosen=None,
+    against=None,
 ):
+    """Check TARGET's pages; with AGAINST=(kind, target) also the same pages
+    from the second source, into the same screenshots folder (the target's
+    under .candidate, the second source's under its kind) and compared pair by
+    pair. AGAINST's findings are information, not part of the exit status."""
     os.makedirs(out, mode=0o700, exist_ok=True)
     os.chmod(out, 0o700)  # screenshots of protected pages are as private as the pages
     shots = os.path.join(out, name)
@@ -830,8 +1273,46 @@ def run(
         shutil.rmtree(shots)
     os.mkdir(shots, 0o700)
     started = time.monotonic()
-    results = asyncio.run(check_all(target, pages, set(full), shots, jobs, progress))
-    return write_reports(target, results, out, name, started, chosen)
+    total = len(pages) * (2 if against else 1)
+    done = 0
+
+    def count(_done, _total):
+        nonlocal done
+        done += 1
+        progress(done, total)
+
+    results = asyncio.run(
+        check_all(
+            target,
+            pages,
+            set(full),
+            shots,
+            jobs,
+            count,
+            '.candidate' if against else '',
+            against is not None,
+        )
+    )
+    second = None
+    if against is not None:
+        kind, second_target = against
+        second = {
+            'kind': kind,
+            'target': second_target,
+            'results': asyncio.run(
+                check_all(
+                    second_target,
+                    pages,
+                    set(full),
+                    shots,
+                    jobs,
+                    count,
+                    f'.{kind}',
+                    True,
+                )
+            ),
+        }
+    return write_reports(target, results, out, name, started, chosen, second)
 
 
 def sample_size(value):
@@ -856,6 +1337,14 @@ def main(argv=None):
         '--public',
         action='store_true',
         help="load the pages from the site's public address, not a private server",
+    )
+    ap.add_argument(
+        '--against',
+        choices=AGAINST,
+        help=(
+            'compare the sample with the same pages from the live archive (live) '
+            'or from WordPress (wordpress); the archive is always served privately'
+        ),
     )
     ap.add_argument(
         '--page',
@@ -891,6 +1380,11 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.jobs < 1:
         ap.error('--jobs must be at least 1')
+    if a.public and a.against:
+        ap.error(
+            '--against serves the archive privately to compare the two; '
+            'it cannot be used with --public'
+        )
     try:
         import playwright.async_api  # noqa: F401
     except ImportError:
@@ -908,6 +1402,38 @@ def main(argv=None):
         chosen = sample(a.archive, site, a.pages, pages)
         full = [item['page'] for item in chosen]
     out, name = a.out or state_dir(), report_name(site, a.tag)
+    listed = None
+    if a.against:
+        try:
+            listed = sites.find(sites.load(), site)
+        except sites.Unknown as e:
+            print(
+                f'--against {a.against} needs the site in the list: {e}',
+                file=sys.stderr,
+            )
+            return 2
+        if a.against == 'live':
+            if not listed.archive or not os.path.isdir(listed.archive):
+                print(
+                    '--against live: there is no archive to compare with at '
+                    + (listed.archive or '(none)'),
+                    file=sys.stderr,
+                )
+                return 2
+            if os.path.realpath(listed.archive) == os.path.realpath(a.archive):
+                print(
+                    '--against live: this is the live archive itself; '
+                    'check the candidate next to it',
+                    file=sys.stderr,
+                )
+                return 2
+        elif not listed.install or not os.path.isdir(listed.install):
+            print(
+                '--against wordpress: there is no WordPress install to compare '
+                'with at ' + (listed.install or '(none)'),
+                file=sys.stderr,
+            )
+            return 2
     tty = sys.stderr.isatty()
 
     def progress(done, total):
@@ -953,9 +1479,48 @@ def main(argv=None):
                     (s.user, s.password),
                     source=f'{os.path.abspath(a.archive)}, served privately',
                 )
-                data, text = run(
-                    target, pages, full, out, name, a.jobs, progress, chosen
-                )
+                if a.against == 'live':
+                    with serve.serve(listed.archive, kept=kept) as live:
+                        second = Target(
+                            listed.url,
+                            live.url,
+                            True,
+                            (live.user, live.password),
+                            source=f'{os.path.abspath(listed.archive)}, served privately',
+                        )
+                        data, text = run(
+                            target,
+                            pages,
+                            full,
+                            out,
+                            name,
+                            a.jobs,
+                            progress,
+                            chosen,
+                            ('live', second),
+                        )
+                else:
+                    second = None
+                    if a.against == 'wordpress':
+                        second = Target(
+                            listed.url,
+                            listed.url,
+                            False,
+                            source=f'{os.path.abspath(listed.install)}, WordPress',
+                            block_outside=True,
+                            whole_host=True,
+                        )
+                    data, text = run(
+                        target,
+                        pages,
+                        full,
+                        out,
+                        name,
+                        a.jobs,
+                        progress,
+                        chosen,
+                        ('wordpress', second) if second is not None else None,
+                    )
     except serve.Unservable as e:
         print(e, file=sys.stderr)
         return 2

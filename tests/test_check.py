@@ -54,9 +54,25 @@ def seen(**kw):
         'mixed': [],
         'outside': [],
         'screenshot': None,
+        'layout': [],
+        'layout_error': None,
     }
     s.update(kw)
     return s
+
+
+def layout_item(
+    kind='p', label='text', key=None, x=0.0, y=0.0, width=10.0, height=10.0
+):
+    return {
+        'kind': kind,
+        'key': key or f'{kind}|{label}|#1',
+        'label': label,
+        'x': x,
+        'y': y,
+        'width': width,
+        'height': height,
+    }
 
 
 class Pieces(unittest.TestCase):
@@ -120,6 +136,106 @@ class Pieces(unittest.TestCase):
         t = check.Target(SITE, SITE, False)
         self.assertEqual(t.kind(SITE + 'x/'), 'own')
         self.assertEqual(t.kind('https://example.org/2011/'), 'outside')
+
+    def test_a_wordpress_target_keeps_to_the_host_without_calling_out(self):
+        t = check.Target(
+            SITE, SITE, False, source='WordPress', block_outside=True, whole_host=True
+        )
+        self.assertFalse(t.private)
+        self.assertTrue(t.block_outside)
+        self.assertEqual(t.kind(SITE + 'x/'), 'own')
+        self.assertEqual(
+            t.kind('https://example.org/wp-includes/js/jquery/jquery.js'), 'own'
+        )
+        self.assertEqual(t.kind('https://example.org/wp-content/a.jpg'), 'own')
+        self.assertEqual(t.kind('https://cdn.example.com/lib.js'), 'outside')
+        self.assertTrue(check.Target(SITE, SITE, True).block_outside)
+        self.assertFalse(check.Target(SITE, SITE, False).block_outside)
+
+    def test_layout_differences_ignore_rounding_and_report_the_rest(self):
+        same = [layout_item()]
+        self.assertEqual(check.layout_differences(same, same)['different'], 0)
+        self.assertEqual(
+            check.layout_differences(same, [layout_item(x=2.0)])['different'],
+            0,
+            'two pixels is rounding',
+        )
+        diff = check.layout_differences(same, [layout_item(x=2.5)])
+        self.assertEqual(diff['different'], 1)
+        self.assertEqual(diff['items'][0]['change'], 'moved')
+        self.assertEqual(
+            diff['counted'], {'added': 0, 'removed': 0, 'moved': 1, 'resized': 0}
+        )
+        diff = check.layout_differences(same, [layout_item(width=12.5)])
+        self.assertEqual(diff['items'][0]['change'], 'resized')
+        diff = check.layout_differences(same, [layout_item(x=3.0, width=12.5)])
+        self.assertEqual(diff['items'][0]['change'], 'moved and resized')
+
+    def test_layout_differences_find_added_and_removed_elements(self):
+        first = [layout_item(label='kept'), layout_item(label='gone')]
+        second = [layout_item(label='kept'), layout_item(label='new')]
+        diff = check.layout_differences(first, second)
+        self.assertEqual(
+            {(x['change'], x['label']) for x in diff['items']},
+            {('removed', 'gone'), ('added', 'new')},
+        )
+        self.assertEqual(
+            diff['counted'], {'added': 1, 'removed': 1, 'moved': 0, 'resized': 0}
+        )
+
+    def test_layout_differences_are_listed_up_to_a_limit_but_all_counted(self):
+        first = [layout_item(label=f'x{i}') for i in range(20)]
+        second = [layout_item(label=f'x{i}', x=10) for i in range(20)]
+        diff = check.layout_differences(first, second, limit=3)
+        self.assertEqual(len(diff['items']), 3)
+        self.assertEqual(diff['different'], 20)
+        self.assertEqual(diff['more'], 17)
+
+    def test_a_layout_difference_reads_as_a_line(self):
+        self.assertEqual(
+            check.layout_text(
+                {
+                    'change': 'removed',
+                    'kind': 'img',
+                    'label': 'x',
+                    'from': [1, 2, 3, 4],
+                },
+                'WordPress',
+            ),
+            'img "x" only in the archive (1,2 3x4)',
+        )
+        self.assertEqual(
+            check.layout_text(
+                {'change': 'added', 'kind': 'h1', 'label': 'y', 'to': [0, 0, 5, 6]},
+                'WordPress',
+            ),
+            'h1 "y" only in WordPress (0,0 5x6)',
+        )
+        self.assertEqual(
+            check.layout_text(
+                {
+                    'change': 'moved',
+                    'kind': 'p',
+                    'label': 'z',
+                    'from': [0, 0, 10, 10],
+                    'to': [3, 0, 10, 10],
+                },
+                'the live archive',
+            ),
+            'p "z" moved (0,0 10x10 -> 3,0 10x10)',
+        )
+        self.assertEqual(
+            check.layout_summary(
+                {'counted': {'added': 0, 'removed': 0, 'moved': 2, 'resized': 0}}
+            ),
+            '2 moved',
+        )
+        self.assertEqual(
+            check.layout_summary(
+                {'counted': {'added': 0, 'removed': 0, 'moved': 0, 'resized': 0}}
+            ),
+            'no changes',
+        )
 
     def test_findings_sort_what_is_broken_from_what_is_for_review(self):
         errors, warnings = check.findings(
@@ -562,6 +678,89 @@ class Browser(unittest.TestCase):
             {2},
         )
         self.assertEqual(len(os.listdir(self.out / 'example.org_2010.candidate')), 10)
+
+    def test_against_live_shows_pairs_and_a_layout_difference(self):
+        live = self.work / '2010'
+        write_archive(live)
+        (live / 'layout').mkdir()
+        (live / 'layout' / 'index.html').write_text(
+            '<!doctype html><title>layout</title>'
+            '<body><h1 style="margin-left:40px">the heading</h1>'
+            '<p>the paragraph</p></body>',
+            encoding='utf-8',
+        )
+        self.put(
+            'layout/index.html',
+            '<!doctype html><title>layout</title>'
+            '<body><h1>the heading</h1><p>the paragraph</p></body>',
+        )
+        listed = check.sites.Site(SITE, '/wp', str(live), 'live')
+        with patch.object(check.sites, 'load', return_value=[listed]):
+            code, data, text = self.run_check('layout/', args=('--against', 'live'))
+        self.assertEqual(code, 0, json.dumps(data, indent=1))
+        self.assertEqual(data['against']['kind'], 'live')
+        self.assertEqual(data['against']['pairs'], 2)
+        self.assertEqual(data['against']['pairs_different'], 2)
+        self.assertGreater(data['against']['elements_different'], 0)
+        self.assertEqual(
+            sorted(os.listdir(self.out / 'example.org_2010.candidate')),
+            [
+                'layout.desktop.candidate.png',
+                'layout.desktop.live.png',
+                'layout.phone.candidate.png',
+                'layout.phone.live.png',
+            ],
+        )
+        self.assertIn('Layout against the live archive', text)
+        self.assertIn('pairs have layout differences', text)
+        pairs = (self.out / 'example.org_2010.candidate.pairs.html').read_text(
+            encoding='utf-8'
+        )
+        self.assertIn('Screenshot pairs', pairs)
+        self.assertIn('moved', pairs)
+        for page in data['pages']:
+            for width in page['widths']:
+                self.assertNotIn('layout', width, 'raw metrics stay out of the JSON')
+                self.assertEqual(width['against']['status'], 200)
+
+    def test_against_needs_a_second_source_it_can_use(self):
+        def failed(args, text):
+            err = io.StringIO()
+            with (
+                patch.object(check.sites, 'load', return_value=args),
+                contextlib.redirect_stderr(err),
+            ):
+                code = check.main(
+                    [str(self.archive), '--out', str(self.out), '--page', '', *text]
+                )
+            return code, err.getvalue()
+
+        self.assertEqual(
+            failed([], ['--against', 'live']),
+            (
+                2,
+                f'--against live needs the site in the list: no site called {SITE}'
+                ' (the list in '
+                f'{check.sites.list_file()} is empty: build a site first, or run '
+                'import-nginx)\n',
+            ),
+        )
+        same = check.sites.Site(SITE, str(self.work / 'wp'), str(self.archive), 'live')
+        code, err = failed([same], ['--against', 'live'])
+        self.assertEqual(code, 2)
+        self.assertIn('this is the live archive itself', err)
+        self.assertIn('the candidate next to it', err)
+        nowhere = check.sites.Site(
+            SITE, str(self.work / 'no-wordpress'), str(self.work / '2010'), 'built'
+        )
+        code, err = failed([nowhere], ['--against', 'wordpress'])
+        self.assertEqual(code, 2)
+        self.assertIn('no WordPress install', err)
+        with contextlib.redirect_stderr(err := io.StringIO()):
+            with self.assertRaises(SystemExit) as exited:
+                check.main([str(self.archive), '--public', '--against', 'live'])
+        self.assertEqual(exited.exception.code, 2)
+        self.assertIn('cannot be used with --public', err.getvalue())
 
     def test_a_page_that_never_yields_is_bounded(self):
         self.put(
