@@ -1,7 +1,8 @@
 """wp-static-archive's command line: help, names, and what each command hands to
 lib/build.sh. No builds run: run_builds is replaced by a recorder."""
 
-import contextlib, io, json, os, subprocess, sys, tempfile, unittest
+import contextlib, io, json, os, subprocess, sys, tempfile, types, unittest
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'lib'))
@@ -223,6 +224,154 @@ class Cli(unittest.TestCase):
         )
         version = open(os.path.join(ROOT, 'VERSION'), encoding='utf-8').read().strip()
         self.assertEqual(p.stdout.strip(), f'wp-static-archive {version}')
+
+
+class Check(unittest.TestCase):
+    """check in the CLI: which archive each site's check reads, the kept block
+    it serves both sides with, and the exit status. No browser runs here;
+    tests/test_check.py runs one on a fixture archive."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = tmp.name
+        old = os.environ.get('WP_STATIC_ARCHIVE_CONFIG')
+        os.environ['WP_STATIC_ARCHIVE_CONFIG'] = self.tmp
+        self.addCleanup(
+            lambda: (
+                os.environ.pop('WP_STATIC_ARCHIVE_CONFIG')
+                if old is None
+                else os.environ.__setitem__('WP_STATIC_ARCHIVE_CONFIG', old)
+            )
+        )
+        self.nginx = os.path.join(self.tmp, 'nginx')
+        os.makedirs(os.path.join(self.nginx, 'snippets'))
+        nginx = patch.object(archives, 'NGINX_DIR', self.nginx)
+        nginx.start()
+        self.addCleanup(nginx.stop)
+        self.calls = []
+
+    def archive(self, url, name):
+        path = os.path.join(self.tmp, name)
+        os.makedirs(os.path.join(path, '.archive'))
+        with open(
+            os.path.join(path, '.archive', 'report.json'), 'w', encoding='utf-8'
+        ) as fh:
+            json.dump({'tool': 'wp-static-archive', 'url': url}, fh)
+        return path
+
+    def site(self, url, archive, status='live'):
+        sites.record(url, os.path.join(self.tmp, 'wp'), archive, status)
+
+    def snippet(self, host, path, block='# hand edit: deny all\n'):
+        with open(
+            os.path.join(self.nginx, 'snippets', f'static-archive-{host}.conf'),
+            'w',
+            encoding='utf-8',
+        ) as fh:
+            fh.write(
+                f'# BEGIN static-archive {path}\n{block}# END static-archive {path}\n'
+            )
+
+    def fake_check(self, *codes):
+        module = types.ModuleType('check')
+
+        def check_archive(archive, **options):
+            self.calls.append((archive, options))
+            return codes[min(len(self.calls), len(codes)) - 1]
+
+        module.check_archive = check_archive
+        return patch.dict(sys.modules, {'check': module})
+
+    def run_cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = cli.main(list(argv))
+            except SystemExit as e:
+                code = e.code
+        return code, out.getvalue(), err.getvalue()
+
+    def test_the_kept_block_is_merged_and_candidate_compares_with_live(self):
+        live = self.archive('https://example.org/2015/', '2015')
+        candidate = self.archive('https://example.org/2015/', '2015.candidate')
+        self.site('https://example.org/2015/', live)
+        self.snippet('example.org', '/2015/')
+        with self.fake_check(0):
+            code, _, _ = self.run_cli(
+                'check', '2015', '--candidate', '--pages', 'all', '--out', '/tmp/o'
+            )
+        self.assertEqual(code, 0)
+        [(archive, options)] = self.calls
+        self.assertEqual(archive, candidate)
+        self.assertEqual(options['against'], 'live')  # the default for --candidate
+        self.assertEqual(options['pages'], None)  # all
+        self.assertEqual(options['tag'], '.candidate')
+        self.assertEqual(options['out'], '/tmp/o')
+        self.assertIn('# hand edit: deny all', options['kept'])
+        self.assertIn('# BEGIN static-archive /2015/', options['kept'])
+
+    def test_a_site_without_a_block_is_checked_without_one(self):
+        live = self.archive('https://example.org/2015/', '2015')
+        self.site('https://example.org/2015/', live)
+        with self.fake_check(0):
+            code, _, _ = self.run_cli('check', '2015')
+        self.assertEqual(code, 0)
+        [(_, options)] = self.calls
+        self.assertIsNone(options['kept'])
+        self.assertIsNone(options['against'])
+
+    def test_against_none_skips_the_default_comparison(self):
+        live = self.archive('https://example.org/2015/', '2015')
+        self.archive('https://example.org/2015/', '2015.candidate')
+        self.site('https://example.org/2015/', live)
+        with self.fake_check(0):
+            code, _, _ = self.run_cli(
+                'check', '2015', '--candidate', '--against', 'none'
+            )
+        self.assertEqual(code, 0)
+        [(_, options)] = self.calls
+        self.assertIsNone(options['against'])
+
+    def test_one_report_per_site_and_the_worst_status(self):
+        one = self.archive('https://example.org/2015/', '2015')
+        two = self.archive('https://example.org/2016/', '2016')
+        self.site('https://example.org/2015/', one)
+        self.site('https://example.org/2016/', two)
+        with self.fake_check(1, 0):
+            self.assertEqual(self.run_cli('check', '2015', '2016')[0], 1)
+        self.assertEqual([a for a, _ in self.calls], [one, two])
+        self.calls.clear()
+        with self.fake_check(0, 2):
+            self.assertEqual(self.run_cli('check', '2015', '2016')[0], 2)
+
+    def test_usage_and_an_archive_that_cannot_be_served_are_2(self):
+        live = self.archive('https://example.org/2015/', '2015')
+        self.site('https://example.org/2015/', live)
+        code, _, err = self.run_cli('check', '2015', '--dir', self.tmp)
+        self.assertEqual(code, 2)
+        self.assertIn('--dir goes with --candidate', err)
+        code, _, err = self.run_cli('check', '2015', '--public', '--against', 'live')
+        self.assertEqual(code, 2)
+        self.assertIn('cannot be combined with --against', err)
+        code, _, _ = self.run_cli('check', '2015', '--pages', '0')
+        self.assertEqual(code, 2)  # argparse on check exits 2
+        code, _, err = self.run_cli('check', '2015', '--candidate')
+        self.assertEqual(code, 2)  # no candidate next to it
+        self.assertIn('has no candidate', err)
+        with self.fake_check(2):
+            code, _, _ = self.run_cli('check', '2015')
+        self.assertEqual(code, 2)
+
+    def test_public_loads_the_site_not_the_private_server(self):
+        live = self.archive('https://example.org/2015/', '2015')
+        self.site('https://example.org/2015/', live)
+        with self.fake_check(0):
+            code, _, _ = self.run_cli('check', '2015', '--public')
+        self.assertEqual(code, 0)
+        [(_, options)] = self.calls
+        self.assertTrue(options['public'])
+        self.assertIsNone(options['kept'])
 
 
 if __name__ == '__main__':

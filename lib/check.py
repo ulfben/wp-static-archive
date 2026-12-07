@@ -1828,6 +1828,186 @@ def sample_size(value):
     return number
 
 
+def check_archive(
+    archive,
+    *,
+    public=False,
+    against=None,
+    pages=DEFAULT_PAGES,
+    jobs=JOBS,
+    kept=None,
+    out=None,
+    tag='',
+    page=(),
+):
+    """Check ARCHIVE; see main() for the options. lib/cli.py calls this with
+    the site's kept nginx block, so both sides are served as a deploy would
+    serve them. Returns 0 clean, 1 errors, 2 if it can't run."""
+    if public and against:
+        print(
+            '--against serves the archive privately to compare the two; '
+            'it cannot be used with --public',
+            file=sys.stderr,
+        )
+        return 2
+    try:
+        import playwright.async_api  # noqa: F401
+    except ImportError:
+        print(INSTALL.format(python=sys.executable), file=sys.stderr)
+        return 2
+    try:
+        site = report.owner(archive)
+    except report.Unusable as e:
+        print(f'{archive} is not an archive this tool can read: {e}', file=sys.stderr)
+        return 2
+    if page:
+        pages, full, chosen = list(page), list(page), None
+    else:
+        size = pages
+        pages = pages_of(archive)
+        chosen = sample(archive, site, size, pages)
+        full = [item['page'] for item in chosen]
+    out, name = out or state_dir(), report_name(site, tag)
+    listed = install = None
+    if against == 'live':
+        try:
+            listed = sites.find(sites.load(), site)
+        except sites.Unknown as e:
+            print(
+                f'--against live needs the site in the list: {e}',
+                file=sys.stderr,
+            )
+            return 2
+        if not listed.archive or not os.path.isdir(listed.archive):
+            print(
+                '--against live: there is no archive to compare with at '
+                + (listed.archive or '(none)'),
+                file=sys.stderr,
+            )
+            return 2
+        if os.path.realpath(listed.archive) == os.path.realpath(archive):
+            print(
+                '--against live: this is the live archive itself; '
+                'check the candidate next to it',
+                file=sys.stderr,
+            )
+            return 2
+    elif against == 'wordpress':
+        try:
+            install = install_of(archive)
+        except report.Unusable as e:
+            print(f'--against wordpress: {e}', file=sys.stderr)
+            return 2
+        if not os.path.isdir(install):
+            print(
+                '--against wordpress: there is no WordPress install to compare '
+                f'with at {install}',
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            served = sites.find(sites.load(), site)
+        except sites.Unknown:
+            served = None
+        if served is not None and served.status == 'live':
+            print(
+                f'--against wordpress: {site} is served by its archive now, so '
+                'WordPress no longer answers it there; use --against live',
+                file=sys.stderr,
+            )
+            return 2
+    tty = sys.stderr.isatty()
+
+    def progress(done, total):
+        if tty and (done == total or done % 10 == 0):
+            print(
+                f'\rchecked {done} of {total} pages',
+                end='\n' if done == total else '',
+                file=sys.stderr,
+                flush=True,
+            )
+
+    def stop(signum, frame):
+        raise KeyboardInterrupt
+
+    for sig in (signal.SIGTERM, getattr(signal, 'SIGHUP', None)):
+        if sig:
+            signal.signal(
+                sig, stop
+            )  # cleaned up as for Ctrl-C: nginx, the browser, the run folder
+    try:
+        if public:
+            data, text = run(
+                Target(site, site, False, source='as the public gets it'),
+                pages,
+                full,
+                out,
+                name,
+                jobs,
+                progress,
+                chosen,
+            )
+        else:
+            with serve.serve(archive, kept=kept) as s:
+                target = Target(
+                    site,
+                    s.url,
+                    True,
+                    (s.user, s.password),
+                    source=f'{os.path.abspath(archive)}, served privately',
+                )
+                if against == 'live':
+                    with serve.serve(listed.archive, kept=kept) as live:
+                        second = Target(
+                            listed.url,
+                            live.url,
+                            True,
+                            (live.user, live.password),
+                            source=f'{os.path.abspath(listed.archive)}, served privately',
+                        )
+                        data, text = run(
+                            target,
+                            pages,
+                            full,
+                            out,
+                            name,
+                            jobs,
+                            progress,
+                            chosen,
+                            ('live', second),
+                        )
+                else:
+                    second = None
+                    if against == 'wordpress':
+                        second = Target(
+                            site,
+                            site,
+                            False,
+                            source=f'{os.path.abspath(install)}, WordPress',
+                            block_outside=True,
+                            whole_host=True,
+                        )
+                    data, text = run(
+                        target,
+                        pages,
+                        full,
+                        out,
+                        name,
+                        jobs,
+                        progress,
+                        chosen,
+                        ('wordpress', second) if second is not None else None,
+                    )
+    except serve.Unservable as e:
+        print(e, file=sys.stderr)
+        return 2
+    except KeyboardInterrupt:
+        print('\nstopped; no report written', file=sys.stderr)
+        return 130
+    print(text, end='')
+    return 1 if data['errors'] else 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description="What a browser sees on an archive's pages."
@@ -1880,171 +2060,22 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.jobs < 1:
         ap.error('--jobs must be at least 1')
-    if a.public and a.against:
-        ap.error(
-            '--against serves the archive privately to compare the two; '
-            'it cannot be used with --public'
-        )
-    try:
-        import playwright.async_api  # noqa: F401
-    except ImportError:
-        print(INSTALL.format(python=sys.executable), file=sys.stderr)
-        return 2
-    try:
-        site = report.owner(a.archive)
-    except report.Unusable as e:
-        print(f'{a.archive} is not an archive this tool can read: {e}', file=sys.stderr)
-        return 2
-    if a.page:
-        pages, full, chosen = a.page, a.page, None
-    else:
-        pages = pages_of(a.archive)
-        chosen = sample(a.archive, site, a.pages, pages)
-        full = [item['page'] for item in chosen]
-    out, name = a.out or state_dir(), report_name(site, a.tag)
-    listed = install = None
-    if a.against == 'live':
-        try:
-            listed = sites.find(sites.load(), site)
-        except sites.Unknown as e:
-            print(
-                f'--against live needs the site in the list: {e}',
-                file=sys.stderr,
-            )
-            return 2
-        if not listed.archive or not os.path.isdir(listed.archive):
-            print(
-                '--against live: there is no archive to compare with at '
-                + (listed.archive or '(none)'),
-                file=sys.stderr,
-            )
-            return 2
-        if os.path.realpath(listed.archive) == os.path.realpath(a.archive):
-            print(
-                '--against live: this is the live archive itself; '
-                'check the candidate next to it',
-                file=sys.stderr,
-            )
-            return 2
-    elif a.against == 'wordpress':
-        try:
-            install = install_of(a.archive)
-        except report.Unusable as e:
-            print(f'--against wordpress: {e}', file=sys.stderr)
-            return 2
-        if not os.path.isdir(install):
-            print(
-                '--against wordpress: there is no WordPress install to compare '
-                f'with at {install}',
-                file=sys.stderr,
-            )
-            return 2
-        try:
-            served = sites.find(sites.load(), site)
-        except sites.Unknown:
-            served = None
-        if served is not None and served.status == 'live':
-            print(
-                f'--against wordpress: {site} is served by its archive now, so '
-                'WordPress no longer answers it there; use --against live',
-                file=sys.stderr,
-            )
-            return 2
-    tty = sys.stderr.isatty()
-
-    def progress(done, total):
-        if tty and (done == total or done % 10 == 0):
-            print(
-                f'\rchecked {done} of {total} pages',
-                end='\n' if done == total else '',
-                file=sys.stderr,
-                flush=True,
-            )
-
-    def stop(signum, frame):
-        raise KeyboardInterrupt
-
-    for sig in (signal.SIGTERM, getattr(signal, 'SIGHUP', None)):
-        if sig:
-            signal.signal(
-                sig, stop
-            )  # cleaned up as for Ctrl-C: nginx, the browser, the run folder
-    try:
-        if a.public:
-            data, text = run(
-                Target(site, site, False, source='as the public gets it'),
-                pages,
-                full,
-                out,
-                name,
-                a.jobs,
-                progress,
-                chosen,
-            )
-        else:
-            kept = (
-                open(a.kept, encoding='utf-8', errors='surrogateescape').read()
-                if a.kept
-                else None
-            )
-            with serve.serve(a.archive, kept=kept) as s:
-                target = Target(
-                    site,
-                    s.url,
-                    True,
-                    (s.user, s.password),
-                    source=f'{os.path.abspath(a.archive)}, served privately',
-                )
-                if a.against == 'live':
-                    with serve.serve(listed.archive, kept=kept) as live:
-                        second = Target(
-                            listed.url,
-                            live.url,
-                            True,
-                            (live.user, live.password),
-                            source=f'{os.path.abspath(listed.archive)}, served privately',
-                        )
-                        data, text = run(
-                            target,
-                            pages,
-                            full,
-                            out,
-                            name,
-                            a.jobs,
-                            progress,
-                            chosen,
-                            ('live', second),
-                        )
-                else:
-                    second = None
-                    if a.against == 'wordpress':
-                        second = Target(
-                            site,
-                            site,
-                            False,
-                            source=f'{os.path.abspath(install)}, WordPress',
-                            block_outside=True,
-                            whole_host=True,
-                        )
-                    data, text = run(
-                        target,
-                        pages,
-                        full,
-                        out,
-                        name,
-                        a.jobs,
-                        progress,
-                        chosen,
-                        ('wordpress', second) if second is not None else None,
-                    )
-    except serve.Unservable as e:
-        print(e, file=sys.stderr)
-        return 2
-    except KeyboardInterrupt:
-        print('\nstopped; no report written', file=sys.stderr)
-        return 130
-    print(text, end='')
-    return 1 if data['errors'] else 0
+    kept = (
+        open(a.kept, encoding='utf-8', errors='surrogateescape').read()
+        if a.kept
+        else None
+    )
+    return check_archive(
+        a.archive,
+        public=a.public,
+        against=a.against,
+        pages=a.pages,
+        jobs=a.jobs,
+        kept=kept,
+        out=a.out,
+        tag=a.tag,
+        page=a.page,
+    )
 
 
 if __name__ == '__main__':

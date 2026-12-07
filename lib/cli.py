@@ -49,6 +49,16 @@ Sites in the list (SITE: its URL, host/path, or just the path, like 2015):
                                  compare each archive with its install: pages,
                                  text, comments, files (read-only). --candidate:
                                  the candidate instead of the archive
+  check [SITE...] [--candidate [--dir DIR]] [--pages N|all]
+        [--against live|wordpress|none] [--public]
+                                 what a browser sees on each archive's pages:
+                                 console errors, failed requests, outside
+                                 hosts, broken images, a sample's screenshots
+                                 at desktop and phone width. Read-only, but
+                                 needs a browser helper the tool does not
+                                 install: run it once and it says how.
+                                 --candidate: the candidate, against the live
+                                 archive unless --against none
   submit [SITE...] [--dry-run] [--files]
                                  ask the Wayback Machine to capture the live
                                  archives (docs/wayback.md); --dry-run lists them
@@ -75,7 +85,11 @@ The list of sites: ~/.config/wp-static-archive/sites.
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         self.print_usage(sys.stderr)
-        sys.exit(f'{self.prog}: {message}\n(wp-static-archive help for the commands)')
+        print(
+            f'{self.prog}: {message}\n(wp-static-archive help for the commands)',
+            file=sys.stderr,
+        )
+        sys.exit(getattr(self, 'exit_code', 1))
 
 
 def parser():
@@ -209,6 +223,20 @@ def parser():
     c.add_argument('site', metavar='SITE')
     c.add_argument('--snapshot', metavar='DIR', required=True)
 
+    def pages_value(value):
+        """--pages: a positive whole number, or 'all' (None)."""
+        if value == 'all':
+            return None
+        try:
+            number = int(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(
+                "expected a whole number or 'all'"
+            ) from None
+        if number < 1:
+            raise argparse.ArgumentTypeError('must be at least 1')
+        return number
+
     def which_archive(c):
         c.add_argument('sites', metavar='SITE', nargs='*')
         c.add_argument(
@@ -242,6 +270,69 @@ def parser():
             'status 1 if anything was lost.',
         )
     )
+
+    c = cmd(
+        'check',
+        "What a browser sees on each archive's pages, read-only.",
+        'Loads every page at desktop width and records console errors and uncaught\n'
+        'exceptions, failed requests, requests to other hosts, mixed content and\n'
+        'images that did not load. A sample is also loaded at phone width, with\n'
+        'screenshots at both (--pages N|all sets its size, default 12); --page PATH\n'
+        'checks only the pages given. The archive is served by a private nginx\n'
+        'as the user running it (no sudo), with the block a deploy would publish:\n'
+        "the site's hand-edited one when there is one, merged as a deploy merges\n"
+        'it. --candidate checks the candidate next to each site; it is compared\n'
+        'with the live archive by default, unless --against none. --against\n'
+        'wordpress compares with the install while it still answers (a first\n'
+        "build). --public loads the site's public address instead (no private\n"
+        'server, outside requests included); it cannot be combined with --against.\n'
+        'Reports in ~/.local/state/wp-static-archive/check/: <host>_<path>.json and\n'
+        '.txt, screenshots in a folder next to them, and NAME.pairs.html with\n'
+        '--against. Exit status: 0 clean, 1 errors in any archive checked, 2 usage\n'
+        'or an archive that cannot be served. It needs a browser library\n'
+        '(Python) with its Chromium, which no other command does; when it is\n'
+        'missing, check prints the commands that install both.',
+    )
+    which_archive(c)
+    c.add_argument(
+        '--pages',
+        type=pages_value,
+        default=None,
+        metavar='N|all',
+        help='pages at both widths with screenshots (default 12); all: every page',
+    )
+    c.add_argument(
+        '--against',
+        choices=('live', 'wordpress', 'none'),
+        default=None,
+        help='the second source to compare the sample with (default with --candidate: live)',
+    )
+    c.add_argument(
+        '--public',
+        action='store_true',
+        help="load each site's public address, not a private server",
+    )
+    c.add_argument(
+        '--page',
+        action='append',
+        default=[],
+        metavar='PATH',
+        help='check only this page (a path or address under the site)',
+    )
+    c.add_argument(
+        '--jobs',
+        type=int,
+        default=None,
+        metavar='N',
+        help='pages at a time (default 3)',
+    )
+    c.add_argument(
+        '--out',
+        metavar='DIR',
+        default=None,
+        help='where the reports go (default ~/.local/state/wp-static-archive/check)',
+    )
+    c.exit_code = 2  # check's usage errors exit 2, as its runtime ones do
 
     # submit keeps its own options (lib/submit.py); this entry is for the overview
     sub.add_parser(
@@ -496,6 +587,67 @@ def do_verify(a, known):
     )
 
 
+def do_check(a, known):
+    import check
+
+    if a.dir and not a.candidate:
+        print('error: --dir goes with --candidate', file=sys.stderr)
+        return 2
+    if a.public and a.against in ('live', 'wordpress'):
+        print(
+            'error: --public loads the site as visitors get it; it cannot be '
+            'combined with --against',
+            file=sys.stderr,
+        )
+        return 2
+    jobs = {}
+    if a.jobs is not None:
+        if a.jobs < 1:
+            print('error: --jobs must be at least 1', file=sys.stderr)
+            return 2
+        jobs['jobs'] = a.jobs
+    against = a.against
+    if against is None and a.candidate:
+        against = 'live'  # the default for --candidate: what a deploy changes
+    if against == 'none':
+        against = None
+    try:
+        selected = archives_for(known, a)
+    except SystemExit as e:
+        if isinstance(e.code, str):  # a usage error: check's exit status is 2
+            print(e.code, file=sys.stderr)
+            return 2
+        raise
+    status = 0
+    for s in selected:
+        kept = None
+        if not a.public:
+            try:
+                kept = archives.kept_block(s)
+            except OSError as e:
+                print(
+                    f'error: {s.name}: cannot read its nginx block: {e}; '
+                    'check needs it to serve the archive as a deploy would',
+                    file=sys.stderr,
+                )
+                return 2
+        code = check.check_archive(
+            s.archive,
+            public=a.public,
+            against=against,
+            pages=a.pages,
+            kept=kept,
+            out=a.out,
+            tag='.candidate' if a.candidate else '',
+            page=a.page,
+            **jobs,
+        )
+        if code == 130:
+            return code
+        status = 2 if code == 2 else max(status, code)
+    return status
+
+
 def do_inventory(a, known):
     archives.inventory(
         archives_for(known, a),
@@ -602,5 +754,6 @@ def main(argv=None):
         ),
         'inventory': do_inventory,
         'verify': do_verify,
+        'check': do_check,
     }
     return run[a.command](a, known) or 0

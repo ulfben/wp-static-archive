@@ -1,6 +1,7 @@
 """lib/serve.py: an archive served by a private nginx behaves as the published
 one will. The tests that start nginx are skipped where there is none, except
-where WP_STATIC_ARCHIVE_TEST_NGINX=1 (GitHub Actions) says it must be there.
+where WP_STATIC_ARCHIVE_TEST_NGINX=1 (GitHub Actions) or the browser job's
+WP_STATIC_ARCHIVE_REQUIRE_BROWSER=1 says it must be there, and fail if it is not.
 """
 
 import base64
@@ -35,7 +36,10 @@ def nginx_here():
         return False
 
 
-NEED_NGINX = os.environ.get('WP_STATIC_ARCHIVE_TEST_NGINX') == '1'
+NEED_NGINX = (
+    os.environ.get('WP_STATIC_ARCHIVE_TEST_NGINX') == '1'
+    or os.environ.get('WP_STATIC_ARCHIVE_REQUIRE_BROWSER') == '1'
+)
 
 
 class Pieces(unittest.TestCase):

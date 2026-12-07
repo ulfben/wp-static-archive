@@ -131,9 +131,14 @@ The site is now remembered, so from here on a short name is enough: the URL,
 ```sh
 wp-static-archive build 2015                 # again, after a fix
 wp-static-archive verify 2015                # compare the archive with the install
+wp-static-archive check 2015 --against wordpress   # what a browser sees, next to WordPress
 wp-static-archive deploy 2015                # serve it in WordPress's place (sudo)
 wp-static-archive list                       # every site, built or live
 ```
+
+`check` loads every page in a headless browser and a sample at desktop and
+phone width with screenshots; it is the only command that needs Playwright
+with its Chromium, and says how to install them when they are missing.
 
 ### Rebuilding a live site
 
@@ -146,6 +151,7 @@ wp-static-archive snapshot ~/snapshots/2026-12-06       # optional: a way back
 wp-static-archive candidate 2015                        # build a new copy beside the live one
 wp-static-archive compare --candidates 2015             # what would change
 wp-static-archive verify 2015 --candidate               # check it against the install
+wp-static-archive check 2015 --candidate                # ...and with a browser, next to the live archive
 wp-static-archive deploy 2015 --candidate               # publish exactly that copy
 ```
 

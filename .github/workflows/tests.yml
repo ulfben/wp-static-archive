@@ -107,3 +107,30 @@ jobs:
         run: |
           python -m pip install --only-binary=:all: mypy==2.4.1
           python -m mypy --python-version 3.10 --strict lib/sites.py lib/report.py
+
+  browser:
+    name: Browser checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - name: Install nginx (the private server the checks run)
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends nginx
+      - name: Cache Playwright's browsers
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-1.65.3
+      - name: Install Playwright and Chromium
+        run: |
+          python -m pip install --only-binary=:all: playwright==1.65.3
+          python -m playwright install --with-deps chromium
+      - name: Browser tests (a missing browser is a failure, not a skip)
+        env:
+          WP_STATIC_ARCHIVE_REQUIRE_BROWSER: '1'
+          PYTHONWARNINGS: error::DeprecationWarning,error::SyntaxWarning
+        run: python -m unittest tests.test_check tests.test_serve -v
