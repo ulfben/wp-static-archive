@@ -240,6 +240,20 @@ class Modernize(ArchiveFixture):
         self.assertNotIn('from cache', text)
         self.assertIn('<table></table>', text)
 
+    def test_http_youtube_frames_load_over_https(self):
+        self.modernize()
+        self.assert_expected('youtube-http.html')
+        page = slurp(self.site / 'youtube-http.html')
+        self.assertIn('src="https://www.youtube.com/embed/abcDEF12345"', page)
+        self.assertIn("src='https://youtube-nocookie.com/embed/xyz98765432", page)
+        # another host's frame and a link to YouTube stay as they were
+        self.assertIn('src="http://player.example.org/embed/12345"', page)
+        self.assertIn('href="http://www.youtube.com/watch?v=abcDEF12345"', page)
+        self.assertIn(
+            'youtube-http.html: YouTube frame (http://, blocked on https pages) -> https://',
+            slurp(self.reports / 'modernize.txt'),
+        )
+
     def test_old_google_maps_frame(self):
         self.modernize()
         self.assert_expected('google-map-frame.html')

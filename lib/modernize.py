@@ -576,6 +576,24 @@ def widgets(page, t, done):
     return t
 
 
+# An old http:// YouTube frame is blocked as mixed content on an https page, so
+# the visitor sees an empty box (in WordPress too). YouTube serves the same
+# player over https, so only the scheme changes. Other hosts stay as they are:
+# not every host that answered http:// then answers https:// now.
+HTTP_YOUTUBE_FRAME = re.compile(
+    r"""(<iframe\b[^>]*?\bsrc\s*=\s*["'])http://"""
+    r"""((?:www\.)?youtube(?:-nocookie)?\.com/embed/)""",
+    re.I,
+)
+
+
+def https_embeds(page, t, done):
+    t, n = HTTP_YOUTUBE_FRAME.subn(r'\1https://\2', t)
+    if n:
+        done.add('YouTube frame (http://, blocked on https pages) -> https://')
+    return t
+
+
 # ------------------------------------------------------------------ slideshows, video
 def fade_css(n, slot=5, fade=1):
     total = slot * n
@@ -1214,6 +1232,7 @@ RULES = [
     ('visual-composer', visual_composer),
     ('video-background', video_background),
     ('widgets', widgets),
+    ('https-embeds', https_embeds),
     ('scripts', strip_scripts),
     ('fonts', fonts),
     ('jquery', drop_unused_jquery),
