@@ -416,12 +416,20 @@ def timeout(e):
 
 
 def media_abort(request):
-    """True for the media request Chromium aborts and retries when it starts
-    a video: the retry finishes, so the file itself is not broken."""
+    """True for an aborted media request. Chromium aborts a range request and
+    retries it when it starts or seeks a video, so such an abort is held until
+    the page is done (media_failures)."""
     return (
         getattr(request, 'resource_type', None) == 'media'
         and getattr(request, 'failure', None) == 'net::ERR_ABORTED'
     )
+
+
+def media_failures(aborted, answered):
+    """The aborted media URLs that are failures: those the server never
+    answered with a success. A file it served is not broken because the
+    browser dropped one of its requests."""
+    return [u for u in dict.fromkeys(aborted) if u not in answered]
 
 
 async def check_width(browser, target, page_url, width, shots):
@@ -455,6 +463,7 @@ async def check_width(browser, target, page_url, width, shots):
         'screenshot': None,
     }
     blocked = set()
+    aborted_media, answered_media = [], set()
 
     def outside(url, resource):
         url = target.public(
@@ -518,6 +527,7 @@ async def check_width(browser, target, page_url, width, shots):
         if req.url in blocked or not req.url.startswith(('http://', 'https://')):
             return
         if media_abort(req):
+            aborted_media.append(req.url)
             return
         k = 'outside' if target.kind(req.url) == 'outside' else 'own'
         seen['failed'].append(
@@ -525,6 +535,8 @@ async def check_width(browser, target, page_url, width, shots):
         )
 
     def response(resp):
+        if resp.request.resource_type == 'media' and resp.status < 400:
+            answered_media.add(resp.request.url)
         if resp.status >= 400 and resp.request.url not in blocked:
             k = 'outside' if target.kind(resp.url) == 'outside' else 'own'
             entry = {
@@ -622,6 +634,11 @@ async def check_width(browser, target, page_url, width, shots):
                 )
         seen['final_url'] = target.public(page.url)
     finally:
+        for url in media_failures(aborted_media, answered_media):
+            k = 'outside' if target.kind(url) == 'outside' else 'own'
+            seen['failed'].append(
+                {'url': target.public(url), 'kind': k, 'why': 'net::ERR_ABORTED'}
+            )
         seen['seconds'] = round(time.monotonic() - started, 1)
         await context.close()
     return seen
