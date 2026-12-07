@@ -44,24 +44,31 @@ shfmt 3.15.0, Ruff 0.17.6, and actionlint 1.7.12.
   git ls-files -z -- '*.sh' | xargs -0 -r shellcheck --norc --format=gcc
   git ls-files -z -- '*.sh' | xargs -0 -r shfmt -d
   ruff check
+  ruff format --check --output-format=concise
   actionlint -shellcheck= -pyflakes=
   PYTHONWARNINGS=error::DeprecationWarning,error::SyntaxWarning \
     python3 -m unittest discover -s tests -t . -v
 )
 ```
 
-Apply the shell formatting with
-`git ls-files -z -- '*.sh' | xargs -0 -r shfmt -w`.
+To apply formatting, run `ruff format` for Python and
+`git ls-files -z -- '*.sh' | xargs -0 -r shfmt -w` for Bash.
 
 With Docker Compose available, run `tests/e2e/run.sh` for the end-to-end fixture
 suite.
 
-### Format shell scripts before committing
+### Optional pre-commit formatting
 
-Install [prek](https://prek.j178.dev/installation/) and run
-`prek install --prepare-hooks` from the repository root. This sets up the
-pre-commit hook with the same shfmt version as CI for staged `.sh` files.
-If shfmt changes a file, review the diff, stage it, and retry the commit.
+Install [prek](https://prek.j178.dev/installation/) and run this once from the
+repository root.
+
+```sh
+prek install --prepare-hooks
+```
+
+The hook formats staged Bash and Python files with the same shfmt and Ruff
+versions as CI. If a formatter changes a file, review the diff, stage the
+formatting, and retry the commit.
 
 ## Reporting a bug
 

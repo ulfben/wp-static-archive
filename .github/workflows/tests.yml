@@ -60,6 +60,10 @@ jobs:
         shell: bash
         run: |
           "$RUNNER_TEMP/ruff-x86_64-unknown-linux-gnu/ruff" check --output-format=github
+      - name: Check Python formatting
+        shell: bash
+        run: |
+          "$RUNNER_TEMP/ruff-x86_64-unknown-linux-gnu/ruff" format --check --output-format=concise
 
   actionlint:
     name: actionlint
