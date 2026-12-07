@@ -233,7 +233,7 @@ In this order, so every later step runs against a faithful server:
   video link opens its dialog instead of navigating to the file. The second
   source of `--against` is never tested: WordPress has none of these
   components. A failure is one error with the page and the component, not a
-  second one for a request already reported. About 0.5–1 s added per sample
+  second one for a request already reported. About 0.5–2 s added per sample
   page and width.
 - [ ] `check` in the CLI and `help`; docs/workflow.md's "Look at the pages"
   uses it; a test on a fixture archive, skipped where Playwright isn't
