@@ -167,6 +167,13 @@ class Pieces(unittest.TestCase):
             'a video that is missing is still broken',
         )
 
+    def test_an_aborted_video_the_server_never_answered_is_still_a_failure(self):
+        v, w = 'https://example.org/v.mp4', 'https://example.org/w.mp4'
+        self.assertEqual(check.media_failures([v, v], {v}), [], 'answered: fine')
+        self.assertEqual(
+            check.media_failures([v, w, w], {v}), [w], 'never answered: once'
+        )
+
     def test_outside_hosts_embeds_are_information_the_rest_for_review(self):
         def o(url, t):
             return {'url': url, 'host': url.split('/')[2], 'type': t, 'sent': False}
