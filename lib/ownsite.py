@@ -6,6 +6,7 @@ While a static path is rebuilt, WordPress answers only requests with the token
 (it opens the old install, so it must not leak). wget can't be told this;
 the Python steps use open_url().
 """
+
 import os, urllib.parse, urllib.request
 
 HEADER = 'X-WP-Static-Archive'
@@ -30,7 +31,9 @@ def open_url(url, timeout=60, token=None, user_agent=None):
     """urlopen() for the site's own pages: the token (default: ARCHIVE_TOKEN)
     goes only to the host it was first sent to."""
     token = os.environ.get('ARCHIVE_TOKEN') if token is None else token
-    headers = {'User-Agent': user_agent or os.environ.get('USER_AGENT', 'wp-static-archive')}
+    headers = {
+        'User-Agent': user_agent or os.environ.get('USER_AGENT', 'wp-static-archive')
+    }
     if token:
         headers[HEADER] = token
     opener = urllib.request.build_opener(_TokenStaysHome)

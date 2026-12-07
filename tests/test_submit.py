@@ -7,6 +7,7 @@ which has the same shape as the ones wp-static-archive writes (its login is
 one of the places protected pages are found). Settings, keys and state are
 kept in a temporary home, so the person's own never take part.
 """
+
 import http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading, unittest
 import urllib.parse
 
@@ -16,8 +17,11 @@ TOOL = os.path.join(ROOT, 'wp-static-archive')
 BASE = 'https://site.example/2010/'
 
 PAGES = {BASE, BASE + 'news/', BASE + '?p=12'}
-FILES = {BASE + 'wp-content/uploads/photo.jpg', BASE + 'wp-content/uploads/talk.pdf',
-         BASE + 'wp-content/uploads/my%20slides.pdf'}
+FILES = {
+    BASE + 'wp-content/uploads/photo.jpg',
+    BASE + 'wp-content/uploads/talk.pdf',
+    BASE + 'wp-content/uploads/my%20slides.pdf',
+}
 
 
 def slurp(f):
@@ -31,27 +35,52 @@ class Home(unittest.TestCase):
         snippets = os.path.join(self.home, 'nginx', 'snippets')
         os.makedirs(snippets)
         conf = slurp(os.path.join(FIX, 'static-archive-site.example.conf.in'))
-        conf = conf.replace('@STATIC@', os.path.join(FIX, 'static').replace(os.sep, '/'))
-        with open(os.path.join(snippets, 'static-archive-site.example.conf'), 'w', encoding='utf-8') as fh:
+        conf = conf.replace(
+            '@STATIC@', os.path.join(FIX, 'static').replace(os.sep, '/')
+        )
+        with open(
+            os.path.join(snippets, 'static-archive-site.example.conf'),
+            'w',
+            encoding='utf-8',
+        ) as fh:
             fh.write(conf)
-        self.state = os.path.join(self.home, 'state', 'wp-static-archive', 'submitted.json')
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith(('WAYBACK_', 'XDG_', 'WP_STATIC'))}
-        self.env.update(HOME=self.home, USERPROFILE=self.home, NGINX_DIR=os.path.join(self.home, 'nginx'),
-                        XDG_STATE_HOME=os.path.join(self.home, 'state'),
-                        WP_STATIC_ARCHIVE_CONFIG=os.path.join(self.home, 'config'), PYTHONIOENCODING='utf-8')
+        self.state = os.path.join(
+            self.home, 'state', 'wp-static-archive', 'submitted.json'
+        )
+        self.env = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(('WAYBACK_', 'XDG_', 'WP_STATIC'))
+        }
+        self.env.update(
+            HOME=self.home,
+            USERPROFILE=self.home,
+            NGINX_DIR=os.path.join(self.home, 'nginx'),
+            XDG_STATE_HOME=os.path.join(self.home, 'state'),
+            WP_STATIC_ARCHIVE_CONFIG=os.path.join(self.home, 'config'),
+            PYTHONIOENCODING='utf-8',
+        )
         self.add_site('https://site.example/2010/')
 
     def add_site(self, url, archive=os.path.join(FIX, 'static', '2010')):
         os.makedirs(os.path.join(self.home, 'config'), exist_ok=True)
-        with open(os.path.join(self.home, 'config', 'sites'), 'a', encoding='utf-8') as fh:
+        with open(
+            os.path.join(self.home, 'config', 'sites'), 'a', encoding='utf-8'
+        ) as fh:
             fh.write(f'{url}\t/srv/wp/2010\t{archive}\tlive\n')
 
     def tearDown(self):
         shutil.rmtree(self.home, ignore_errors=True)
 
     def run_submit(self, *args):
-        return subprocess.run([sys.executable, TOOL, 'submit', *args], capture_output=True, text=True,
-                              encoding='utf-8', env=self.env, timeout=60)
+        return subprocess.run(
+            [sys.executable, TOOL, 'submit', *args],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            env=self.env,
+            timeout=60,
+        )
 
 
 class Submit(Home):
@@ -63,9 +92,18 @@ class Submit(Home):
     def test_every_archives_pages_before_any_file(self):
         # A second archive (the same files under another host): its pages come
         # before the first archive's files, since a day's bandwidth may run out.
-        conf = slurp(os.path.join(self.home, 'nginx', 'snippets', 'static-archive-site.example.conf'))
-        with open(os.path.join(self.home, 'nginx', 'snippets', 'static-archive-other.example.conf'), 'w',
-                  encoding='utf-8') as fh:
+        conf = slurp(
+            os.path.join(
+                self.home, 'nginx', 'snippets', 'static-archive-site.example.conf'
+            )
+        )
+        with open(
+            os.path.join(
+                self.home, 'nginx', 'snippets', 'static-archive-other.example.conf'
+            ),
+            'w',
+            encoding='utf-8',
+        ) as fh:
             fh.write(conf)
         self.add_site('https://other.example/2010/')
         p = self.run_submit('--dry-run', '--list', '--files')
@@ -98,13 +136,20 @@ class Submit(Home):
     def test_archive_without_a_usable_report_is_skipped(self):
         # No report.json, or one this version can't read: nothing says what awaits
         # review, so nothing is submitted (a capture can't be taken back).
-        for name, report in (('none', None), ('newer', '{"tool": "wp-static-archive", "schema_version": 99}')):
+        for name, report in (
+            ('none', None),
+            ('newer', '{"tool": "wp-static-archive", "schema_version": 99}'),
+        ):
             with self.subTest(name):
                 copy = os.path.join(self.home, name, '2010')
                 shutil.copytree(os.path.join(FIX, 'static', '2010'), copy)
                 os.remove(os.path.join(copy, '.archive', 'report.json'))
                 if report:
-                    with open(os.path.join(copy, '.archive', 'report.json'), 'w', encoding='utf-8') as fh:
+                    with open(
+                        os.path.join(copy, '.archive', 'report.json'),
+                        'w',
+                        encoding='utf-8',
+                    ) as fh:
                         fh.write(report)
                 self.add_site(f'https://{name}.example/2010/', copy)
                 p = self.run_submit('--dry-run', '--list', f'{name}.example/2010')
@@ -115,8 +160,10 @@ class Submit(Home):
     def test_resumes_from_state(self):
         os.makedirs(os.path.dirname(self.state))
         with open(self.state, 'w', encoding='utf-8') as fh:
-            json.dump({BASE: {'status': 'success'}, BASE + 'news/': {'status': 'error'}}, fh)
-        self.assertEqual(self.listed(), PAGES - {BASE})        # failed ones are tried again
+            json.dump(
+                {BASE: {'status': 'success'}, BASE + 'news/': {'status': 'error'}}, fh
+            )
+        self.assertEqual(self.listed(), PAGES - {BASE})  # failed ones are tried again
 
     def test_no_keys_no_requests(self):
         p = self.run_submit()
@@ -128,7 +175,9 @@ class Submit(Home):
         os.makedirs(os.path.join(self.home, 'config'), exist_ok=True)
         keys = os.path.join(self.home, 'config', 'wayback-keys')
         with open(keys, 'w', encoding='utf-8') as fh:
-            fh.write('WAYBACK_ACCESS_KEY=ACCESS-SENTINEL\nWAYBACK_SECRET_KEY=SECRET-SENTINEL\n')
+            fh.write(
+                'WAYBACK_ACCESS_KEY=ACCESS-SENTINEL\nWAYBACK_SECRET_KEY=SECRET-SENTINEL\n'
+            )
         os.chmod(keys, 0o600)
         p = self.run_submit('--dry-run')
         self.assertEqual(p.returncode, 0, p.stderr)
@@ -168,31 +217,55 @@ class FakeSavePageNow:
                 if self.hung_up():
                     return
                 if self.path == '/save/status/user':
-                    self.answer({'available': 2, 'daily_captures': 5, 'daily_captures_limit': 100})
+                    self.answer(
+                        {
+                            'available': 2,
+                            'daily_captures': 5,
+                            'daily_captures_limit': 100,
+                        }
+                    )
                 else:
                     u = fake.jobs[self.path.rsplit('/', 1)[1]]
-                    self.answer({'status': 'error', 'status_ext': 'error:not-found'} if u in fake.fails
-                                else {'status': 'success', 'timestamp': '20261203000000'})
+                    self.answer(
+                        {'status': 'error', 'status_ext': 'error:not-found'}
+                        if u in fake.fails
+                        else {'status': 'success', 'timestamp': '20261203000000'}
+                    )
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers['Content-Length'])).decode()
                 if self.hung_up():
                     return
-                if fake.busy and fake.jobs:            # the second submission onwards
+                if fake.busy and fake.jobs:  # the second submission onwards
                     fake.busy -= 1
-                    return self.answer({'status': 'error', 'status_ext': 'error:user-session-limit',
-                                        'message': 'You have already reached the limit of active Save Page '
-                                                   'Now sessions. Please wait for a minute and then try again.'},
-                                       429)
+                    return self.answer(
+                        {
+                            'status': 'error',
+                            'status_ext': 'error:user-session-limit',
+                            'message': 'You have already reached the limit of active Save Page '
+                            'Now sessions. Please wait for a minute and then try again.',
+                        },
+                        429,
+                    )
                 url = dict(urllib.parse.parse_qsl(body))['url']
                 if fake.bandwidth is not None and len(fake.jobs) >= fake.bandwidth:
-                    return self.answer({'status': 'error', 'status_ext': 'error:max-daily-bandwidth',
-                                        'message': 'You have reached your daily bandwidth limit.'})
-                if url in fake.today:                  # the reply archive.org really sends
-                    return self.answer({'status': 'error', 'status_ext': 'error:too-many-daily-captures',
-                                        'message': 'This URL has been already captured 1 times today, which '
-                                                   'is a daily limit we have set for that Resource type. '
-                                                   'Please try again tomorrow.'})
+                    return self.answer(
+                        {
+                            'status': 'error',
+                            'status_ext': 'error:max-daily-bandwidth',
+                            'message': 'You have reached your daily bandwidth limit.',
+                        }
+                    )
+                if url in fake.today:  # the reply archive.org really sends
+                    return self.answer(
+                        {
+                            'status': 'error',
+                            'status_ext': 'error:too-many-daily-captures',
+                            'message': 'This URL has been already captured 1 times today, which '
+                            'is a daily limit we have set for that Resource type. '
+                            'Please try again tomorrow.',
+                        }
+                    )
                 job = f'job{len(fake.jobs)}'
                 fake.jobs[job] = url
                 self.answer({'job_id': job})
@@ -213,8 +286,12 @@ class Sending(Home):
     """The submission loop, with the clock run 1000 times faster."""
 
     def submit(self, url):
-        self.env.update(WAYBACK_SAVE_URL=url, WSA_SUBMIT_TIME_SCALE='0.001',
-                        WAYBACK_ACCESS_KEY='access', WAYBACK_SECRET_KEY='secret')
+        self.env.update(
+            WAYBACK_SAVE_URL=url,
+            WSA_SUBMIT_TIME_SCALE='0.001',
+            WAYBACK_ACCESS_KEY='access',
+            WAYBACK_SECRET_KEY='secret',
+        )
         return self.run_submit()
 
     def saved(self):
@@ -230,8 +307,14 @@ class Sending(Home):
         fake = self.fake(fails={BASE + 'news/'})
         p = self.submit(fake.url)
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual({u: 'error' if u == BASE + 'news/' else 'success' for u in PAGES}, self.saved())
-        self.assertIn('done: 2 captured, 0 skipped (captured within 30d), 1 failed, 0 not submitted yet', p.stdout)
+        self.assertEqual(
+            {u: 'error' if u == BASE + 'news/' else 'success' for u in PAGES},
+            self.saved(),
+        )
+        self.assertIn(
+            'done: 2 captured, 0 skipped (captured within 30d), 1 failed, 0 not submitted yet',
+            p.stdout,
+        )
         self.assertIn('failed: ' + BASE + 'news/ (error:not-found)', p.stdout)
         # one look at the account, not one before every submission
         self.assertEqual(1, fake.requests.count('GET /save/status/user'))
@@ -244,14 +327,18 @@ class Sending(Home):
         self.assertEqual({u: 'success' for u in PAGES}, self.saved())
         self.assertIn('archive.org did not answer', p.stdout)
         self.assertNotIn('failed:', p.stdout)
-        self.assertEqual(3, p.stdout.count('archive.org did not answer'))   # one wait per hang-up
+        self.assertEqual(
+            3, p.stdout.count('archive.org did not answer')
+        )  # one wait per hang-up
 
     def test_address_captured_today_is_skipped_not_the_end(self):
         # same status_ext as the account's daily limit, but only this address
         fake = self.fake(today={BASE})
         p = self.submit(fake.url)
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertEqual({u: 'recent' if u == BASE else 'success' for u in PAGES}, self.saved())
+        self.assertEqual(
+            {u: 'recent' if u == BASE else 'success' for u in PAGES}, self.saved()
+        )
         self.assertIn('done: 2 captured, 1 skipped', p.stdout)
         self.assertNotIn('daily capture limit', p.stdout)
 
@@ -259,9 +346,14 @@ class Sending(Home):
         fake = self.fake(bandwidth=1)
         p = self.submit(fake.url)
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn('1 captured, 0 skipped (captured within 30d), 0 failed, 2 not submitted yet '
-                      '(the account reached its daily bandwidth limit', p.stdout)
-        self.assertEqual(1, len(self.saved()))           # the rest is left for tomorrow, not failed
+        self.assertIn(
+            '1 captured, 0 skipped (captured within 30d), 0 failed, 2 not submitted yet '
+            '(the account reached its daily bandwidth limit',
+            p.stdout,
+        )
+        self.assertEqual(
+            1, len(self.saved())
+        )  # the rest is left for tomorrow, not failed
 
     def test_too_many_running_waits_for_one_to_finish(self):
         # archive.org answered, so no "did not answer" and no minutes of backoff
@@ -271,17 +363,21 @@ class Sending(Home):
         self.assertEqual({u: 'success' for u in PAGES}, self.saved())
         self.assertNotIn('did not answer', p.stdout)
         self.assertNotIn('failed:', p.stdout)
-        self.assertEqual(2, p.stdout.count('captures already running; waiting for one to finish'))
-        self.assertIn('archive.org said 2 times that 2 captures were already running', p.stdout)
+        self.assertEqual(
+            2, p.stdout.count('captures already running; waiting for one to finish')
+        )
+        self.assertIn(
+            'archive.org said 2 times that 2 captures were already running', p.stdout
+        )
 
     def test_gives_up_when_archive_org_never_answers(self):
-        with socket.socket() as s:                     # a port nothing listens on
+        with socket.socket() as s:  # a port nothing listens on
             s.bind(('127.0.0.1', 0))
             port = s.getsockname()[1]
         p = self.submit(f'http://127.0.0.1:{port}/save')
         self.assertNotEqual(p.returncode, 0)
         self.assertIn('stopped answering', p.stderr)
-        self.assertFalse(os.path.exists(self.state))   # nothing marked failed
+        self.assertFalse(os.path.exists(self.state))  # nothing marked failed
 
     def test_second_run_sends_nothing(self):
         fake = self.fake()

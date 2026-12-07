@@ -1,4 +1,5 @@
 """wp-static-archive: the command line. Every call starts with a command."""
+
 import argparse, difflib, getpass, os, sys, tempfile
 
 import runpy
@@ -10,7 +11,7 @@ import sites as sitelist
 LIB = os.path.dirname(os.path.realpath(__file__))
 VERSION = open(os.path.join(LIB, '..', 'VERSION'), encoding='utf-8').read().strip()
 
-OVERVIEW = '''\
+OVERVIEW = """\
 wp-static-archive: retire WordPress installs as static HTML archives.
 
 usage: wp-static-archive <command> [options]
@@ -68,7 +69,7 @@ Examples:
 
 Settings: ~/.config/wp-static-archive/config (README.md, Settings).
 The list of sites: ~/.config/wp-static-archive/sites.
-'''
+"""
 
 
 class Parser(argparse.ArgumentParser):
@@ -78,102 +79,183 @@ class Parser(argparse.ArgumentParser):
 
 
 def parser():
-    p = Parser(prog='wp-static-archive', add_help=False, usage='wp-static-archive <command> [options]')
+    p = Parser(
+        prog='wp-static-archive',
+        add_help=False,
+        usage='wp-static-archive <command> [options]',
+    )
     p.add_argument('-h', '--help', action='store_true')
-    p.add_argument('--version', action='version', version=f'wp-static-archive {VERSION}')
+    p.add_argument(
+        '--version', action='version', version=f'wp-static-archive {VERSION}'
+    )
     sub = p.add_subparsers(dest='command', metavar='<command>', parser_class=Parser)
     fmt = argparse.RawDescriptionHelpFormatter
 
     def cmd(name, summary, detail=''):
-        return sub.add_parser(name, help=summary, description=summary + ('\n\n' + detail if detail else ''),
-                              formatter_class=fmt)
+        return sub.add_parser(
+            name,
+            help=summary,
+            description=summary + ('\n\n' + detail if detail else ''),
+            formatter_class=fmt,
+        )
 
-    c = cmd('build', 'Build a static copy of a site, without serving it.',
-            'A new site needs its URL and --install, the WordPress folder; after that\n'
-            'its name is enough. The output folder defaults to <site-dir>/static/<path>\n'
-            '(next to the install), or the folder this site was last built into. It is\n'
-            'replaced, so it must be empty or an earlier archive, and outside the install.\n'
-            'A live site is not built this way: WordPress no longer answers there. Use\n'
-            'candidate.')
+    c = cmd(
+        'build',
+        'Build a static copy of a site, without serving it.',
+        'A new site needs its URL and --install, the WordPress folder; after that\n'
+        'its name is enough. The output folder defaults to <site-dir>/static/<path>\n'
+        '(next to the install), or the folder this site was last built into. It is\n'
+        'replaced, so it must be empty or an earlier archive, and outside the install.\n'
+        'A live site is not built this way: WordPress no longer answers there. Use\n'
+        'candidate.',
+    )
     c.add_argument('site', metavar='SITE')
-    c.add_argument('--install', metavar='DIR', help='the WordPress install (a new site, or to change it)')
+    c.add_argument(
+        '--install',
+        metavar='DIR',
+        help='the WordPress install (a new site, or to change it)',
+    )
     c.add_argument('--output', metavar='DIR', help='where to build')
 
-    c = cmd('deploy', 'Build and serve a site with nginx in WordPress\'s place.',
-            'Needs sudo (asked once). Refuses to publish a copy that lacks published\n'
-            'posts, or holds files no one has decided about yet (see the build report).\n'
-            'A live site is rebuilt: WordPress answers only this run while it is\n'
-            'mirrored, the public keeps the archive. Each published build has a folder\n'
-            'of its own (<archive>.builds/<time>/<path>) and the nginx reload switches\n'
-            'to it, so no request gets new files under the old rules. Any failure puts\n'
-            'nginx back; the previous archive is never touched. --all: every live site,\n'
-            'one after another, with a log each. --candidate: publish the candidate\n'
-            'next to each site (or under --dir) instead of building again; its report\n'
-            'must be ready to deploy, for this site and install.')
+    c = cmd(
+        'deploy',
+        "Build and serve a site with nginx in WordPress's place.",
+        'Needs sudo (asked once). Refuses to publish a copy that lacks published\n'
+        'posts, or holds files no one has decided about yet (see the build report).\n'
+        'A live site is rebuilt: WordPress answers only this run while it is\n'
+        'mirrored, the public keeps the archive. Each published build has a folder\n'
+        'of its own (<archive>.builds/<time>/<path>) and the nginx reload switches\n'
+        'to it, so no request gets new files under the old rules. Any failure puts\n'
+        'nginx back; the previous archive is never touched. --all: every live site,\n'
+        'one after another, with a log each. --candidate: publish the candidate\n'
+        'next to each site (or under --dir) instead of building again; its report\n'
+        'must be ready to deploy, for this site and install.',
+    )
     c.add_argument('sites', metavar='SITE', nargs='*')
     c.add_argument('--all', action='store_true', help='every live site')
-    c.add_argument('--install', metavar='DIR', help='for one new SITE: the WordPress install')
-    c.add_argument('--output', metavar='DIR', help='for one site not live yet: where to put it')
-    c.add_argument('--candidate', action='store_true', help="publish each site's candidate as it is")
-    c.add_argument('--dir', metavar='DIR', help='with --candidate: the folder candidate --dir built into')
+    c.add_argument(
+        '--install', metavar='DIR', help='for one new SITE: the WordPress install'
+    )
+    c.add_argument(
+        '--output', metavar='DIR', help='for one site not live yet: where to put it'
+    )
+    c.add_argument(
+        '--candidate',
+        action='store_true',
+        help="publish each site's candidate as it is",
+    )
+    c.add_argument(
+        '--dir',
+        metavar='DIR',
+        help='with --candidate: the folder candidate --dir built into',
+    )
 
-    c = cmd('candidate', 'Build a new copy of a live site next to it, to compare before deploying.',
-            'The live archive and nginx end as they were; for the length of the mirror\n'
-            'nginx lets WordPress answer requests that carry a token only this run has\n'
-            '(sudo). Then: compare --candidates, and deploy what looks right.')
+    c = cmd(
+        'candidate',
+        'Build a new copy of a live site next to it, to compare before deploying.',
+        'The live archive and nginx end as they were; for the length of the mirror\n'
+        'nginx lets WordPress answer requests that carry a token only this run has\n'
+        '(sudo). Then: compare --candidates, and deploy what looks right.',
+    )
     c.add_argument('sites', metavar='SITE', nargs='*')
     c.add_argument('--all', action='store_true', help='every live site')
-    c.add_argument('--dir', metavar='DIR', help='build into DIR/<host>/<path> instead of <archive>.candidate')
+    c.add_argument(
+        '--dir',
+        metavar='DIR',
+        help='build into DIR/<host>/<path> instead of <archive>.candidate',
+    )
 
-    c = cmd('compare', 'Compare live archives with their candidates or with a snapshot.',
-            'A table per site; details and diffs in <DIR>/compare/<host>_<path>.txt.\n'
-            'Version and date stamps are ignored.')
+    c = cmd(
+        'compare',
+        'Compare live archives with their candidates or with a snapshot.',
+        'A table per site; details and diffs in <DIR>/compare/<host>_<path>.txt.\n'
+        'Version and date stamps are ignored.',
+    )
     which = c.add_mutually_exclusive_group(required=True)
-    which.add_argument('--candidates', action='store_true', help='the candidates (what a deploy would change)')
-    which.add_argument('--snapshot', metavar='DIR', help='a snapshot (what a deploy changed)')
-    c.add_argument('--dir', metavar='DIR', help='with --candidates: where candidate --dir put them')
-    c.add_argument('--strict', action='store_true',
-                   help='exit 1 if a site lost a file, a report list grew, or there was nothing to compare')
+    which.add_argument(
+        '--candidates',
+        action='store_true',
+        help='the candidates (what a deploy would change)',
+    )
+    which.add_argument(
+        '--snapshot', metavar='DIR', help='a snapshot (what a deploy changed)'
+    )
+    c.add_argument(
+        '--dir', metavar='DIR', help='with --candidates: where candidate --dir put them'
+    )
+    c.add_argument(
+        '--strict',
+        action='store_true',
+        help='exit 1 if a site lost a file, a report list grew, or there was nothing to compare',
+    )
     c.add_argument('sites', metavar='SITE', nargs='*')
 
-    c = cmd('snapshot', 'Hard-linked copy of the live archives into DIR/<host>/<path>.',
-            'No extra disk and no sudo. Also keeps the nginx blocks, for restore.')
+    c = cmd(
+        'snapshot',
+        'Hard-linked copy of the live archives into DIR/<host>/<path>.',
+        'No extra disk and no sudo. Also keeps the nginx blocks, for restore.',
+    )
     c.add_argument('dir', metavar='DIR')
     c.add_argument('sites', metavar='SITE', nargs='*')
 
-    c = cmd('restore', 'Put one site\'s snapshot back in place, and its nginx block as it was.',
-            'The current archive is kept next to it (<archive>.regressed-<time>). Needs\n'
-            'sudo when the nginx block changed.')
+    c = cmd(
+        'restore',
+        "Put one site's snapshot back in place, and its nginx block as it was.",
+        'The current archive is kept next to it (<archive>.regressed-<time>). Needs\n'
+        'sudo when the nginx block changed.',
+    )
     c.add_argument('site', metavar='SITE')
     c.add_argument('--snapshot', metavar='DIR', required=True)
 
     def which_archive(c):
         c.add_argument('sites', metavar='SITE', nargs='*')
-        c.add_argument('--candidate', action='store_true',
-                       help="each site's candidate (<archive>.candidate) instead of its archive")
-        c.add_argument('--dir', metavar='DIR', help='with --candidate: the folder candidate --dir built into')
+        c.add_argument(
+            '--candidate',
+            action='store_true',
+            help="each site's candidate (<archive>.candidate) instead of its archive",
+        )
+        c.add_argument(
+            '--dir',
+            metavar='DIR',
+            help='with --candidate: the folder candidate --dir built into',
+        )
 
-    which_archive(cmd('inventory', 'What each archive would leave out or hold for review, read-only.',
-                      'With the fix-list lines to add, in one report. A site named may be built\n'
-                      'or live; with no SITE, every live site.'))
+    which_archive(
+        cmd(
+            'inventory',
+            'What each archive would leave out or hold for review, read-only.',
+            'With the fix-list lines to add, in one report. A site named may be built\n'
+            'or live; with no SITE, every live site.',
+        )
+    )
 
-    which_archive(cmd('verify', 'Compare each archive with the WordPress install it was made from.',
-                      'Pages, post text and comments, files the posts refer to, and the files the\n'
-                      'build copies. Read-only. A site named may be built or live; with no SITE,\n'
-                      'every live site. Reports in ~/.local/state/wp-static-archive/verify/\n'
-                      '(<host>_<path>.txt and .json; .candidate.txt for a candidate). Exit\n'
-                      'status 1 if anything was lost.'))
+    which_archive(
+        cmd(
+            'verify',
+            'Compare each archive with the WordPress install it was made from.',
+            'Pages, post text and comments, files the posts refer to, and the files the\n'
+            'build copies. Read-only. A site named may be built or live; with no SITE,\n'
+            'every live site. Reports in ~/.local/state/wp-static-archive/verify/\n'
+            '(<host>_<path>.txt and .json; .candidate.txt for a candidate). Exit\n'
+            'status 1 if anything was lost.',
+        )
+    )
 
     # submit keeps its own options (lib/submit.py); this entry is for the overview
-    sub.add_parser('submit', help='Submit live archives to the Wayback Machine.', add_help=False)
+    sub.add_parser(
+        'submit', help='Submit live archives to the Wayback Machine.', add_help=False
+    )
 
     c = cmd('list', 'The list of sites: name, status, URL, install and archive folder.')
     c.add_argument('sites', metavar='SITE', nargs='*')
 
-    c = cmd('import-nginx', 'Add the archives nginx serves to the list of sites.',
-            'Once, for archives deployed before the list existed. Reads the blocks\n'
-            'this tool wrote to /etc/nginx/snippets (NGINX_DIR); existing lines for\n'
-            'the same URL are replaced.')
+    c = cmd(
+        'import-nginx',
+        'Add the archives nginx serves to the list of sites.',
+        'Once, for archives deployed before the list existed. Reads the blocks\n'
+        'this tool wrote to /etc/nginx/snippets (NGINX_DIR); existing lines for\n'
+        'the same URL are replaced.',
+    )
     c.add_argument('--scheme', default='https', choices=('https', 'http'))
 
     c = cmd('help', 'This overview, or one command in detail.')
@@ -191,7 +273,7 @@ def commands():
 # and with whichever config, so two can't both rewrite a site's nginx snippet,
 # the list of sites or an archive folder. A second one is refused, not queued.
 CHANGES = ('build', 'deploy', 'candidate', 'restore', 'snapshot', 'import-nginx')
-_held = None                                  # (path, fd) once this process holds the lock
+_held = None  # (path, fd) once this process holds the lock
 
 
 def lock_path():
@@ -208,22 +290,24 @@ def hold_lock(command):
     global _held
     try:
         import fcntl
-    except ImportError:                       # not a POSIX system: nothing to lock against
+    except ImportError:  # not a POSIX system: nothing to lock against
         return None
     path = lock_path()
-    if _held and _held[0] == path:            # this process has it already
+    if _held and _held[0] == path:  # this process has it already
         return _held[1]
     try:
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
         try:
-            os.fchmod(fd, 0o644)              # readable by every user, whatever the umask
+            os.fchmod(fd, 0o644)  # readable by every user, whatever the umask
         except OSError:
             pass
     except PermissionError:
         try:
             fd = os.open(path, os.O_RDONLY)
         except OSError as e:
-            die(f'cannot open the lock file {path} ({e}); set WP_STATIC_ARCHIVE_LOCK to another path')
+            die(
+                f'cannot open the lock file {path} ({e}); set WP_STATIC_ARCHIVE_LOCK to another path'
+            )
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -231,18 +315,24 @@ def hold_lock(command):
             holder = os.pread(fd, 200, 0).decode('utf-8', 'replace').strip()
         except OSError:
             holder = ''
-        die('another wp-static-archive command is changing things on this host'
-            + (f' ({holder})' if holder else '') + f'; run {command} again when it is done')
+        die(
+            'another wp-static-archive command is changing things on this host'
+            + (f' ({holder})' if holder else '')
+            + f'; run {command} again when it is done'
+        )
     try:
         os.ftruncate(fd, 0)
-        os.pwrite(fd, f'pid {os.getpid()}, {getpass.getuser()}: {command}\n'.encode(), 0)
+        os.pwrite(
+            fd, f'pid {os.getpid()}, {getpass.getuser()}: {command}\n'.encode(), 0
+        )
     except OSError:
-        pass                                  # another user's lock file: locked, just not labelled
+        pass  # another user's lock file: locked, just not labelled
     _held = (path, fd)
     return fd
 
 
 # ------------------------------------------------------------------ helpers
+
 
 def die(msg):
     sys.exit(f'error: {msg}')
@@ -263,8 +353,10 @@ def chosen(known, words, every=False, live_only=True):
         return []
     found = [s for s in known if s.status == 'live' or not live_only]
     if not found:
-        die(f'no live sites in {sitelist.list_file()}'
-            ' (deploy one, or run import-nginx for archives deployed before the list existed)')
+        die(
+            f'no live sites in {sitelist.list_file()}'
+            ' (deploy one, or run import-nginx for archives deployed before the list existed)'
+        )
     return found
 
 
@@ -277,18 +369,25 @@ def site_or_new(known, word, install):
         s = found[0]
         return s._replace(install=os.path.abspath(install)) if install else s
     if found or '://' not in word:
-        one(known, word)                                  # says why
+        one(known, word)  # says why
     if not install:
-        die(f'{word} is new to the list of sites: give its WordPress folder with --install DIR')
-    return sitelist.Site(sitelist.normal_url(word), os.path.abspath(install), '', 'built')
+        die(
+            f'{word} is new to the list of sites: give its WordPress folder with --install DIR'
+        )
+    return sitelist.Site(
+        sitelist.normal_url(word), os.path.abspath(install), '', 'built'
+    )
 
 
 # ------------------------------------------------------------------ commands
 
+
 def do_build(a, known):
     s = site_or_new(known, a.site, a.install)
     out = a.output or (s.archive if s.status == 'built' and s.archive else None)
-    return archives.run_builds([(s, [s.url, s.install] + ([out] if out else []))], 'built')
+    return archives.run_builds(
+        [(s, [s.url, s.install] + ([out] if out else []))], 'built'
+    )
 
 
 def do_deploy(a, known):
@@ -300,12 +399,20 @@ def do_deploy(a, known):
         die('--install and --output are for deploying one site')
     if a.candidate:
         if a.install or a.output:
-            die('--install and --output are for a build; deploy --candidate publishes a candidate as it is')
+            die(
+                '--install and --output are for a build; deploy --candidate publishes a candidate as it is'
+            )
         by_url = {s.url: s for s in known}
         jobs = []
         for c in archives_for(known, a):
             s = by_url[c.url]
-            jobs.append((s, ['--promote', c.archive, s.url, s.install] + ([s.base] if s.archive else [])))
+            jobs.append(
+                (
+                    s,
+                    ['--promote', c.archive, s.url, s.install]
+                    + ([s.base] if s.archive else []),
+                )
+            )
         return archives.run_builds(jobs, 'deployed')
     if a.all:
         todo = chosen(known, [], every=True)
@@ -355,14 +462,19 @@ def archives_for(known, a):
     out = []
     for s in chosen(known, a.sites, every=True):
         if not s.archive:
-            die(f'{s.name} has no archive folder in {sitelist.list_file()}: build it first')
+            die(
+                f'{s.name} has no archive folder in {sitelist.list_file()}: build it first'
+            )
         if not a.candidate:
             out.append(s)
             continue
         path = candidate_of(s, os.path.abspath(a.dir) if a.dir else None)
         if not os.path.isdir(path):
-            die(f'{s.name} has no candidate in {path} (wp-static-archive candidate {s.name}'
-                + (f' --dir {a.dir}' if a.dir else '') + ' builds one)')
+            die(
+                f'{s.name} has no candidate in {path} (wp-static-archive candidate {s.name}'
+                + (f' --dir {a.dir}' if a.dir else '')
+                + ' builds one)'
+            )
         try:
             owner = report.owner(path)
         except report.Unusable as e:
@@ -375,20 +487,31 @@ def archives_for(known, a):
 
 def do_verify(a, known):
     import verify as v
-    every_live = [s for s in known if s.status == 'live']       # for links between archives
-    return v.main(archives_for(known, a), every_live, tag='.candidate' if a.candidate else '')
+
+    every_live = [s for s in known if s.status == 'live']  # for links between archives
+    return v.main(
+        archives_for(known, a), every_live, tag='.candidate' if a.candidate else ''
+    )
 
 
 def do_inventory(a, known):
-    archives.inventory(archives_for(known, a), sitelist.config_dir(), label=' (candidate)' if a.candidate else '')
+    archives.inventory(
+        archives_for(known, a),
+        sitelist.config_dir(),
+        label=' (candidate)' if a.candidate else '',
+    )
 
 
 def do_compare(a, known):
     if a.dir and not a.candidates:
         die('--dir goes with --candidates; a snapshot is --snapshot DIR')
     base = os.path.abspath(a.snapshot) if a.snapshot else None
-    archives.compare(live(known, a.sites), snapshots=base,
-                     candidates=os.path.abspath(a.dir) if a.dir else '', strict=a.strict)
+    archives.compare(
+        live(known, a.sites),
+        snapshots=base,
+        candidates=os.path.abspath(a.dir) if a.dir else '',
+        strict=a.strict,
+    )
 
 
 def do_list(a, known):
@@ -398,8 +521,10 @@ def do_list(a, known):
         return
     w = max(len(s.name) for s in found)
     for s in found:
-        print(f'{s.name:<{w}}  {s.status:<5}  {s.url}\n{"":<{w}}         install {s.install}\n'
-              f'{"":<{w}}         archive {s.archive or "-"}')
+        print(
+            f'{s.name:<{w}}  {s.status:<5}  {s.url}\n{"":<{w}}         install {s.install}\n'
+            f'{"":<{w}}         archive {s.archive or "-"}'
+        )
 
 
 def do_import(a, known):
@@ -420,7 +545,11 @@ def submit(args):
     try:
         runpy.run_path(os.path.join(LIB, 'submit.py'), run_name='__main__')
     except SystemExit as e:
-        return e.code if isinstance(e.code, int) or e.code is None else (print(e.code, file=sys.stderr) or 1)
+        return (
+            e.code
+            if isinstance(e.code, int) or e.code is None
+            else (print(e.code, file=sys.stderr) or 1)
+        )
     finally:
         sys.argv = argv
     return 0
@@ -435,8 +564,11 @@ def main(argv=None):
         return 0
     if not argv[0].startswith('-') and argv[0] not in names:
         close = difflib.get_close_matches(argv[0], names, n=1)
-        die(f"unknown command '{argv[0]}'" + (f'; did you mean {close[0]}?' if close else '')
-            + ' (wp-static-archive help lists them)')
+        die(
+            f"unknown command '{argv[0]}'"
+            + (f'; did you mean {close[0]}?' if close else '')
+            + ' (wp-static-archive help lists them)'
+        )
     if argv[0] == 'submit':
         return submit(argv[1:])
     a = p.parse_args(argv)
@@ -451,11 +583,22 @@ def main(argv=None):
             die(f"no command '{a.topic}'; wp-static-archive help lists them")
         return 0
     if a.command in CHANGES:
-        hold_lock(' '.join(argv))             # before the list of sites is read
+        hold_lock(' '.join(argv))  # before the list of sites is read
     known = sitelist.load()
-    run = {'build': do_build, 'deploy': do_deploy, 'candidate': do_candidate, 'compare': do_compare,
-           'list': do_list, 'import-nginx': do_import,
-           'snapshot': lambda a, k: archives.snapshot(os.path.abspath(a.dir), live(k, a.sites)),
-           'restore': lambda a, k: archives.restore(os.path.abspath(a.snapshot), live(k, [a.site])[0]),
-           'inventory': do_inventory, 'verify': do_verify}
+    run = {
+        'build': do_build,
+        'deploy': do_deploy,
+        'candidate': do_candidate,
+        'compare': do_compare,
+        'list': do_list,
+        'import-nginx': do_import,
+        'snapshot': lambda a, k: archives.snapshot(
+            os.path.abspath(a.dir), live(k, a.sites)
+        ),
+        'restore': lambda a, k: archives.restore(
+            os.path.abspath(a.snapshot), live(k, [a.site])[0]
+        ),
+        'inventory': do_inventory,
+        'verify': do_verify,
+    }
     return run[a.command](a, known) or 0

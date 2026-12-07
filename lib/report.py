@@ -20,22 +20,28 @@ publishes asks `check` (or verdict()/load() from Python), so no second copy of
 the rules can say "ready" where a deploy would refuse. A missing, unreadable or
 unknown report is never a pass.
 """
+
 import argparse, json, os, sys
 
-SCHEMA = 1           # bump when a field changes meaning or goes away; adding one is fine
+SCHEMA = 1  # bump when a field changes meaning or goes away; adding one is fine
 TOOL = 'wp-static-archive'
 
 # Counts worth a look before publishing, but no reason to refuse.
-WARN = (('missing', 'broken local links (missing.txt)'),
-        ('php_links', 'links to PHP scripts (php-links.txt)'),
-        ('wordpress_links_left', 'pages still naming wp-json, xmlrpc or feed'),
-        ('unmarked_pages', 'pages without the archive note'),
-        ('protected_not_unlocked', 'protected pages not unlocked (protected.txt)'),
-        ('flash_videos_failed', 'Flash videos not converted (videos.txt)'),
-        ('shortcodes_failed', 'lost shortcodes not restored'),
-        ('external_undecided', 'link hosts without a decision (external.txt)'),
-        ('links_left_out', 'symbolic links in the install left out (links.txt)'),
-        ('random_order', 'shortcodes in random order, so rebuilds differ (random-order.txt)'))
+WARN = (
+    ('missing', 'broken local links (missing.txt)'),
+    ('php_links', 'links to PHP scripts (php-links.txt)'),
+    ('wordpress_links_left', 'pages still naming wp-json, xmlrpc or feed'),
+    ('unmarked_pages', 'pages without the archive note'),
+    ('protected_not_unlocked', 'protected pages not unlocked (protected.txt)'),
+    ('flash_videos_failed', 'Flash videos not converted (videos.txt)'),
+    ('shortcodes_failed', 'lost shortcodes not restored'),
+    ('external_undecided', 'link hosts without a decision (external.txt)'),
+    ('links_left_out', 'symbolic links in the install left out (links.txt)'),
+    (
+        'random_order',
+        'shortcodes in random order, so rebuilds differ (random-order.txt)',
+    ),
+)
 
 
 class Unusable(Exception):
@@ -48,16 +54,30 @@ def verdict(counts, unused_fix_rules, pending_review, allow_missing=False):
     c = lambda k: counts.get(k, 0)
     errors, warnings = [], []
     if c('unpublished') and not allow_missing:
-        errors.append(f"{c('unpublished')} published posts/pages missing (unpublished.txt)")
+        errors.append(
+            f'{c("unpublished")} published posts/pages missing (unpublished.txt)'
+        )
     for key, what in WARN:
         if c(key):
             warnings.append(f'{c(key)} {what}')
     if unused_fix_rules:
-        warnings.append(f'{len(unused_fix_rules)} fix rules matched nothing (sitefixes.txt)')
+        warnings.append(
+            f'{len(unused_fix_rules)} fix rules matched nothing (sitefixes.txt)'
+        )
     if c('files_excluded'):
-        warnings.append(f"{c('files_excluded')} files left out as dumps, keys or credentials (inventory.txt)")
-    review = [f'{p}: allow: or remove: in the fix list (inventory.txt)' for p in pending_review]
-    return {'ready': not errors and not review, 'errors': errors, 'warnings': warnings, 'review': review}
+        warnings.append(
+            f'{c("files_excluded")} files left out as dumps, keys or credentials (inventory.txt)'
+        )
+    review = [
+        f'{p}: allow: or remove: in the fix list (inventory.txt)'
+        for p in pending_review
+    ]
+    return {
+        'ready': not errors and not review,
+        'errors': errors,
+        'warnings': warnings,
+        'review': review,
+    }
 
 
 def load(archive):
@@ -73,8 +93,10 @@ def load(archive):
     if not isinstance(r, dict) or r.get('tool') != TOOL:
         raise Unusable(f'{path} is not a {TOOL} report')
     if r.get('schema_version') != SCHEMA:
-        raise Unusable(f"{path} has schema_version {r.get('schema_version')!r}; this version reads {SCHEMA}: "
-                       'build it again')
+        raise Unusable(
+            f'{path} has schema_version {r.get("schema_version")!r}; this version reads {SCHEMA}: '
+            'build it again'
+        )
     if not isinstance(r.get('counts'), dict) or not isinstance(r.get('deploy'), dict):
         raise Unusable(f'{path} lacks its counts or deploy verdict')
     return r
@@ -88,28 +110,43 @@ def owner(archive):
         with open(path, encoding='utf-8') as fh:
             r = json.load(fh)
     except FileNotFoundError:
-        raise Unusable(f'{archive} has no .archive/report.json to say whose archive it is')
+        raise Unusable(
+            f'{archive} has no .archive/report.json to say whose archive it is'
+        )
     except (OSError, ValueError) as e:
         raise Unusable(f'{path} cannot be read ({e})')
-    if not isinstance(r, dict) or r.get('tool') != TOOL or not isinstance(r.get('url'), str):
+    if (
+        not isinstance(r, dict)
+        or r.get('tool') != TOOL
+        or not isinstance(r.get('url'), str)
+    ):
         raise Unusable(f'{path} does not name the site it is an archive of')
     return r['url']
 
 
 def pending_review(report):
     """The files awaiting a decision, as the report lists them."""
-    return [x.split(': allow: or remove:')[0] for x in report['deploy'].get('review') or []]
+    return [
+        x.split(': allow: or remove:')[0] for x in report['deploy'].get('review') or []
+    ]
 
 
 def judge(report, url=None, allow_missing=False, install=None):
     """The verdict on a loaded report, by today's rules (not the ones it was
     written with), and for the site at URL, built from INSTALL, if given."""
-    v = verdict(report['counts'], report.get('unused_fix_rules') or [], pending_review(report), allow_missing)
+    v = verdict(
+        report['counts'],
+        report.get('unused_fix_rules') or [],
+        pending_review(report),
+        allow_missing,
+    )
     if install is not None and report.get('install') != install:
-        v['errors'].insert(0, f"it was built from {report.get('install')}, not {install}")
+        v['errors'].insert(
+            0, f'it was built from {report.get("install")}, not {install}'
+        )
         v['ready'] = False
     if url is not None and report.get('url') != url:
-        v['errors'].insert(0, f"it is an archive of {report.get('url')}, not {url}")
+        v['errors'].insert(0, f'it is an archive of {report.get("url")}, not {url}')
         v['ready'] = False
     return v
 
@@ -130,19 +167,37 @@ def write(archive):
 
     def lines(name):
         p = os.path.join(arch, name)
-        return open(p, encoding='utf-8', errors='replace').read().splitlines() if os.path.isfile(p) else []
-    counts = {k[2:].lower(): int(v) for k, v in e.items() if k.upper().startswith('C_') and v.isdigit()}
+        return (
+            open(p, encoding='utf-8', errors='replace').read().splitlines()
+            if os.path.isfile(p)
+            else []
+        )
+
+    counts = {
+        k[2:].lower(): int(v)
+        for k, v in e.items()
+        if k.upper().startswith('C_') and v.isdigit()
+    }
     unused = [l.strip() for l in lines('sitefixes.txt') if 'NO MATCH' in l]
     report = {
         'schema_version': SCHEMA,
-        'tool': TOOL, 'version': e['VERSION'], 'status': e['STATUS'],
-        'url': e['URL'], 'install': e['INSTALL'], 'output': e['OUTPUT'],
+        'tool': TOOL,
+        'version': e['VERSION'],
+        'status': e['STATUS'],
+        'url': e['URL'],
+        'install': e['INSTALL'],
+        'output': e['OUTPUT'],
         'fix_list': e['FIXES_FILE'] if os.path.isfile(e['FIXES_FILE']) else None,
-        'copy_mode': e['COPY_MODE'], 'protected_content': e['PROTECTED_CONTENT'],
-        'deploy': verdict(counts, unused, lines('inventory-pending.txt'), bool(e.get('ALLOW_MISSING'))),
+        'copy_mode': e['COPY_MODE'],
+        'protected_content': e['PROTECTED_CONTENT'],
+        'deploy': verdict(
+            counts, unused, lines('inventory-pending.txt'), bool(e.get('ALLOW_MISSING'))
+        ),
         'counts': dict(sorted(counts.items())),
-        'unpublished': lines('unpublished.txt'), 'missing': lines('missing.txt'),
-        'php_links': lines('php-links.txt'), 'unused_fix_rules': unused,
+        'unpublished': lines('unpublished.txt'),
+        'missing': lines('missing.txt'),
+        'php_links': lines('php-links.txt'),
+        'unused_fix_rules': unused,
         'reports': sorted(f for f in os.listdir(arch) if f != 'report.json'),
     }
     with open(os.path.join(arch, 'report.json'), 'w', encoding='utf-8') as fh:
@@ -161,7 +216,10 @@ def main(argv=None):
     st = sub.add_parser('status')
     st.add_argument('archive')
     st.add_argument('status')
-    o = sub.add_parser('owner', help='exit 0 if ARCHIVE is an archive of URL; else say whose, and exit 1')
+    o = sub.add_parser(
+        'owner',
+        help='exit 0 if ARCHIVE is an archive of URL; else say whose, and exit 1',
+    )
     o.add_argument('archive')
     o.add_argument('url')
     a = p.parse_args(argv)
@@ -190,7 +248,7 @@ def main(argv=None):
     for x in v['errors']:
         print(f'  {x}')
     if v['review']:
-        print(f"  {len(v['review'])} files need a decision before this is published:")
+        print(f'  {len(v["review"])} files need a decision before this is published:')
         for x in v['review']:
             print(f'    {x}')
     return 0 if v['ready'] else 1

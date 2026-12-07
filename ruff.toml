@@ -4,3 +4,6 @@ extend-exclude = ["tests/expected", "tests/fixtures"]
 
 [lint]
 select = ["F"]
+
+[format]
+quote-style = "single"

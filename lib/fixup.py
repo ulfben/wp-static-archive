@@ -25,6 +25,7 @@ Reports go to --reports: missing.txt, php-links.txt, fixes.txt, sitefixes.txt,
 rotation.txt.
 The last lines on stdout are KEY=VALUE counts for the calling script.
 """
+
 import argparse, fnmatch, html, json, os, posixpath, re, shutil, subprocess, sys, urllib.parse
 
 # lib/ itself, which `python3 -I` leaves off the path: ownsite.py is next to this.
@@ -32,24 +33,39 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from ownsite import open_url  # noqa: E402
 
 ap = argparse.ArgumentParser()
-ap.add_argument('--site', required=True, help='archive root for this path, e.g. WORK/2011')
-ap.add_argument('--sub', required=True, help='URL path without trailing slash, e.g. /2011')
+ap.add_argument(
+    '--site', required=True, help='archive root for this path, e.g. WORK/2011'
+)
+ap.add_argument(
+    '--sub', required=True, help='URL path without trailing slash, e.g. /2011'
+)
 ap.add_argument('--url', required=True, help='site URL, e.g. https://host/2011/')
-ap.add_argument('--wp', required=True, help='WordPress install dir (source for missing files)')
+ap.add_argument(
+    '--wp', required=True, help='WordPress install dir (source for missing files)'
+)
 ap.add_argument('--idmap', help='TSV of post ID and URL, for ?p= / ?page_id= links')
 ap.add_argument('--fixes', help='per-site fix list')
 ap.add_argument('--reports', required=True)
-ap.add_argument('--stage', choices=('restore', 'fix'), default='fix',
-                help='restore: put back lost shortcode content and files (right after the mirror); fix: everything else')
+ap.add_argument(
+    '--stage',
+    choices=('restore', 'fix'),
+    default='fix',
+    help='restore: put back lost shortcode content and files (right after the mirror); fix: everything else',
+)
 a = ap.parse_args()
 
 SITE = os.path.abspath(a.site)
 HOST = urllib.parse.urlsplit(a.url).netloc
 SUB = a.sub.rstrip('/')
-SELF = re.compile(r'^(?:https?:)?//(?:www\.)?' + re.escape(HOST) + re.escape(SUB) + r'(?=/|$|\?|#)', re.I)
+SELF = re.compile(
+    r'^(?:https?:)?//(?:www\.)?' + re.escape(HOST) + re.escape(SUB) + r'(?=/|$|\?|#)',
+    re.I,
+)
 EMAIL = re.compile(r'^[\w.+-]+@[\w-]+(\.[\w-]+)*\.[a-z]{2,}$', re.I)
 BARE_TLDS = 'se|com|org|net|nu|eu|uk|de|fi|no|dk|is|io|tv|me|info|biz|edu|gov|int|jp|fr|nl|ca|us|au'
-BARE_DOMAIN = re.compile(r'^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.(' + BARE_TLDS + r')(/|$|\?|#)', re.I)
+BARE_DOMAIN = re.compile(
+    r'^(www\.)?[a-z0-9-]+(\.[a-z0-9-]+)*\.(' + BARE_TLDS + r')(/|$|\?|#)', re.I
+)
 SCHEME = re.compile(r'^[a-z][a-z0-9+.-]*:', re.I)
 CODE = ('.php', '.phtml', '.phar')
 IMG_EXT = ('.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp')
@@ -71,11 +87,17 @@ def parse_fixes(path):
             continue
         if not line.strip():
             if cur:
-                rules.append(cur); cur = {}
+                rules.append(cur)
+                cur = {}
             continue
-        m = re.match(r'^(why|files|find|replace|regex|remove|allow|protect|restore|from|skip):\s?(.*)$', line)
+        m = re.match(
+            r'^(why|files|find|replace|regex|remove|allow|protect|restore|from|skip):\s?(.*)$',
+            line,
+        )
         if not m:
-            sys.exit(f'{path}:{n}: expected why:, files:, find:, replace:, regex:, remove:, allow:, protect:, restore:, from: or skip:, got: {line}')
+            sys.exit(
+                f'{path}:{n}: expected why:, files:, find:, replace:, regex:, remove:, allow:, protect:, restore:, from: or skip:, got: {line}'
+            )
         cur.setdefault('line', n)
         cur[m.group(1)] = m.group(2)
     if cur:
@@ -83,9 +105,17 @@ def parse_fixes(path):
     for r in rules:
         if not r.get('why'):
             sys.exit(f'{path}:{r["line"]}: every rule needs a why:')
-        if not ('remove' in r or 'allow' in r or 'protect' in r or 'skip' in r or ('restore' in r and 'from' in r)
-                or ('find' in r and 'replace' in r)):
-            sys.exit(f'{path}:{r["line"]}: a rule needs remove:, allow:, protect:, skip:, restore: plus from:, or find: plus replace:')
+        if not (
+            'remove' in r
+            or 'allow' in r
+            or 'protect' in r
+            or 'skip' in r
+            or ('restore' in r and 'from' in r)
+            or ('find' in r and 'replace' in r)
+        ):
+            sys.exit(
+                f'{path}:{r["line"]}: a rule needs remove:, allow:, protect:, skip:, restore: plus from:, or find: plus replace:'
+            )
     return rules
 
 
@@ -119,9 +149,13 @@ def all_files(exts):
 restored, restore_failed = [], []
 helper = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'wp-helper.php')
 if a.stage == 'restore' and a.wp and os.path.isfile(helper):
-    for extra in ([], ['--skip-themes']):   # some old themes crash under wp-cli
-        run = subprocess.run(['wp', 'eval-file', helper, 'legacy-shortcodes'] + extra, cwd=a.wp,
-                             capture_output=True, text=True)
+    for extra in ([], ['--skip-themes']):  # some old themes crash under wp-cli
+        run = subprocess.run(
+            ['wp', 'eval-file', helper, 'legacy-shortcodes'] + extra,
+            cwd=a.wp,
+            capture_output=True,
+            text=True,
+        )
         out = run.stdout
         if run.returncode == 0:
             break
@@ -135,7 +169,7 @@ if a.stage == 'restore' and a.wp and os.path.isfile(helper):
             continue
         swaps.setdefault(item['url'], []).append(item)
 
-    def fetch_raw(url):                     # with the run's token, never sent off the host
+    def fetch_raw(url):  # with the run's token, never sent off the host
         return open_url(url, timeout=60).read().decode('utf-8', 'surrogateescape')
 
     written = set()
@@ -143,11 +177,19 @@ if a.stage == 'restore' and a.wp and os.path.isfile(helper):
         m = SELF.match(url)
         if not m:
             continue
-        parts = urllib.parse.urlsplit(url[m.end():].lstrip('/'))
+        parts = urllib.parse.urlsplit(url[m.end() :].lstrip('/'))
         folder = os.path.join(SITE, urllib.parse.unquote(parts.path))
-        page = os.path.join(folder, 'index.html' + ('@' + parts.query + '.html' if parts.query else ''))
-        if not parts.query and not os.path.isfile(page) and os.path.isfile(folder.rstrip('/') + '.html'):
-            page = folder.rstrip('/') + '.html'      # reached via a slash-less link; moved later
+        page = os.path.join(
+            folder, 'index.html' + ('@' + parts.query + '.html' if parts.query else '')
+        )
+        if (
+            not parts.query
+            and not os.path.isfile(page)
+            and os.path.isfile(folder.rstrip('/') + '.html')
+        ):
+            page = (
+                folder.rstrip('/') + '.html'
+            )  # reached via a slash-less link; moved later
         try:
             raw = fetch_raw(url)
         except Exception as e:
@@ -160,7 +202,9 @@ if a.stage == 'restore' and a.wp and os.path.isfile(helper):
         for item in items:
             without = item['without'].strip()
             if raw.count(without) != 1:
-                restore_failed.append(f'{url}: the page does not contain the rendered {item.get("what", "content")} exactly once')
+                restore_failed.append(
+                    f'{url}: the page does not contain the rendered {item.get("what", "content")} exactly once'
+                )
                 continue
             raw = raw.replace(without, item['with'].strip())
             done.append(item.get('what', 'lost shortcodes'))
@@ -176,19 +220,40 @@ if a.stage == 'restore' and a.wp and os.path.isfile(helper):
     # (index.html@p=8.html). Fetch every other saved page that still has NextGEN
     # paging and apply each gallery swap it contains. The paging pages themselves
     # (…/nggallery/page/2/, ?nggpage=2) stay, so old links to them still work.
-    galleries = [i for items in swaps.values() for i in items if i.get('what', '').startswith('all images')]
+    galleries = [
+        i
+        for items in swaps.values()
+        for i in items
+        if i.get('what', '').startswith('all images')
+    ]
     for dirpath, _, files in os.walk(SITE) if galleries else ():
         for f in files:
             path = os.path.abspath(os.path.join(dirpath, f))
             rel = os.path.relpath(path, SITE).replace(os.sep, '/')
-            if path in written or not (f == 'index.html' or f.startswith('index.html@')) \
-                    or '/nggallery/' in '/' + rel or 'nggpage' in f:
+            if (
+                path in written
+                or not (f == 'index.html' or f.startswith('index.html@'))
+                or '/nggallery/' in '/' + rel
+                or 'nggpage' in f
+            ):
                 continue
-            if 'ngg-navigation' not in open(path, encoding='utf-8', errors='replace').read():
+            if (
+                'ngg-navigation'
+                not in open(path, encoding='utf-8', errors='replace').read()
+            ):
                 continue
             folder = os.path.dirname(rel)
-            query = f[len('index.html@'):-len('.html')] if f.startswith('index.html@') else ''
-            url = a.url.rstrip('/') + '/' + (folder + '/' if folder else '') + ('?' + query if query else '')
+            query = (
+                f[len('index.html@') : -len('.html')]
+                if f.startswith('index.html@')
+                else ''
+            )
+            url = (
+                a.url.rstrip('/')
+                + '/'
+                + (folder + '/' if folder else '')
+                + ('?' + query if query else '')
+            )
             try:
                 raw = fetch_raw(url)
             except Exception as e:
@@ -201,7 +266,9 @@ if a.stage == 'restore' and a.wp and os.path.isfile(helper):
                     raw = raw.replace(without, item['with'].strip())
                     done.append(item['what'])
             if not done:
-                restore_failed.append(f'{url}: still has a paged gallery the helper did not render')
+                restore_failed.append(
+                    f'{url}: still has a paged gallery the helper did not render'
+                )
                 continue
             put(path, raw)
             restored.append(url)
@@ -209,6 +276,7 @@ if a.stage == 'restore' and a.wp and os.path.isfile(helper):
 
 
 rules = parse_fixes(a.fixes) if a.fixes and os.path.isfile(a.fixes) else []
+
 
 # Files the fix list puts back where pages expect them ("restore: wp-content/movie/x.mp4"
 # "from: /srv/blog/public_html/wp-content/uploads/2010/x.mp4"): copied, or
@@ -224,7 +292,10 @@ if a.stage == 'restore':
             continue
         src, dest = r['from'], restore_target(r)
         if '..' in r['restore'] or not os.path.isfile(src):
-            print(f'warning: fix list line {r["line"]}: cannot restore {r["restore"]} from {src}', file=sys.stderr)
+            print(
+                f'warning: fix list line {r["line"]}: cannot restore {r["restore"]} from {src}',
+                file=sys.stderr,
+            )
             continue
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         if not os.path.exists(dest):
@@ -260,40 +331,52 @@ def apply_text_rules(f):
     text = new = None
     for r in text_rules:
         pat = r.get('files', '**/*.html')
-        if not (fnmatch.fnmatch(rp, pat) or fnmatch.fnmatch(rp, pat.replace('**/', ''))):
+        if not (
+            fnmatch.fnmatch(rp, pat) or fnmatch.fnmatch(rp, pat.replace('**/', ''))
+        ):
             continue
         if text is None:
             text = new = open(f, encoding='utf-8', errors='surrogateescape').read()
         if r.get('regex', '').lower() in ('yes', 'true', '1'):
             new, n = re.subn(r['find'], r['replace'], new)
         else:
-            n = new.count(r['find']); new = new.replace(r['find'], r['replace'])
+            n = new.count(r['find'])
+            new = new.replace(r['find'], r['replace'])
         r['total'] += n
     if text is not None and new != text:
         put(f, new)
 
 
 for r in rules:
-    if 'restore' in r:                       # done in the restore stage; count what arrived
+    if 'restore' in r:  # done in the restore stage; count what arrived
         t = restore_target(r)
-        r['total'] = int(os.path.isfile(t) or os.path.isfile(os.path.splitext(t)[0] + '.mp4'))
-    if 'skip' in r:                          # applied by lib/modernize.py, which counted the files
+        r['total'] = int(
+            os.path.isfile(t) or os.path.isfile(os.path.splitext(t)[0] + '.mp4')
+        )
+    if 'skip' in r:  # applied by lib/modernize.py, which counted the files
         r['total'] = modernize_skips.get(r['line'], 0)
-    if 'protect' in r:                       # basic auth; the shell script adds the nginx rule
-        r['total'] = int(os.path.isfile(os.path.join(SITE, r['protect'].strip('/'), 'index.html')))
-    if 'allow' in r:                         # lib/inventory.py reads it; count what it names
+    if 'protect' in r:  # basic auth; the shell script adds the nginx rule
+        r['total'] = int(
+            os.path.isfile(os.path.join(SITE, r['protect'].strip('/'), 'index.html'))
+        )
+    if 'allow' in r:  # lib/inventory.py reads it; count what it names
         pat = r['allow'].strip().strip('/')
-        r['total'] = sum(1 for d, _, fs in os.walk(SITE) for n in fs
-                         if fnmatch.fnmatch(rel_to_site(os.path.join(d, n)), pat)
-                         or rel_to_site(os.path.join(d, n)).startswith(pat + '/'))
-    if 'remove' in r:                        # drop junk files/folders from the archive
+        r['total'] = sum(
+            1
+            for d, _, fs in os.walk(SITE)
+            for n in fs
+            if fnmatch.fnmatch(rel_to_site(os.path.join(d, n)), pat)
+            or rel_to_site(os.path.join(d, n)).startswith(pat + '/')
+        )
+    if 'remove' in r:  # drop junk files/folders from the archive
         pat = r['remove'].rstrip('/')
         for d, dirs, files in os.walk(SITE, topdown=True):
             for name in list(dirs) + files:
                 full = os.path.join(d, name)
                 if fnmatch.fnmatch(rel_to_site(full), pat):
                     if os.path.isdir(full):
-                        shutil.rmtree(full); dirs.remove(name)
+                        shutil.rmtree(full)
+                        dirs.remove(name)
                     else:
                         os.remove(full)
                     r['total'] += 1
@@ -324,7 +407,9 @@ if a.idmap and os.path.isfile(a.idmap):
 # address would 404, so move the page there. Old addresses that differ by more
 # than a trailing slash are listed in redirects.tsv for nginx.
 moved, redirects = {}, []
-WORK = SITE[:len(SITE) - len(SUB)] if SUB else SITE     # wget wrote paths relative to this
+WORK = (
+    SITE[: len(SITE) - len(SUB)] if SUB else SITE
+)  # wget wrote paths relative to this
 wget_log = os.path.join(a.reports, 'wget.log')
 if os.path.isfile(wget_log):
     for line in open(wget_log, encoding='utf-8', errors='replace'):
@@ -333,20 +418,42 @@ if os.path.isfile(wget_log):
             continue
         final, saved = lm.group(1), os.path.normpath(os.path.join(WORK, lm.group(2)))
         m = SELF.match(final)
-        if not m or '?' in final or not final.endswith('/') or not saved.endswith('.html'):
+        if (
+            not m
+            or '?' in final
+            or not final.endswith('/')
+            or not saved.endswith('.html')
+        ):
             continue
-        p = urllib.parse.unquote(urllib.parse.urlsplit(final[m.end():]).path).strip('/')
-        want = os.path.join(SITE, p, 'index.html') if p else os.path.join(SITE, 'index.html')
-        if saved == want or not os.path.isfile(saved) or os.path.exists(want)            or rel_to_site(saved).startswith('..'):
+        p = urllib.parse.unquote(urllib.parse.urlsplit(final[m.end() :]).path).strip(
+            '/'
+        )
+        want = (
+            os.path.join(SITE, p, 'index.html')
+            if p
+            else os.path.join(SITE, 'index.html')
+        )
+        if (
+            saved == want
+            or not os.path.isfile(saved)
+            or os.path.exists(want)
+            or rel_to_site(saved).startswith('..')
+        ):
             continue
         os.makedirs(os.path.dirname(want), exist_ok=True)
         os.rename(saved, want)
         moved[saved] = want
         old = rel_to_site(saved)
-        old = old[:-len('index.html')] if old.endswith('index.html') else old[:-len('.html')] + '/'
+        old = (
+            old[: -len('index.html')]
+            if old.endswith('index.html')
+            else old[: -len('.html')] + '/'
+        )
         if old.strip('/') != p:
             redirects.append((SUB + '/' + old, SUB + '/' + (p + '/' if p else '')))
-        fixes_log.append(f'{rel_to_site(saved)} -> {rel_to_site(want)} (moved to its real address)')
+        fixes_log.append(
+            f'{rel_to_site(saved)} -> {rel_to_site(want)} (moved to its real address)'
+        )
 
 
 def file_for(local, query):
@@ -355,7 +462,11 @@ def file_for(local, query):
         return moved[local]
     cands = []
     if query:
-        base = local.rstrip('/') + '/index.html' if local.endswith('/') or os.path.isdir(local) else local
+        base = (
+            local.rstrip('/') + '/index.html'
+            if local.endswith('/') or os.path.isdir(local)
+            else local
+        )
         cands += [base + '@' + query + '.html', base + '@' + query]
     if os.path.isdir(local):
         cands.append(os.path.join(local, 'index.html'))
@@ -376,8 +487,11 @@ def ci_dir(root, rel):
             cur = exact
             continue
         try:
-            hits = [f for f in os.listdir(cur) if f.lower() == part.lower()
-                    and os.path.isdir(os.path.join(cur, f))]
+            hits = [
+                f
+                for f in os.listdir(cur)
+                if f.lower() == part.lower() and os.path.isdir(os.path.join(cur, f))
+            ]
         except OSError:
             return None
         if len(hits) != 1:
@@ -414,18 +528,24 @@ def case_or_install(local):
     def match(folder):
         if not folder:
             return None
-        files = [f for f in os.listdir(folder) if os.path.isfile(os.path.join(folder, f))]
+        files = [
+            f for f in os.listdir(folder) if os.path.isfile(os.path.join(folder, f))
+        ]
         hits = [f for f in files if f.lower() == base.lower()]
-        if not hits and ext.lower() in IMG_EXT:   # photo.png for photo.jpg
-            hits = [f for f in files if os.path.splitext(f)[0].lower() == stem.lower()
-                    and os.path.splitext(f)[1].lower() in IMG_EXT]
+        if not hits and ext.lower() in IMG_EXT:  # photo.png for photo.jpg
+            hits = [
+                f
+                for f in files
+                if os.path.splitext(f)[0].lower() == stem.lower()
+                and os.path.splitext(f)[1].lower() in IMG_EXT
+            ]
         return hits[0] if len(hits) == 1 else None
 
-    ad = ci_dir(SITE, rel_d)                  # in the archive
+    ad = ci_dir(SITE, rel_d)  # in the archive
     hit = match(ad)
     if hit:
         return os.path.join(ad, hit)
-    sd = ci_dir(a.wp, rel_d)                  # in the install: copy it in
+    sd = ci_dir(a.wp, rel_d)  # in the install: copy it in
     hit = match(sd)
     # Never through a symbolic link: the file copy left those out on purpose
     # (lib/inventory.py --links-from), and a page linking to one changes nothing.
@@ -443,7 +563,7 @@ def case_or_install(local):
 
 def make_ref(target, refdir, frag):
     r = os.path.relpath(target, refdir).replace(os.sep, '/')
-    r = urllib.parse.quote(r, safe="/@=&+,;:~!$()*-._")
+    r = urllib.parse.quote(r, safe='/@=&+,;:~!$()*-._')
     return r + ('#' + frag if frag else '')
 
 
@@ -453,44 +573,58 @@ def fix_ref(raw, refdir, src, outdir=None):
     (which differs only for a page that was moved, see `moved`)."""
     outdir = outdir or refdir
     r = html.unescape(raw).strip()
-    if not r or r.startswith('#') or re.match(r'^(mailto|tel|javascript|data|about|sms):', r, re.I):
+    if (
+        not r
+        or r.startswith('#')
+        or re.match(r'^(mailto|tel|javascript|data|about|sms):', r, re.I)
+    ):
         return None
     # An e-mail address without mailto:, possibly already turned into a page
     # name by wget (../name@example.se.html) after the server redirected it.
     last = r.rsplit('/', 1)[-1]
-    addr = last if EMAIL.match(last) and not last.lower().endswith('.html') else \
-           last[:-5] if last.lower().endswith('.html') and EMAIL.match(last[:-5]) else None
-    if addr and (r == last or not os.path.exists(os.path.normpath(os.path.join(refdir, r)))):
+    addr = (
+        last
+        if EMAIL.match(last) and not last.lower().endswith('.html')
+        else last[:-5]
+        if last.lower().endswith('.html') and EMAIL.match(last[:-5])
+        else None
+    )
+    if addr and (
+        r == last or not os.path.exists(os.path.normpath(os.path.join(refdir, r)))
+    ):
         fixes_log.append(f'{src}: {raw} -> mailto:{addr} (e-mail without mailto:)')
         return 'mailto:' + addr
     m = SELF.match(r)
-    if m:                                   # absolute link into this archive
-        site_path, changed = r[m.end():].lstrip('/'), True
+    if m:  # absolute link into this archive
+        site_path, changed = r[m.end() :].lstrip('/'), True
         base_dir = SITE
     elif SCHEME.match(r) or r.startswith('//'):
-        return None                         # another site
+        return None  # another site
     elif r.startswith('/'):
         if not (r == SUB or r.startswith(SUB + '/') or r.startswith(SUB + '?')):
-            return None                     # another part of the domain (e.g. another year)
-        site_path, changed, base_dir = r[len(SUB):].lstrip('/'), True, SITE
+            return None  # another part of the domain (e.g. another year)
+        site_path, changed, base_dir = r[len(SUB) :].lstrip('/'), True, SITE
     else:
         site_path, changed, base_dir = r, raw != r or outdir != refdir, refdir
     parts = urllib.parse.urlsplit(site_path)
     path, query, frag = urllib.parse.unquote(parts.path), parts.query, parts.fragment
     q = dict(urllib.parse.parse_qsl(query))
     pid = q.get('p') or q.get('page_id')
-    if pid and pid in idmap:                 # short link -> the real page
+    if pid and pid in idmap:  # short link -> the real page
         target_url = idmap[pid]
         tm = SELF.match(target_url)
         if tm:
-            tparts = urllib.parse.urlsplit(target_url[tm.end():].lstrip('/'))
-            t = file_for(os.path.normpath(os.path.join(SITE, urllib.parse.unquote(tparts.path))), tparts.query)
+            tparts = urllib.parse.urlsplit(target_url[tm.end() :].lstrip('/'))
+            t = file_for(
+                os.path.normpath(os.path.join(SITE, urllib.parse.unquote(tparts.path))),
+                tparts.query,
+            )
             if t:
                 fixes_log.append(f'{src}: {raw} -> {rel_to_site(t)} (short link)')
                 return make_ref(t, outdir, frag)
     local = os.path.normpath(os.path.join(base_dir, path))
     if rel_to_site(local).startswith('..'):
-        return None                         # points above the archive
+        return None  # points above the archive
     t = file_for(local, query)
     if t:
         if changed or (not query and local in moved):
@@ -502,9 +636,20 @@ def fix_ref(raw, refdir, src, outdir=None):
         return 'http://' + r
     # A domain written without http:// that wget already glued onto the page URL:
     # .../people/jane-doe/www.example.com
-    dm = re.search(r'(?:^|/)((?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:' + BARE_TLDS + r'))(/.*)?$', path, re.I)
+    dm = re.search(
+        r'(?:^|/)((?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:'
+        + BARE_TLDS
+        + r'))(/.*)?$',
+        path,
+        re.I,
+    )
     if dm and not os.path.exists(local):
-        new = 'http://' + dm.group(1) + (dm.group(2) or '') + ('?' + query if query else '')
+        new = (
+            'http://'
+            + dm.group(1)
+            + (dm.group(2) or '')
+            + ('?' + query if query else '')
+        )
         fixes_log.append(f'{src}: {raw} -> {new} (link without http://)')
         return new
     # Query-variant copies (page@color=dark-green.html) are deleted on sites with
@@ -513,7 +658,9 @@ def fix_ref(raw, refdir, src, outdir=None):
     if '@' in base:
         t = file_for(os.path.join(os.path.dirname(local), base.split('@')[0]), '')
         if t:
-            fixes_log.append(f'{src}: {raw} -> {rel_to_site(t)} (query variant -> page)')
+            fixes_log.append(
+                f'{src}: {raw} -> {rel_to_site(t)} (query variant -> page)'
+            )
             return make_ref(t, outdir, frag)
     # wget writes video.php?x=1 as video.php@x=1 (--restrict-file-names=windows)
     if path.lower().endswith(CODE) or re.search(r'\.ph(p|tml|ar)(/|@|$)', path, re.I):
@@ -528,43 +675,69 @@ def fix_ref(raw, refdir, src, outdir=None):
             hits = [f for f in os.listdir(vd) if f.lower() == stem + '.mp4']
             if len(hits) == 1:
                 t = os.path.join(vd, hits[0])
-                fixes_log.append(f'{src}: {raw} -> {rel_to_site(t)} (Flash video converted to MP4)')
+                fixes_log.append(
+                    f'{src}: {raw} -> {rel_to_site(t)} (Flash video converted to MP4)'
+                )
                 return make_ref(t, outdir, frag)
     # Static files ignore the query (font.ttf?v=4.2.0), so those can come from the
     # install too; pages with a query cannot.
-    static = os.path.splitext(local)[1].lower() in IMG_EXT + FONT_EXT + (".css", ".js", ".svg")
+    static = os.path.splitext(local)[1].lower() in IMG_EXT + FONT_EXT + (
+        '.css',
+        '.js',
+        '.svg',
+    )
     t = case_or_install(local) if not query or static else None
     if t:
         tb, lb = os.path.basename(t), os.path.basename(local)
-        why = 'wrong extension' if os.path.splitext(tb)[1].lower() != os.path.splitext(lb)[1].lower() \
-              else 'letter case' if t.lower() == local.lower() and t != local else 'copied from install'
+        why = (
+            'wrong extension'
+            if os.path.splitext(tb)[1].lower() != os.path.splitext(lb)[1].lower()
+            else 'letter case'
+            if t.lower() == local.lower() and t != local
+            else 'copied from install'
+        )
         fixes_log.append(f'{src}: {raw} -> {rel_to_site(t)} ({why})')
         return make_ref(t, outdir, frag)
     # A relative link written as if every page sat at the site root
     # (src="wp-content/themes/x/images/a.png" in a sidebar): right on the front
     # page, broken on deeper ones such as a paged gallery. That was broken on the
     # live site too; point it where the front page found it.
-    if base_dir == refdir and refdir != SITE and path and not path.startswith(('.', '/')):
+    if (
+        base_dir == refdir
+        and refdir != SITE
+        and path
+        and not path.startswith(('.', '/'))
+    ):
         root = os.path.normpath(os.path.join(SITE, path))
-        t = file_for(root, query) or (case_or_install(root) if not query or static else None)
+        t = file_for(root, query) or (
+            case_or_install(root) if not query or static else None
+        )
         if t:
-            fixes_log.append(f'{src}: {raw} -> {rel_to_site(t)} (relative link meant from the site root)')
+            fixes_log.append(
+                f'{src}: {raw} -> {rel_to_site(t)} (relative link meant from the site root)'
+            )
             return make_ref(t, outdir, frag)
     # A page linked under an old address (/topic/ for a page now at /about/topic/),
     # which WordPress used to redirect by guessing from the slug: link it if exactly
     # one saved page has that slug.
-    slug = os.path.basename(local[:-len('/index.html')] if local.endswith('/index.html') else local)
+    slug = os.path.basename(
+        local[: -len('/index.html')] if local.endswith('/index.html') else local
+    )
     if not query and slug and '.' not in slug:
         hits = page_dirs().get(slug.lower(), [])
         if len(hits) == 1:
             t = os.path.join(hits[0], 'index.html')
-            fixes_log.append(f'{src}: {raw} -> {rel_to_site(t)} (page moved, same slug)')
+            fixes_log.append(
+                f'{src}: {raw} -> {rel_to_site(t)} (page moved, same slug)'
+            )
             return make_ref(t, outdir, frag)
     missing.add(rel_to_site(local) + ('?' + query if query else ''))
     return None
 
 
 _page_dirs = None
+
+
 def page_dirs():
     """slug -> folders holding a saved page with that slug (wp-* folders excluded)."""
     global _page_dirs
@@ -579,7 +752,7 @@ def page_dirs():
 
 ATTR = re.compile(r'(\b(?:href|src|poster)\s*=\s*)(["\'])(.*?)\2', re.I | re.S)
 CSSURL = re.compile(r'(url\(\s*)(["\']?)([^"\')]+?)\2(\s*\))', re.I)
-used = set()            # files pages (and stylesheets) actually load
+used = set()  # files pages (and stylesheets) actually load
 
 
 def note_use(ref, refdir):
@@ -593,24 +766,36 @@ moved_from = {v: k for k, v in moved.items()}
 
 def process(f):
     outdir, src = os.path.dirname(f), rel_to_site(f)
-    refdir = os.path.dirname(moved_from.get(f, f))   # where wget wrote its links for
+    refdir = os.path.dirname(moved_from.get(f, f))  # where wget wrote its links for
     text = open(f, encoding='utf-8', errors='surrogateescape').read()
     if f.lower().endswith('.html'):
+
         def sub_attr(mo):
             new = fix_ref(mo.group(3), refdir, src, outdir)
             note_use(new, outdir) if new is not None else note_use(mo.group(3), refdir)
             if new is None:
                 return mo.group(0)
-            return mo.group(1) + mo.group(2) + html.escape(new, quote=True) + mo.group(2)
+            return (
+                mo.group(1) + mo.group(2) + html.escape(new, quote=True) + mo.group(2)
+            )
+
         new_text = ATTR.sub(sub_attr, text)
     else:
+
         def sub_css(mo):
             new = fix_ref(mo.group(3), refdir, src, outdir)
             note_use(new, outdir) if new is not None else note_use(mo.group(3), refdir)
-            return mo.group(0) if new is None else mo.group(1) + mo.group(2) + new + mo.group(2) + mo.group(4)
+            return (
+                mo.group(0)
+                if new is None
+                else mo.group(1) + mo.group(2) + new + mo.group(2) + mo.group(4)
+            )
+
         # url() inside /* comments */ loads nothing, so leave comments alone
         parts = re.split(r'(/\*.*?\*/)', text, flags=re.S)
-        new_text = ''.join(p if p.startswith('/*') else CSSURL.sub(sub_css, p) for p in parts)
+        new_text = ''.join(
+            p if p.startswith('/*') else CSSURL.sub(sub_css, p) for p in parts
+        )
     if new_text != text:
         put(f, new_text)
 
@@ -623,7 +808,7 @@ flash_count = 0
 
 
 def decoded(v):
-    for _ in range(3):                       # some old links were URL-encoded twice
+    for _ in range(3):  # some old links were URL-encoded twice
         if '%' not in v:
             break
         v = urllib.parse.unquote(v)
@@ -658,10 +843,31 @@ def flash_link(mo):
     if not vid:
         return tag
     flash_count += 1
-    new = re.sub(r'\shref\s*=\s*(["\']).*?\1', ' href="' + html.escape(urllib.parse.quote(vid, safe=":/?=&%#@+,;~!$()*-._"), quote=True) + '"', tag, count=1, flags=re.S)
-    new = re.sub(r'\srel\s*=\s*(["\'])[^"\']*(?:shadowbox|lightbox|thickbox)[^"\']*\1', '', new, flags=re.I)
+    new = re.sub(
+        r'\shref\s*=\s*(["\']).*?\1',
+        ' href="'
+        + html.escape(urllib.parse.quote(vid, safe=':/?=&%#@+,;~!$()*-._'), quote=True)
+        + '"',
+        tag,
+        count=1,
+        flags=re.S,
+    )
+    new = re.sub(
+        r'\srel\s*=\s*(["\'])[^"\']*(?:shadowbox|lightbox|thickbox)[^"\']*\1',
+        '',
+        new,
+        flags=re.I,
+    )
     if re.search(r'\sclass\s*=', new, re.I):
-        new = re.sub(r'(\sclass\s*=\s*)(["\'])(.*?)\2', lambda c: c.group(1) + c.group(2) + c.group(3) + ' archive-video' + c.group(2), new, count=1, flags=re.I | re.S)
+        new = re.sub(
+            r'(\sclass\s*=\s*)(["\'])(.*?)\2',
+            lambda c: (
+                c.group(1) + c.group(2) + c.group(3) + ' archive-video' + c.group(2)
+            ),
+            new,
+            count=1,
+            flags=re.I | re.S,
+        )
     else:
         new = new[:-1] + ' class="archive-video">'
     return new
@@ -671,12 +877,21 @@ def swfobject_player(mo):
     """<script> new SWFObject(player.swf, id, w, h); s.addVariable("file", x.flv) </script> -> <video>"""
     global flash_count
     js = mo.group(1)
-    var = dict(re.findall(r'addVariable\(\s*["\'](\w+)["\']\s*,\s*["\']([^"\']*)["\']', js))
+    var = dict(
+        re.findall(r'addVariable\(\s*["\'](\w+)["\']\s*,\s*["\']([^"\']*)["\']', js)
+    )
     file = var.get('file')
     if not file or not urllib.parse.urlsplit(file).path.lower().endswith(VIDEO_EXT):
         return mo.group(0)
-    args = re.search(r'new\s+SWFObject\(\s*["\'][^"\']*["\']\s*,\s*["\'][^"\']*["\']\s*,\s*["\']?(\d+)["\']?\s*,\s*["\']?(\d+)', js)
-    w, h = (args.group(1), args.group(2)) if args else (var.get('width'), var.get('height'))
+    args = re.search(
+        r'new\s+SWFObject\(\s*["\'][^"\']*["\']\s*,\s*["\'][^"\']*["\']\s*,\s*["\']?(\d+)["\']?\s*,\s*["\']?(\d+)',
+        js,
+    )
+    w, h = (
+        (args.group(1), args.group(2))
+        if args
+        else (var.get('width'), var.get('height'))
+    )
     flash_count += 1
     out = '<video controls preload="none"'
     if w and h:
@@ -693,16 +908,30 @@ def youtube_object(mo):
     tag = mo.group(0)
     w = attr(tag, 'width') or '480'
     h = attr(tag, 'height') or '340'
-    return (f'<iframe width="{w}" height="{h}" src="https://www.youtube-nocookie.com/embed/{mo.group(1)}" '
-            'title="YouTube video" loading="lazy" allowfullscreen style="border:0;max-width:100%"></iframe>')
+    return (
+        f'<iframe width="{w}" height="{h}" src="https://www.youtube-nocookie.com/embed/{mo.group(1)}" '
+        'title="YouTube video" loading="lazy" allowfullscreen style="border:0;max-width:100%"></iframe>'
+    )
 
 
 A_TAG = re.compile(r'<a\b[^>]*>', re.I | re.S)
-SWF_SCRIPT = re.compile(r'<script\b[^>]*>((?:(?!</script>).)*?new\s+SWFObject\((?:(?!</script>).)*)</script>', re.I | re.S)
-YT_OBJECT = re.compile(r'<object\b(?:(?!</object>).)*?youtube(?:-nocookie)?\.com/v/([\w-]{11})(?:(?!</object>).)*</object>', re.I | re.S)
-FLASH_NAG = [   # "Get the latest Flash Player" placeholders around a replaced player
-    re.compile(r'<p\b[^>]*>(?:(?!</p>).)*macromedia\.com/go/getflashplayer(?:(?!</p>).)*</p>\s*', re.I | re.S),
-    re.compile(r'<noscript>(?:(?!</noscript>).)*Flash(?:(?!</noscript>).)*</noscript>\s*', re.I | re.S),
+SWF_SCRIPT = re.compile(
+    r'<script\b[^>]*>((?:(?!</script>).)*?new\s+SWFObject\((?:(?!</script>).)*)</script>',
+    re.I | re.S,
+)
+YT_OBJECT = re.compile(
+    r'<object\b(?:(?!</object>).)*?youtube(?:-nocookie)?\.com/v/([\w-]{11})(?:(?!</object>).)*</object>',
+    re.I | re.S,
+)
+FLASH_NAG = [  # "Get the latest Flash Player" placeholders around a replaced player
+    re.compile(
+        r'<p\b[^>]*>(?:(?!</p>).)*macromedia\.com/go/getflashplayer(?:(?!</p>).)*</p>\s*',
+        re.I | re.S,
+    ),
+    re.compile(
+        r'<noscript>(?:(?!</noscript>).)*Flash(?:(?!</noscript>).)*</noscript>\s*',
+        re.I | re.S,
+    ),
 ]
 for f in list(all_files(('.html',))):
     text = open(f, encoding='utf-8', errors='surrogateescape').read()
@@ -713,7 +942,9 @@ for f in list(all_files(('.html',))):
         for nag in FLASH_NAG:
             new = nag.sub('', new)
         put(f, new)
-        fixes_log.append(f'{rel_to_site(f)}: Flash video players replaced with native HTML')
+        fixes_log.append(
+            f'{rel_to_site(f)}: Flash video players replaced with native HTML'
+        )
 
 # lowsrc= (Netscape's low-resolution preview) is ignored by every current browser,
 # but crawlers follow it, often to images that never existed.
@@ -729,17 +960,25 @@ for f in list(all_files(('.html',))):
 # Otter Blocks) is resolved against the stylesheet that USES the variable, not the
 # page, so the mirror's relative links point into the plugin's folder (a missing
 # header photo). Make those root-relative: /2023/wp-content/...
-CSSVAR_URL = re.compile(r'(--[\w-]+\s*:\s*url\(\s*)(["\']?)(?![a-z][\w+.-]*:|/|#)([^)"\']+)\2(\s*\))', re.I)
+CSSVAR_URL = re.compile(
+    r'(--[\w-]+\s*:\s*url\(\s*)(["\']?)(?![a-z][\w+.-]*:|/|#)([^)"\']+)\2(\s*\))', re.I
+)
+
+
 def cssvar_url(m, folder):
     path = posixpath.normpath(posixpath.join(SUB + '/' + folder, m.group(3)))
     return m.group(1) + m.group(2) + path + m.group(2) + m.group(4)
+
+
 for f in list(all_files(('.html', '.css'))):
     text = open(f, encoding='utf-8', errors='surrogateescape').read()
     folder = posixpath.dirname(rel_to_site(f))
     new = CSSVAR_URL.sub(lambda m: cssvar_url(m, folder), text)
     if new != text:
         put(f, new)
-        fixes_log.append(f'{rel_to_site(f)}: CSS-variable image addresses made root-relative')
+        fixes_log.append(
+            f'{rel_to_site(f)}: CSS-variable image addresses made root-relative'
+        )
 
 # Video links (from the step above or restored shortcodes) play in a pop-up.
 VIDEO_JS = """// Static archive: plays video links in a pop-up, as the old Flash player did.
@@ -768,8 +1007,11 @@ VIDEO_JS = """// Static archive: plays video links in a pop-up, as the old Flash
   });
 })();
 """
-video_pages = [f for f in all_files(('.html',))
-               if 'archive-video' in open(f, encoding='utf-8', errors='surrogateescape').read()]
+video_pages = [
+    f
+    for f in all_files(('.html',))
+    if 'archive-video' in open(f, encoding='utf-8', errors='surrogateescape').read()
+]
 if video_pages:
     js_path = os.path.join(SITE, 'archive-video.js')
     put(js_path, VIDEO_JS)
@@ -778,7 +1020,9 @@ if video_pages:
         if 'archive-video.js' in text or '</head>' not in text:
             continue
         ref = os.path.relpath(js_path, os.path.dirname(f)).replace(os.sep, '/')
-        text = text.replace('</head>', f'<script src="{ref}" defer></script>\n</head>', 1)
+        text = text.replace(
+            '</head>', f'<script src="{ref}" defer></script>\n</head>', 1
+        )
         put(f, text)
 
 
@@ -788,7 +1032,11 @@ for f in list(all_files(('.html',))):
 # Unused leftovers such as an old theme backup are not checked.
 done_css = set()
 while True:
-    todo = [c for c in used if c.lower().endswith('.css') and c not in done_css and os.path.isfile(c)]
+    todo = [
+        c
+        for c in used
+        if c.lower().endswith('.css') and c not in done_css and os.path.isfile(c)
+    ]
     if not todo:
         break
     for c in todo:
@@ -810,15 +1058,15 @@ def orientation_at(d):
     """(offset of the Orientation value, value, byte order) in JPEG bytes d, or None."""
     i = 2
     while i + 4 <= len(d) and d[i] == 0xFF:
-        marker, size = d[i + 1], int.from_bytes(d[i + 2:i + 4], 'big')
-        if marker == 0xDA:                        # image data: no more headers
+        marker, size = d[i + 1], int.from_bytes(d[i + 2 : i + 4], 'big')
+        if marker == 0xDA:  # image data: no more headers
             return None
-        if marker == 0xE1 and d[i + 4:i + 10] == b'Exif\0\0':
-            t = i + 10                            # TIFF header
-            order = {b'II': 'little', b'MM': 'big'}.get(d[t:t + 2])
+        if marker == 0xE1 and d[i + 4 : i + 10] == b'Exif\0\0':
+            t = i + 10  # TIFF header
+            order = {b'II': 'little', b'MM': 'big'}.get(d[t : t + 2])
             if not order:
                 return None
-            num = lambda o, n: int.from_bytes(d[o:o + n], order)
+            num = lambda o, n: int.from_bytes(d[o : o + n], order)
             ifd = t + num(t + 4, 4)
             for k in range(num(ifd, 2) if ifd + 2 <= len(d) else 0):
                 e = ifd + 2 + 12 * k
@@ -840,20 +1088,29 @@ for f in sorted(all_files(('.jpg', '.jpeg'))):
     if not found or found[1] in (0, 1):
         continue
     at, value, order = found
-    put(f, d[:at] + (1).to_bytes(2, order) + d[at + 2:])
-    rotation_log.append(f'{rel_to_site(f)}: rotation flag {value} cleared (uploaded {m.group(1)}, '
-                        f'when browsers did not obey it)')
+    put(f, d[:at] + (1).to_bytes(2, order) + d[at + 2 :])
+    rotation_log.append(
+        f'{rel_to_site(f)}: rotation flag {value} cleared (uploaded {m.group(1)}, '
+        f'when browsers did not obey it)'
+    )
 
 os.makedirs(a.reports, exist_ok=True)
+
+
 def write(name, lines):
     with open(os.path.join(a.reports, name), 'w', encoding='utf-8') as fh:
         fh.write(''.join(l + '\n' for l in lines))
+
+
 write('missing.txt', sorted(missing))
 write('php-links.txt', sorted(php))
 write('fixes.txt', fixes_log)
 write('redirects.tsv', [f + chr(9) + t for f, t in redirects])
-site_lines = [f'{r["total"]:4d}x  line {r["line"]}: {r["why"]}' + ('' if r['total'] else '   <-- NO MATCH')
-              for r in rules]
+site_lines = [
+    f'{r["total"]:4d}x  line {r["line"]}: {r["why"]}'
+    + ('' if r['total'] else '   <-- NO MATCH')
+    for r in rules
+]
 site_unused = sum(1 for r in rules if not r['total'])
 write('sitefixes.txt', site_lines)
 write('rotation.txt', rotation_log)

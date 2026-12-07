@@ -51,29 +51,44 @@ what still needs a decision), REPORTS/inventory-pending.txt and
 REPORTS/inventory-excluded.txt (one path per line, for report.json and the
 regression comparison), and prints INV_*=N lines for the calling script.
 """
+
 import argparse, fnmatch, html, os, re, shutil, urllib.parse
 
 SENSITIVE_NAME = re.compile(
-    r'(^\.env(\..*)?$'                                  # .env, .env.production
+    r'(^\.env(\..*)?$'  # .env, .env.production
     r'|\.(sql|sqlite3?|db|mdb|accdb|dump|bak)(\.(gz|bz2|xz|zip|7z))?$'
     r'|\.(pem|p12|pfx|jks|keystore|ppk|kdbx|ovpn|gpg|asc)$'
     r'|^id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$'
-    r'|^\.?htpasswd$|^wp-config|^credentials?\b|^secrets?\.(json|ya?ml|txt|ini)$)', re.I)
+    r'|^\.?htpasswd$|^wp-config|^credentials?\b|^secrets?\.(json|ya?ml|txt|ini)$)',
+    re.I,
+)
 REVIEW_EXT = re.compile(
     r'\.(zip|rar|7z|tar|gz|tgz|bz2|xz|doc|docx|docm|xls|xlsx|xlsm|ppt|pptx|pps|ppsx'
-    r'|odt|ods|odp|csv|rtf|key|numbers|pages|eml|msg|pst|vcf)$', re.I)
-REVIEW_WORD = re.compile(r'backup|dump|export|private|secret|passw|confidential|intern(al)?\b', re.I)
+    r'|odt|ods|odp|csv|rtf|key|numbers|pages|eml|msg|pst|vcf)$',
+    re.I,
+)
+REVIEW_WORD = re.compile(
+    r'backup|dump|export|private|secret|passw|confidential|intern(al)?\b', re.I
+)
 TEXT = ('.html', '.htm', '.css')
 # Pages, styles, scripts and media: a word in their name says nothing.
-PLAIN = re.compile(r'\.(html?|css|js|jpe?g|png|gif|webp|svg|ico|bmp|tiff?|mp4|m4v|webm|mov|ogv|mp3|m4a|ogg|wav'
-                   r'|woff2?|ttf|otf|eot)$|\.html@', re.I)
-REF = re.compile(r'''(?:\b(?:href|src|data-src|data-full|poster|data|content|action)\s*=\s*(["'])(.*?)\1'''
-                 r'''|\bsrcset\s*=\s*(["'])(.*?)\3|url\(\s*(["']?)([^)"']*)\5\s*\))''', re.I | re.S)
+PLAIN = re.compile(
+    r'\.(html?|css|js|jpe?g|png|gif|webp|svg|ico|bmp|tiff?|mp4|m4v|webm|mov|ogv|mp3|m4a|ogg|wav'
+    r'|woff2?|ttf|otf|eot)$|\.html@',
+    re.I,
+)
+REF = re.compile(
+    r"""(?:\b(?:href|src|data-src|data-full|poster|data|content|action)\s*=\s*(["'])(.*?)\1"""
+    r"""|\bsrcset\s*=\s*(["'])(.*?)\3|url\(\s*(["']?)([^)"']*)\5\s*\))""",
+    re.I | re.S,
+)
 
 
 # Known harmless despite the name: NextGEN Gallery keeps each photo's original
 # as photo.jpg_backup, and sitemap plugins gzip their sitemaps.
-HARMLESS = re.compile(r'\.(jpe?g|png|gif|webp|bmp)_backup$|^sitemap[^/]*\.xml\.gz$', re.I)
+HARMLESS = re.compile(
+    r'\.(jpe?g|png|gif|webp|bmp)_backup$|^sitemap[^/]*\.xml\.gz$', re.I
+)
 
 
 def classify(rel):
@@ -103,13 +118,22 @@ def parse_rules(path):
         cur.setdefault('line', n)
         m = re.match(r'^(allow|remove):\s?(.*)$', line)
         if m:
-            rules.append({'kind': m.group(1), 'glob': m.group(2).strip().strip('/'), 'line': cur['line']})
+            rules.append(
+                {
+                    'kind': m.group(1),
+                    'glob': m.group(2).strip().strip('/'),
+                    'line': cur['line'],
+                }
+            )
     return rules
 
 
 def matches(rel, pat):
-    return fnmatch.fnmatch(rel, pat) or fnmatch.fnmatch(rel, pat.replace('**/', '')) or \
-        rel.startswith(pat + '/')
+    return (
+        fnmatch.fnmatch(rel, pat)
+        or fnmatch.fnmatch(rel, pat.replace('**/', ''))
+        or rel.startswith(pat + '/')
+    )
 
 
 def files(site):
@@ -133,7 +157,9 @@ def referenced(site, all_files):
         for m in REF.finditer(text):
             vals = [m.group(2) or m.group(6) or '']
             if m.group(4):
-                vals = [v.strip().split()[0] for v in m.group(4).split(',') if v.strip()]
+                vals = [
+                    v.strip().split()[0] for v in m.group(4).split(',') if v.strip()
+                ]
             for v in vals:
                 v = html.unescape(v).split('#')[0].split('?')[0].strip()
                 if not v or re.match(r'[a-z][\w+.-]*:', v, re.I) or v.startswith('//'):
@@ -148,7 +174,10 @@ def referenced(site, all_files):
                     c = c.lstrip('./')
                     if c in present:
                         found.add(c)
-                    elif c + 'index.html' in present or c.rstrip('/') + '/index.html' in present:
+                    elif (
+                        c + 'index.html' in present
+                        or c.rstrip('/') + '/index.html' in present
+                    ):
                         found.add(c.rstrip('/') + '/index.html')
     return found
 
@@ -158,8 +187,12 @@ def resolve_links(site, wp, reports, hardlink=False):
     leave it out (see the module's docstring). Returns (copied, left out)."""
     wp_real = os.path.realpath(wp)
     links = []
-    for d, dirs, names in os.walk(site):                 # never into linked folders
-        links += [os.path.join(d, n) for n in dirs + names if os.path.islink(os.path.join(d, n))]
+    for d, dirs, names in os.walk(site):  # never into linked folders
+        links += [
+            os.path.join(d, n)
+            for n in dirs + names
+            if os.path.islink(os.path.join(d, n))
+        ]
     copied, left = [], []
     for p in sorted(links):
         rel = os.path.relpath(p, site).replace(os.sep, '/')
@@ -173,7 +206,9 @@ def resolve_links(site, wp, reports, hardlink=False):
         elif not os.path.isfile(copy_of) or os.path.islink(copy_of):
             why = f'points at {trel}, which the archive leaves out'
         elif classify(trel)[0] != 'ordinary':
-            why = f'points at {trel}, which is {classify(trel)[0]} ({classify(trel)[1]})'
+            why = (
+                f'points at {trel}, which is {classify(trel)[0]} ({classify(trel)[1]})'
+            )
         else:
             why = None
         os.unlink(p)
@@ -206,13 +241,22 @@ def main():
     ap.add_argument('--site', required=True)
     ap.add_argument('--reports', required=True)
     ap.add_argument('--fixes')
-    ap.add_argument('--report-only', action='store_true', help='remove nothing (for existing archives)')
-    ap.add_argument('--links-from', metavar='INSTALL',
-                    help='only replace or leave out the symbolic links the file copy kept')
+    ap.add_argument(
+        '--report-only',
+        action='store_true',
+        help='remove nothing (for existing archives)',
+    )
+    ap.add_argument(
+        '--links-from',
+        metavar='INSTALL',
+        help='only replace or leave out the symbolic links the file copy kept',
+    )
     a = ap.parse_args()
     site = os.path.abspath(a.site)
     if a.links_from:
-        copied, left = resolve_links(site, a.links_from, a.reports, os.environ.get('COPY_MODE') == 'hardlink')
+        copied, left = resolve_links(
+            site, a.links_from, a.reports, os.environ.get('COPY_MODE') == 'hardlink'
+        )
         print(f'INV_LINKS_COPIED={len(copied)}')
         print(f'INV_LINKS_LEFT_OUT={len(left)}')
         return
@@ -233,23 +277,46 @@ def main():
             os.remove(os.path.join(site, rel))
     pending = [r for r in rows['review'] if not r[2]]
     allowed = [r for r in rows['review'] + rows['sensitive'] if r[2]]
-    unref = [r for r in rows['ordinary'] if not r[3] and not r[0].lower().endswith(('.html', '.htm'))
-             and '.html@' not in r[0]]
+    unref = [
+        r
+        for r in rows['ordinary']
+        if not r[3]
+        and not r[0].lower().endswith(('.html', '.htm'))
+        and '.html@' not in r[0]
+    ]
 
     os.makedirs(a.reports, exist_ok=True)
-    with open(os.path.join(a.reports, 'inventory-pending.txt'), 'w', encoding='utf-8') as fh:
+    with open(
+        os.path.join(a.reports, 'inventory-pending.txt'), 'w', encoding='utf-8'
+    ) as fh:
         fh.writelines(f'{rel}\n' for rel, *_ in pending)
-    with open(os.path.join(a.reports, 'inventory-excluded.txt'), 'w', encoding='utf-8') as fh:
+    with open(
+        os.path.join(a.reports, 'inventory-excluded.txt'), 'w', encoding='utf-8'
+    ) as fh:
         fh.writelines(f'{rel}\n' for rel, *_ in excluded)
     w = []
-    w.append(f'files: {len(all_files)}, linked from no page or stylesheet: {len(unref)}')
-    w.append(f'sensitive, {"would be " if a.report_only else ""}left out: {len(excluded)}')
-    w += [f'  {rel}   ({why}{", linked from a page" if ref else ""})' for rel, why, _, ref in excluded]
-    w.append(f'need review: {len(rows["review"])} ({len(rows["review"]) - len(pending)} allowed by the fix list, '
-             f'{len(pending)} awaiting a decision)')
-    w += [f'  ALLOWED  {rel}   (fix list line {rule["line"]})' for rel, _, rule, _ in allowed]
-    w += [f'  PENDING  {rel}   ({why}{", linked from a page" if ref else ", linked from no page"})'
-          for rel, why, _, ref in pending]
+    w.append(
+        f'files: {len(all_files)}, linked from no page or stylesheet: {len(unref)}'
+    )
+    w.append(
+        f'sensitive, {"would be " if a.report_only else ""}left out: {len(excluded)}'
+    )
+    w += [
+        f'  {rel}   ({why}{", linked from a page" if ref else ""})'
+        for rel, why, _, ref in excluded
+    ]
+    w.append(
+        f'need review: {len(rows["review"])} ({len(rows["review"]) - len(pending)} allowed by the fix list, '
+        f'{len(pending)} awaiting a decision)'
+    )
+    w += [
+        f'  ALLOWED  {rel}   (fix list line {rule["line"]})'
+        for rel, _, rule, _ in allowed
+    ]
+    w += [
+        f'  PENDING  {rel}   ({why}{", linked from a page" if ref else ", linked from no page"})'
+        for rel, why, _, ref in pending
+    ]
     if pending:
         w.append('')
         w.append('Suggested fix-list entries (one decision each; fill in why:):')
@@ -258,11 +325,17 @@ def main():
             w.append(f'why: TODO ({why})')
             w.append(f'allow: {rel}' if ref else f'remove: {rel}')
     lp = os.path.join(a.reports, 'links.txt')
-    links = [l.rstrip('\n').split('\t', 1) for l in open(lp, encoding='utf-8')] if os.path.isfile(lp) else []
+    links = (
+        [l.rstrip('\n').split('\t', 1) for l in open(lp, encoding='utf-8')]
+        if os.path.isfile(lp)
+        else []
+    )
     links_left = [x for x in links if len(x) == 2 and x[1].startswith('left out')]
     if links:
         w.append('')
-        w.append(f'symbolic links in the install: {len(links)}, {len(links_left)} left out')
+        w.append(
+            f'symbolic links in the install: {len(links)}, {len(links_left)} left out'
+        )
         w += [f'  {rel}   ({what})' for rel, what in links]
     w.append('')
     w.append(f'linked from no page or stylesheet ({len(unref)}):')

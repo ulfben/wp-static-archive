@@ -48,9 +48,10 @@ page without the login, or has no root of its own to change.
 The file is written to .archive/routes.json in the archive. No timestamps:
 an unchanged site gives the same file on every build.
 """
+
 import argparse, datetime, json, os, re, sys
 
-ODD = re.compile(r'[\s;{}"]')     # would break out of an nginx directive
+ODD = re.compile(r'[\s;{}"]')  # would break out of an nginx directive
 
 
 def read_tsv(path, fields):
@@ -60,7 +61,7 @@ def read_tsv(path, fields):
     for line in open(path, encoding='utf-8', errors='surrogateescape'):
         cols = line.rstrip('\n').split('\t')
         if not cols[0]:
-            continue                      # blank line from wp db query
+            continue  # blank line from wp db query
         rows.append((cols + [''] * fields)[:fields])
     return rows
 
@@ -69,12 +70,19 @@ def write(a):
     redirects = []
     for frm, to, code in read_tsv(a.redirection, 3):
         if not frm.startswith(a.path) or ODD.search(frm) or ODD.search(to):
-            print(f"warning: skipped redirect '{frm}' -> '{to}' (outside {a.path} or odd characters)",
-                  file=sys.stderr)
+            print(
+                f"warning: skipped redirect '{frm}' -> '{to}' (outside {a.path} or odd characters)",
+                file=sys.stderr,
+            )
             continue
-        redirects.append({'from': frm, 'to': to,
-                          'code': int(code) if re.fullmatch(r'30[1278]', code) else 301,
-                          'source': 'redirection'})
+        redirects.append(
+            {
+                'from': frm,
+                'to': to,
+                'code': int(code) if re.fullmatch(r'30[1278]', code) else 301,
+                'source': 'redirection',
+            }
+        )
     for frm, to in read_tsv(a.moved, 2):
         if ODD.search(frm) or ODD.search(to):
             continue
@@ -102,30 +110,47 @@ def rules(r, htpasswd):
     path = r['path']
     query = ''
     if r['plain_permalinks']:
-        query = (f'\n    # Plain permalinks: /path/?page_id=5 was saved as index.html@page_id=5.html'
-                 f'\n    location = {path} {{'
-                 f'\n        try_files {path}index.html@$args.html {path}index.html =404;'
-                 f'\n    }}')
-    redirection = ''.join(f'\n    location = {x["from"]} {{ return {x["code"]} {x["to"]}; }}'
-                          for x in r['redirects'] if x['source'] == 'redirection')
+        query = (
+            f'\n    # Plain permalinks: /path/?page_id=5 was saved as index.html@page_id=5.html'
+            f'\n    location = {path} {{'
+            f'\n        try_files {path}index.html@$args.html {path}index.html =404;'
+            f'\n    }}'
+        )
+    redirection = ''.join(
+        f'\n    location = {x["from"]} {{ return {x["code"]} {x["to"]}; }}'
+        for x in r['redirects']
+        if x['source'] == 'redirection'
+    )
     if redirection:
-        redirection = '\n    # Redirects carried over from the Redirection plugin' + redirection
+        redirection = (
+            '\n    # Redirects carried over from the Redirection plugin' + redirection
+        )
     extra = []
     if r['query_loop_pagination']:
-        extra.append('    # Query Loop pagination: /news/?query-15-page=2 was saved as '
-                     'news/index.html@query-15-page=2.html\n'
-                     '    if ($args ~ "^query-[0-9]+-page=[0-9]+$") '
-                     '{ rewrite ^(.*/)$ $1index.html@$args.html last; }')
-    extra += [f'    location = {x["from"]} {{ return 301 {x["to"]}; }}    # WordPress redirected this old address'
-              for x in r['redirects'] if x['source'] == 'moved']
+        extra.append(
+            '    # Query Loop pagination: /news/?query-15-page=2 was saved as '
+            'news/index.html@query-15-page=2.html\n'
+            '    if ($args ~ "^query-[0-9]+-page=[0-9]+$") '
+            '{ rewrite ^(.*/)$ $1index.html@$args.html last; }'
+        )
+    extra += [
+        f'    location = {x["from"]} {{ return 301 {x["to"]}; }}    # WordPress redirected this old address'
+        for x in r['redirects']
+        if x['source'] == 'moved'
+    ]
     if r['flash_to_mp4']:
-        extra.append('    location ~* \\.(flv|f4v)$ {                # Flash video became .mp4\n'
-                     '        if (!-f $request_filename) { rewrite ^(.*)\\.[^./]+$ $1.mp4 permanent; }\n'
-                     '    }')
-    extra += [f'    location ^~ {p} {{                       # behind the archive login\n'
-              f'        auth_basic "Archive";\n'
-              f'        auth_basic_user_file {htpasswd};\n'
-              f'    }}' for p in r['protected']]
+        extra.append(
+            '    location ~* \\.(flv|f4v)$ {                # Flash video became .mp4\n'
+            '        if (!-f $request_filename) { rewrite ^(.*)\\.[^./]+$ $1.mp4 permanent; }\n'
+            '    }'
+        )
+    extra += [
+        f'    location ^~ {p} {{                       # behind the archive login\n'
+        f'        auth_basic "Archive";\n'
+        f'        auth_basic_user_file {htpasswd};\n'
+        f'    }}'
+        for p in r['protected']
+    ]
     return query, redirection, extra
 
 
@@ -135,7 +160,9 @@ def out(text):
 
 
 def nginx(a):
-    query, redirection, extra = rules(json.load(open(a.routes, encoding='utf-8')), a.htpasswd)
+    query, redirection, extra = rules(
+        json.load(open(a.routes, encoding='utf-8')), a.htpasswd
+    )
     out(''.join(piece + '\0' for piece in [query, redirection] + extra))
 
 
@@ -143,7 +170,8 @@ def new_block(r, root, htpasswd, wp):
     path = r['path']
     query, redirection, extra = rules(r, htpasswd)
     extra = ''.join('\n' + e for e in extra)
-    return with_root(f'''# BEGIN static-archive {path}
+    return with_root(
+        f"""# BEGIN static-archive {path}
 # Static archive made by wp-static-archive on {datetime.date.today():%Y-%m-%d} from {wp}.
 # Lines between BEGIN and END survive rebuilds, so hand edits here are kept.
 location ^~ {path} {{
@@ -162,7 +190,9 @@ location ^~ {path} {{
     # }}
 }}
 # END static-archive {path}
-''', root)
+""",
+        root,
+    )
 
 
 def uncommented(text):
@@ -203,8 +233,10 @@ GENERATION = '.wp-static-archive-generation'
 
 def generation_line(path, root):
     gen = os.path.basename(root.rstrip('/\\'))
-    return (f'    location = {path}{GENERATION} {{ default_type text/plain; return 200 "{gen}"; }}'
-            f'    # the build this block serves')
+    return (
+        f'    location = {path}{GENERATION} {{ default_type text/plain; return 200 "{gen}"; }}'
+        f'    # the build this block serves'
+    )
 
 
 def depths(lines):
@@ -223,19 +255,36 @@ def with_root(block, root):
     lines = block.split('\n')
     codes = [code(l) for l in lines]
     before = depths(codes)
-    top = next((m for i, c in enumerate(codes) if before[i] == 0 for m in [LOCATION.match(c)] if m), None)
+    top = next(
+        (
+            m
+            for i, c in enumerate(codes)
+            if before[i] == 0
+            for m in [LOCATION.match(c)]
+            if m
+        ),
+        None,
+    )
     if not top:
         raise KeptBlock('it has no location of its own')
-    keep = [i for i, c in enumerate(codes) if not (before[i] == 1 and GENERATION in c and LOCATION.match(c))]
+    keep = [
+        i
+        for i, c in enumerate(codes)
+        if not (before[i] == 1 and GENERATION in c and LOCATION.match(c))
+    ]
     lines = [lines[i] for i in keep]
     codes = [codes[i] for i in keep]
     before = depths(codes)
     for i, c in enumerate(codes):
         m = re.match(r'(\s*root\s+)[^;]+;', c)
         if m and before[i] == 1:
-            lines[i] = m.group(1) + root + ';' + lines[i][m.end():]
+            lines[i] = m.group(1) + root + ';' + lines[i][m.end() :]
             at = i + 1
-            while at < len(lines) and before[at] == 1 and re.match(r'\s*(index|try_files)\s', codes[at]):
+            while (
+                at < len(lines)
+                and before[at] == 1
+                and re.match(r'\s*(index|try_files)\s', codes[at])
+            ):
                 at += 1
             lines.insert(at, generation_line(top.group(2), root))
             return '\n'.join(lines)
@@ -265,7 +314,7 @@ def locations(block):
             if depth == 0:
                 break
             j += 1
-        body = text[start + 1:j]
+        body = text[start + 1 : j]
         own = body
         while True:
             flat = re.sub(r'\{[^{}]*\}', ';', own)
@@ -274,8 +323,17 @@ def locations(block):
             own = flat
         while open_ and found[open_[-1]]['end'] < start:
             open_.pop()
-        found.append({'line': c.strip(), 'mod': m.group(1), 'path': m.group(2), 'own': own,
-                      'body': body, 'end': j, 'parent': open_[-1] if open_ else None})
+        found.append(
+            {
+                'line': c.strip(),
+                'mod': m.group(1),
+                'path': m.group(2),
+                'own': own,
+                'body': body,
+                'end': j,
+                'parent': open_[-1] if open_ else None,
+            }
+        )
         open_.append(len(found) - 1)
     return found
 
@@ -307,17 +365,24 @@ def exposed(block, protected):
     why = []
     top = locs[0]
     if top['mod'] != '^~':
-        why.append(f"{top['line']} (needs ^~, or the site's other locations can take its requests)")
+        why.append(
+            f"{top['line']} (needs ^~, or the site's other locations can take its requests)"
+        )
 
     def auth(k):
         # nginx reads off, "off" and 'off' alike
-        values = [v.strip().strip('"\'') for v in re.findall(r'\bauth_basic\s+([^;]+);', locs[k]['own'])]
+        values = [
+            v.strip().strip('"\'')
+            for v in re.findall(r'\bauth_basic\s+([^;]+);', locs[k]['own'])
+        ]
         if values:
             return values[-1] != 'off'
         return locs[k]['parent'] is not None and auth(locs[k]['parent'])
 
     def guarded(k):
-        return auth(k) or re.search(r'(^|[;\s])(return\s|deny\s+all\s*;)', locs[k]['own'])
+        return auth(k) or re.search(
+            r'(^|[;\s])(return\s|deny\s+all\s*;)', locs[k]['own']
+        )
 
     def overlaps(path):
         return any(path.startswith(p) or p.startswith(path) for p in protected)
@@ -325,29 +390,38 @@ def exposed(block, protected):
     whole = auth(0)
     for k, l in enumerate(locs[1:], 1):
         if l['mod'] in ('~', '~*'):
-            if re.search(r'''\bauth_basic\s+(off|"off"|'off')\s*;''', l['own']):
-                why.append(f"{l['line']} (turns the login off)")
+            if re.search(r"""\bauth_basic\s+(off|"off"|'off')\s*;""", l['own']):
+                why.append(f'{l["line"]} (turns the login off)')
             continue
         if not overlaps(l['path']):
             continue
         if not guarded(k):
-            why.append(f"{l['line']} (no login of its own or to inherit, and no unconditional return or deny all)")
+            why.append(
+                f'{l["line"]} (no login of its own or to inherit, and no unconditional return or deny all)'
+            )
         elif l['mod'] is None and not whole:
-            why.append(f"{l['line']} (needs ^~, or a regular-expression location can take its requests)")
+            why.append(
+                f'{l["line"]} (needs ^~, or a regular-expression location can take its requests)'
+            )
     if not whole:
         for p in protected:
-            if not any(l['parent'] == 0 and l['mod'] == '^~' and p.startswith(l['path']) and guarded(k)
-                       for k, l in enumerate(locs)):
+            if not any(
+                l['parent'] == 0
+                and l['mod'] == '^~'
+                and p.startswith(l['path'])
+                and guarded(k)
+                for k, l in enumerate(locs)
+            ):
                 why.append(f'no ^~ location with the login for {p}')
     text = '\n'.join(code(l) for l in block.split('\n'))
     if re.search(r'\bsatisfy\s+any\s*;', text):
         why.append('satisfy any (an allow rule would skip the login)')
     for k, l in enumerate(locs[1:], 1):
         if re.search(r'(^|[;\s])(root|alias)\s', l['own']):
-            why.append(f"{l['line']} (serves from a folder of its own)")
+            why.append(f'{l["line"]} (serves from a folder of its own)')
         for t in re.findall(r'\btry_files\s+([^;]+);', l['own']):
             if any(p.rstrip('/') in arg for arg in t.split()[:-1] for p in protected):
-                why.append(f"{l['line']} (its try_files serves a protected path)")
+                why.append(f'{l["line"]} (its try_files serves a protected path)')
     if re.search(r'\brewrite\s[^;]*\sbreak\s*;', text):
         why.append('rewrite ... break (serves another path from the same location)')
     return why
@@ -373,9 +447,12 @@ def merged_block(r, kept, htpasswd, root):
     merged = '\n'.join(lines[:i]) + '\n' + add + '\n'.join(lines[i:])
     why = exposed(merged, r['protected'])
     if why:
-        raise KeptBlock("it could serve a password-protected page without the archive's login: "
-                        + '; '.join(why) + '. Change the block by hand (the login on that location, '
-                        'or remove it), then publish again')
+        raise KeptBlock(
+            "it could serve a password-protected page without the archive's login: "
+            + '; '.join(why)
+            + '. Change the block by hand (the login on that location, '
+            'or remove it), then publish again'
+        )
     return merged
 
 
@@ -388,8 +465,10 @@ def load(archive):
     except (OSError, ValueError) as e:
         sys.exit(f'no nginx block: {arch}/routes.json cannot be read ({e})')
     if not isinstance(r, dict) or r.get('schema_version') != 1:
-        sys.exit(f"no nginx block: {arch}/routes.json has schema_version "
-                 f"{r.get('schema_version') if isinstance(r, dict) else None!r}; this version reads 1")
+        sys.exit(
+            f'no nginx block: {arch}/routes.json has schema_version '
+            f'{r.get("schema_version") if isinstance(r, dict) else None!r}; this version reads 1'
+        )
     return r
 
 
@@ -402,15 +481,24 @@ def block(a):
         try:
             out(merged_block(r, kept, a.htpasswd, a.root))
         except KeptBlock as e:
-            print(f"the nginx block for {r['path']} can't be kept as it is: {e}", file=sys.stderr)
+            print(
+                f"the nginx block for {r['path']} can't be kept as it is: {e}",
+                file=sys.stderr,
+            )
             sys.exit(3)
         return
     wp = a.wp
     if not wp:
         try:
-            wp = json.load(open(os.path.join(a.archive, '.archive', 'report.json'), encoding='utf-8'))['install']
+            wp = json.load(
+                open(
+                    os.path.join(a.archive, '.archive', 'report.json'), encoding='utf-8'
+                )
+            )['install']
         except (OSError, ValueError, KeyError, TypeError) as e:
-            sys.exit(f'no nginx block: {a.archive}/.archive/report.json does not name the install ({e})')
+            sys.exit(
+                f'no nginx block: {a.archive}/.archive/report.json does not name the install ({e})'
+            )
     out(new_block(r, a.root, a.htpasswd, wp))
 
 
@@ -430,12 +518,25 @@ def main(argv=None):
     n.add_argument('--routes', required=True)
     n.add_argument('--htpasswd', required=True)
     b = sub.add_parser('block')
-    b.add_argument('--archive', required=True, help='the archive folder (the one holding .archive/)')
-    b.add_argument('--root', required=True, help="the block's root: the folder the URL path is in")
+    b.add_argument(
+        '--archive',
+        required=True,
+        help='the archive folder (the one holding .archive/)',
+    )
+    b.add_argument(
+        '--root', required=True, help="the block's root: the folder the URL path is in"
+    )
     b.add_argument('--htpasswd', required=True)
-    b.add_argument('--from', dest='wp', help='the install, for the comment (default: from report.json)')
-    b.add_argument('--kept', metavar='BLOCKFILE',
-                   help='the block nginx has now: kept, with the root and missing rules put in')
+    b.add_argument(
+        '--from',
+        dest='wp',
+        help='the install, for the comment (default: from report.json)',
+    )
+    b.add_argument(
+        '--kept',
+        metavar='BLOCKFILE',
+        help='the block nginx has now: kept, with the root and missing rules put in',
+    )
     a = ap.parse_args(argv)
     {'write': write, 'nginx': nginx, 'block': block}[a.cmd](a)
 

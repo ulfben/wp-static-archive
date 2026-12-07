@@ -40,29 +40,65 @@ Keys: WAYBACK_ACCESS_KEY and WAYBACK_SECRET_KEY, from the environment, from
 private: chmod 600), or from the internetarchive tool's ia.ini. Get them at
 https://archive.org/account/s3.php. They are never printed.
 """
+
 import argparse, configparser, html, http.client, json, os, re, sys, time
 import urllib.error, urllib.parse, urllib.request
 
 import report as reports
 import sites as sitelist
 
-ap = argparse.ArgumentParser(prog='wp-static-archive submit',
-                             description='Submit live sites to the Wayback Machine (Save Page Now).')
-ap.add_argument('archives', nargs='*', metavar='SITE', help='a site from the list (default: every live one)')
-ap.add_argument('--dry-run', action='store_true', help='list what would be submitted, submit nothing')
-ap.add_argument('--files', action='store_true', help='also submit linked files: photos, video, documents')
-ap.add_argument('--within', default='30d', help='skip what was captured this recently (Save Page Now syntax)')
-ap.add_argument('--list', action='store_true', help='with --dry-run: list every address, not the first 20')
-ap.add_argument('--max', type=int, default=0, help='stop after this many submissions (0: no limit)')
+ap = argparse.ArgumentParser(
+    prog='wp-static-archive submit',
+    description='Submit live sites to the Wayback Machine (Save Page Now).',
+)
+ap.add_argument(
+    'archives',
+    nargs='*',
+    metavar='SITE',
+    help='a site from the list (default: every live one)',
+)
+ap.add_argument(
+    '--dry-run',
+    action='store_true',
+    help='list what would be submitted, submit nothing',
+)
+ap.add_argument(
+    '--files',
+    action='store_true',
+    help='also submit linked files: photos, video, documents',
+)
+ap.add_argument(
+    '--within',
+    default='30d',
+    help='skip what was captured this recently (Save Page Now syntax)',
+)
+ap.add_argument(
+    '--list',
+    action='store_true',
+    help='with --dry-run: list every address, not the first 20',
+)
+ap.add_argument(
+    '--max', type=int, default=0, help='stop after this many submissions (0: no limit)'
+)
 a = ap.parse_args()
 
 CONFIG = os.environ.get('WP_STATIC_ARCHIVE_CONFIG') or os.path.join(
-    os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'wp-static-archive')
-STATE = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),
-                     'wp-static-archive', 'submitted.json')
+    os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'),
+    'wp-static-archive',
+)
+STATE = os.path.join(
+    os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),
+    'wp-static-archive',
+    'submitted.json',
+)
 UA = 'wp-static-archive-submit'
-SAVE = os.environ.get('WAYBACK_SAVE_URL') or 'https://web.archive.org/save'   # tests use a fake
-FILE_EXT = re.compile(r'\.(jpe?g|png|gif|webp|svg|mp4|webm|mp3|ogg|pdf|zip|pptx?|docx?|xlsx?|odt|txt)$', re.I)
+SAVE = (
+    os.environ.get('WAYBACK_SAVE_URL') or 'https://web.archive.org/save'
+)  # tests use a fake
+FILE_EXT = re.compile(
+    r'\.(jpe?g|png|gif|webp|svg|mp4|webm|mp3|ogg|pdf|zip|pptx?|docx?|xlsx?|odt|txt)$',
+    re.I,
+)
 
 
 def config_value(name, default):
@@ -70,7 +106,7 @@ def config_value(name, default):
         return os.environ[name]
     try:
         for line in open(os.path.join(CONFIG, 'config'), encoding='utf-8'):
-            m = re.match(r'\s*(?:export\s+)?' + name + r'''=(['"]?)(.*)\1\s*$''', line)
+            m = re.match(r'\s*(?:export\s+)?' + name + r"""=(['"]?)(.*)\1\s*$""", line)
             if m:
                 return os.path.expanduser(m.group(2))
     except OSError:
@@ -89,18 +125,28 @@ def nginx_locked(host, path):
         text = open(conf, encoding='utf-8').read()
     except OSError:
         return []
-    m = re.search(rf'# BEGIN static-archive {re.escape(path)}\n(.*?)# END static-archive', text, re.S)
+    m = re.search(
+        rf'# BEGIN static-archive {re.escape(path)}\n(.*?)# END static-archive',
+        text,
+        re.S,
+    )
     if not m:
         return []
-    return [f'https://{host}{p}' for p, inner in
-            re.findall(r'location\s+(?:\^~\s+)?(\S+)\s*\{([^{}]*)\}', m.group(1))
-            if re.search(r'^\s*auth_basic\s+(?!off)', inner, re.M)]
+    return [
+        f'https://{host}{p}'
+        for p, inner in re.findall(
+            r'location\s+(?:\^~\s+)?(\S+)\s*\{([^{}]*)\}', m.group(1)
+        )
+        if re.search(r'^\s*auth_basic\s+(?!off)', inner, re.M)
+    ]
 
 
 def routes_locked(host, root):
     """The paths routes.json puts behind the archive's login."""
     try:
-        routes = json.load(open(os.path.join(root, '.archive', 'routes.json'), encoding='utf-8'))
+        routes = json.load(
+            open(os.path.join(root, '.archive', 'routes.json'), encoding='utf-8')
+        )
     except (OSError, ValueError):
         return []
     return [f'https://{host}{p}' for p in routes.get('protected') or []]
@@ -110,7 +156,13 @@ def archives(sites):
     """(name, host, url path, archive dir, protected url prefixes) for each site."""
     for s in sites:
         root = os.path.normpath(s.archive)
-        yield s.name, s.host, s.path, root, nginx_locked(s.host, s.path) + routes_locked(s.host, root)
+        yield (
+            s.name,
+            s.host,
+            s.path,
+            root,
+            nginx_locked(s.host, s.path) + routes_locked(s.host, root),
+        )
 
 
 def page_url(base, rel):
@@ -118,17 +170,24 @@ def page_url(base, rel):
     m = re.match(r'(.*?)index\.html(?:@(.*)\.html)?$', rel)
     if not m:
         return base + rel
-    return base + urllib.parse.quote(m.group(1)) + ('?' + m.group(2) if m.group(2) else '')
+    return (
+        base + urllib.parse.quote(m.group(1)) + ('?' + m.group(2) if m.group(2) else '')
+    )
 
 
-HREF = re.compile(r'''<a\b[^>]*?\bhref\s*=\s*(["'])(.*?)\1''', re.I | re.S)
+HREF = re.compile(r"""<a\b[^>]*?\bhref\s*=\s*(["'])(.*?)\1""", re.I | re.S)
 
 
 def targets(host, path, root, locked):
     base = f'https://{host}{path}'
     try:
-        locked = locked + [l.split()[0] for l in open(os.path.join(root, '.archive', 'protected.txt'),
-                                                      encoding='utf-8') if l.strip()]
+        locked = locked + [
+            l.split()[0]
+            for l in open(
+                os.path.join(root, '.archive', 'protected.txt'), encoding='utf-8'
+            )
+            if l.strip()
+        ]
     except OSError:
         pass
     is_locked = lambda u: any(u.startswith(p) for p in locked)
@@ -141,27 +200,35 @@ def targets(host, path, root, locked):
             f = os.path.join(d, n)
             rel = os.path.relpath(f, root).replace(os.sep, '/')
             if not re.search(r'(^|/)index\.html(@.*\.html)?$', rel):
-                continue                     # not a page of its own (wget's leftovers)
+                continue  # not a page of its own (wget's leftovers)
             u = page_url(base, rel)
             if is_locked(u):
                 continue
             pages.append(u)
             if a.files:
                 folder = os.path.dirname(f)
-                for m in HREF.finditer(open(f, encoding='utf-8', errors='replace').read()):
+                for m in HREF.finditer(
+                    open(f, encoding='utf-8', errors='replace').read()
+                ):
                     h = html.unescape(m.group(2)).split('#')[0].split('?')[0]
-                    if not h or re.match(r'[a-z][\w+.-]*:', h, re.I) or not FILE_EXT.search(h):
+                    if (
+                        not h
+                        or re.match(r'[a-z][\w+.-]*:', h, re.I)
+                        or not FILE_EXT.search(h)
+                    ):
                         continue
                     h = urllib.parse.unquote(h)
                     if h.startswith('/'):
                         if not h.startswith(path):
-                            continue         # another archive or the live site
-                        target = os.path.join(root, h[len(path):])
+                            continue  # another archive or the live site
+                        target = os.path.join(root, h[len(path) :])
                     else:
                         target = os.path.join(folder, h)
                     target = os.path.normpath(target)
                     if target.startswith(root + os.sep) and os.path.isfile(target):
-                        fu = base + urllib.parse.quote(os.path.relpath(target, root).replace(os.sep, '/'))
+                        fu = base + urllib.parse.quote(
+                            os.path.relpath(target, root).replace(os.sep, '/')
+                        )
                         if not is_locked(fu):
                             files.add(fu)
     return pages, sorted(files)
@@ -169,7 +236,9 @@ def targets(host, path, root, locked):
 
 known = sitelist.load()
 try:
-    chosen = [sitelist.find(known, w) for w in a.archives] or [s for s in known if s.status == 'live']
+    chosen = [sitelist.find(known, w) for w in a.archives] or [
+        s for s in known if s.status == 'live'
+    ]
 except sitelist.Unknown as e:
     sys.exit(f'error: {e}')
 if not chosen:
@@ -184,14 +253,21 @@ for name, host, path, root, locked in archives(chosen):
         print(f'{name}: skipped, {e}')
         continue
     if review:
-        print(f'{name}: skipped, {len(review)} files await review (.archive/inventory.txt)')
+        print(
+            f'{name}: skipped, {len(review)} files await review (.archive/inventory.txt)'
+        )
         continue
     pages, files = targets(host, path, root, locked)
     work.append((name, pages, files))
-    print(f'{name}: {len(pages)} pages' + (f', {len(files)} linked files' if a.files else ''))
+    print(
+        f'{name}: {len(pages)} pages'
+        + (f', {len(files)} linked files' if a.files else '')
+    )
 # Every archive's pages before any linked file: the files (full-size photos,
 # video) use up most of a day's bandwidth, and the pages matter most.
-queue = [u for _, pages, _ in work for u in pages] + [u for _, _, files in work for u in files]
+queue = [u for _, pages, _ in work for u in pages] + [
+    u for _, _, files in work for u in files
+]
 
 state = {}
 try:
@@ -202,7 +278,7 @@ done = {u for u, s in state.items() if s.get('status') in ('success', 'recent')}
 queue = [u for u in queue if u not in done]
 print(f'{len(queue)} to submit ({len(done)} already captured, per {STATE})')
 if a.max:
-    queue = queue[:a.max]
+    queue = queue[: a.max]
 if a.dry_run:
     show = queue if a.list else queue[:20]
     for u in show:
@@ -221,26 +297,45 @@ def keys():
     f = os.path.join(CONFIG, 'wayback-keys')
     if not (acc and sec) and os.path.isfile(f):
         if os.stat(f).st_mode & 0o077:
-            print(f'warning: {f} can be read by other users; chmod 600 it', file=sys.stderr)
+            print(
+                f'warning: {f} can be read by other users; chmod 600 it',
+                file=sys.stderr,
+            )
         for line in open(f, encoding='utf-8'):
-            m = re.match(r'\s*(WAYBACK_ACCESS_KEY|WAYBACK_SECRET_KEY)\s*=\s*([\'"]?)(\S+?)\2\s*$', line)
+            m = re.match(
+                r'\s*(WAYBACK_ACCESS_KEY|WAYBACK_SECRET_KEY)\s*=\s*([\'"]?)(\S+?)\2\s*$',
+                line,
+            )
             if m:
-                acc, sec = (m.group(3), sec) if m.group(1).endswith('ACCESS_KEY') else (acc, m.group(3))
+                acc, sec = (
+                    (m.group(3), sec)
+                    if m.group(1).endswith('ACCESS_KEY')
+                    else (acc, m.group(3))
+                )
     if not (acc and sec):
         ini = configparser.ConfigParser()
-        ini.read([os.path.expanduser('~/.config/internetarchive/ia.ini'), os.path.expanduser('~/.config/ia.ini'),
-                  os.path.expanduser('~/.ia')])
+        ini.read(
+            [
+                os.path.expanduser('~/.config/internetarchive/ia.ini'),
+                os.path.expanduser('~/.config/ia.ini'),
+                os.path.expanduser('~/.ia'),
+            ]
+        )
         if ini.has_section('s3'):
-            acc, sec = ini.get('s3', 'access', fallback=None), ini.get('s3', 'secret', fallback=None)
+            acc, sec = (
+                ini.get('s3', 'access', fallback=None),
+                ini.get('s3', 'secret', fallback=None),
+            )
     if not (acc and sec):
-        sys.exit('no archive.org keys: set WAYBACK_ACCESS_KEY and WAYBACK_SECRET_KEY in\n'
-                 f'  {f} (chmod 600), or in the environment.\n'
-                 '  Get them at https://archive.org/account/s3.php')
+        sys.exit(
+            'no archive.org keys: set WAYBACK_ACCESS_KEY and WAYBACK_SECRET_KEY in\n'
+            f'  {f} (chmod 600), or in the environment.\n'
+            '  Get them at https://archive.org/account/s3.php'
+        )
     return f'LOW {acc}:{sec}'
 
 
 AUTH = keys()
-
 
 
 # archive.org blocks an address that sends it too many requests, for a few
@@ -248,11 +343,13 @@ AUTH = keys()
 # every request (submissions and status checks alike) keeps to one pace, well
 # under the limit of about 15 a minute, and a refused connection or a timeout
 # means "wait and try the same request again", never "this page failed".
-SCALE = float(os.environ.get('WSA_SUBMIT_TIME_SCALE') or 1)   # tests run the clock faster
-PACE = 6 * SCALE                  # seconds between requests: 10 a minute
-POLL = 30 * SCALE                 # how often to ask about one running capture
-BACKOFF = [60, 120, 300, 600, 900, 1800]   # waits after archive.org stops answering
-REPORT = 60 * SCALE               # seconds between progress lines
+SCALE = float(
+    os.environ.get('WSA_SUBMIT_TIME_SCALE') or 1
+)  # tests run the clock faster
+PACE = 6 * SCALE  # seconds between requests: 10 a minute
+POLL = 30 * SCALE  # how often to ask about one running capture
+BACKOFF = [60, 120, 300, 600, 900, 1800]  # waits after archive.org stops answering
+REPORT = 60 * SCALE  # seconds between progress lines
 last_request = 0.0
 
 
@@ -261,8 +358,11 @@ def call(url, data=None):
     global last_request
     time.sleep(max(0.0, last_request + PACE - time.monotonic()))
     last_request = time.monotonic()
-    req = urllib.request.Request(url, data=urllib.parse.urlencode(data).encode() if data else None,
-                                 headers={'Authorization': AUTH, 'Accept': 'application/json', 'User-Agent': UA})
+    req = urllib.request.Request(
+        url,
+        data=urllib.parse.urlencode(data).encode() if data else None,
+        headers={'Authorization': AUTH, 'Accept': 'application/json', 'User-Agent': UA},
+    )
     try:
         with urllib.request.urlopen(req, timeout=120) as r:
             return r.status, json.loads(r.read().decode('utf-8', 'replace') or '{}')
@@ -274,14 +374,23 @@ def call(url, data=None):
         return e.code, body
     except urllib.error.URLError as e:
         return 0, {'message': str(e.reason)}
-    except (OSError, http.client.HTTPException, ValueError) as e:   # reset, cut off, not JSON
+    except (
+        OSError,
+        http.client.HTTPException,
+        ValueError,
+    ) as e:  # reset, cut off, not JSON
         return 0, {'message': str(e) or type(e).__name__}
 
 
 def session_limit(body):
     """Save Page Now's "the account already has its most captures running"."""
-    return 'session-limit' in body.get('status_ext', '') or \
-        re.search(r'limit of active Save Page Now sessions', body.get('message', ''), re.I) is not None
+    return (
+        'session-limit' in body.get('status_ext', '')
+        or re.search(
+            r'limit of active Save Page Now sessions', body.get('message', ''), re.I
+        )
+        is not None
+    )
 
 
 def call_patiently(url, data=None):
@@ -295,8 +404,11 @@ def call_patiently(url, data=None):
         if wait is None:
             return None
         why = body.get('message') or f'HTTP {code}'
-        print(f'[{time.strftime("%H:%M:%S")}] archive.org did not answer ({why}); '
-              f'waiting {wait // 60} min, then trying again', flush=True)
+        print(
+            f'[{time.strftime("%H:%M:%S")}] archive.org did not answer ({why}); '
+            f'waiting {wait // 60} min, then trying again',
+            flush=True,
+        )
         time.sleep(wait * SCALE)
 
 
@@ -308,7 +420,9 @@ def save_state():
     os.replace(tmp, STATE)
 
 
-GAVE_UP = 'archive.org stopped answering for over an hour; run the same command again later'
+GAVE_UP = (
+    'archive.org stopped answering for over an hour; run the same command again later'
+)
 
 # ------------------------------------------------------------------ submit
 r = call_patiently(SAVE + '/status/user')
@@ -316,13 +430,20 @@ if r is None:
     sys.exit(GAVE_UP)
 code, user = r
 if code == 401 or code == 403:
-    sys.exit('archive.org refused the keys (check them at https://archive.org/account/s3.php)')
+    sys.exit(
+        'archive.org refused the keys (check them at https://archive.org/account/s3.php)'
+    )
 slots = max(1, int(user.get('available') or 1))
-print(f'account: {user.get("daily_captures", "?")} of {user.get("daily_captures_limit", "?")} captures '
-      f'used today (by anything using these keys); {slots} can run at a time')
-print(f'progress is printed every {round(REPORT / 60) or 1} min; stopping and running again is safe', flush=True)
+print(
+    f'account: {user.get("daily_captures", "?")} of {user.get("daily_captures_limit", "?")} captures '
+    f'used today (by anything using these keys); {slots} can run at a time'
+)
+print(
+    f'progress is printed every {round(REPORT / 60) or 1} min; stopping and running again is safe',
+    flush=True,
+)
 
-pending = {}                                  # job id -> [url, when last asked]
+pending = {}  # job id -> [url, when last asked]
 counts = {'captured': 0, 'recent': 0, 'failed': 0}
 stop = None
 started = time.monotonic()
@@ -346,9 +467,11 @@ def finished_one():
 
 def report():
     finished = sum(counts.values())
-    line = (f'[{time.strftime("%H:%M:%S")}] {finished} of {len(queue)} done: {counts["captured"]} captured, '
-            f'{counts["recent"]} skipped (captured within {a.within}), {counts["failed"]} failed; '
-            f'{len(pending)} capturing now')
+    line = (
+        f'[{time.strftime("%H:%M:%S")}] {finished} of {len(queue)} done: {counts["captured"]} captured, '
+        f'{counts["recent"]} skipped (captured within {a.within}), {counts["failed"]} failed; '
+        f'{len(pending)} capturing now'
+    )
     if finished >= 3 and finished < len(queue):
         left = (time.monotonic() - started) / finished * (len(queue) - finished)
         line += f'; about {int(left // 3600)} h {int(left % 3600 // 60)} min left'
@@ -364,7 +487,7 @@ def fail(u, why):
 while (i < len(queue) and not stop) or pending:
     now = time.monotonic()
     due = [job for job, (u, asked) in pending.items() if now - asked >= POLL]
-    if due:                                   # ask about the capture asked about longest ago
+    if due:  # ask about the capture asked about longest ago
         job = min(due, key=lambda j: pending[j][1])
         r = call_patiently(f'{SAVE}/status/{job}')
         if r is None:
@@ -376,18 +499,34 @@ while (i < len(queue) and not stop) or pending:
             pending[job][1] = time.monotonic()
         elif s.get('status') == 'success':
             del pending[job]
-            state[u] = {'status': 'success', 'ts': s.get('timestamp'), 't': int(time.time())}
+            state[u] = {
+                'status': 'success',
+                'ts': s.get('timestamp'),
+                't': int(time.time()),
+            }
             counts['captured'] += 1
             finished_one()
         else:
             del pending[job]
             fail(u, s.get('status_ext') or s.get('message') or '?')
             finished_one()
-    elif i < len(queue) and not stop and len(pending) < slots \
-            and now >= hold_until and now - last_finished >= settle:
+    elif (
+        i < len(queue)
+        and not stop
+        and len(pending) < slots
+        and now >= hold_until
+        and now - last_finished >= settle
+    ):
         u = queue[i]
-        r = call_patiently(SAVE, {'url': u, 'if_not_archived_within': a.within, 'skip_first_archive': '1',
-                                  'delay_wb_availability': '1'})
+        r = call_patiently(
+            SAVE,
+            {
+                'url': u,
+                'if_not_archived_within': a.within,
+                'skip_first_archive': '1',
+                'delay_wb_availability': '1',
+            },
+        )
         if r is None:
             stop = GAVE_UP
             break
@@ -395,7 +534,9 @@ while (i < len(queue) and not stop) or pending:
         ext, msg = body.get('status_ext', ''), body.get('message', '')
         # "This URL has been already captured 1 times today" comes with the same
         # status_ext as the account's daily limit, but only concerns this URL.
-        if re.search(r'same snapshot|archived within|URL has been already captured', msg, re.I):
+        if re.search(
+            r'same snapshot|archived within|URL has been already captured', msg, re.I
+        ):
             state[u] = {'status': 'recent', 't': int(time.time())}
             counts['recent'] += 1
             i += 1
@@ -412,25 +553,32 @@ while (i < len(queue) and not stop) or pending:
             limit_hits += 1
             waiting_for_finish, settle = bool(pending), SETTLE
             hold_until = time.monotonic() + (HOLD * 10 if pending else HOLD)
-            print(f'[{time.strftime("%H:%M:%S")}] archive.org: {slots} captures already running; '
-                  'waiting for one to finish', flush=True)
+            print(
+                f'[{time.strftime("%H:%M:%S")}] archive.org: {slots} captures already running; '
+                'waiting for one to finish',
+                flush=True,
+            )
         else:
             fail(u, ext or msg or f'HTTP {code}')
             i += 1
     else:
-        time.sleep(min(PACE, POLL))           # captures running, nothing to ask yet
+        time.sleep(min(PACE, POLL))  # captures running, nothing to ask yet
     save_state()
     if time.monotonic() - last_report >= REPORT:
         last_report = time.monotonic()
         report()
 
 save_state()
-print(f'done: {counts["captured"]} captured, {counts["recent"]} skipped (captured within {a.within}), '
-      f'{counts["failed"]} failed, {len(queue) - i + len(pending)} not submitted yet'
-      + (f' ({stop})' if stop else ''))
+print(
+    f'done: {counts["captured"]} captured, {counts["recent"]} skipped (captured within {a.within}), '
+    f'{counts["failed"]} failed, {len(queue) - i + len(pending)} not submitted yet'
+    + (f' ({stop})' if stop else '')
+)
 if limit_hits:
-    print(f'archive.org said {limit_hits} times that {slots} captures were already running; '
-          'the run waited for one to finish each time.')
+    print(
+        f'archive.org said {limit_hits} times that {slots} captures were already running; '
+        'the run waited for one to finish each time.'
+    )
 if counts['failed']:
     print(f'Failed addresses are kept in {STATE} and tried again on the next run.')
 print('New captures show up in the Wayback Machine within about a day.')

@@ -27,15 +27,18 @@ interrupted, for a person to look at the pages; `check` will use serve() for
 the same thing. Needs nginx (any version since 1.19.5, for -e); exit 2 if it
 isn't there.
 """
+
 import argparse, base64, contextlib, hashlib, os, re, secrets, shutil, signal, socket, subprocess, sys
 import tempfile, time, urllib.error, urllib.request
 
-sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))     # run with python3 -I too
+sys.path.insert(
+    0, os.path.dirname(os.path.realpath(__file__))
+)  # run with python3 -I too
 import routes  # noqa: E402
 
-USER = 'check'              # the login made for one run
-SERVED = 'served'           # the block's root, inside the run's folder
-STARTUP = 10                # seconds nginx has to start answering
+USER = 'check'  # the login made for one run
+SERVED = 'served'  # the block's root, inside the run's folder
+STARTUP = 10  # seconds nginx has to start answering
 
 
 class Unservable(Exception):
@@ -43,23 +46,35 @@ class Unservable(Exception):
 
 
 def find_nginx(given=None):
-    for c in [given] if given else [shutil.which('nginx'), '/usr/sbin/nginx', '/usr/local/sbin/nginx']:
+    for c in (
+        [given]
+        if given
+        else [shutil.which('nginx'), '/usr/sbin/nginx', '/usr/local/sbin/nginx']
+    ):
         if c and os.path.isfile(c) and os.access(c, os.X_OK):
             return c
-    raise Unservable(f'{given} is not an nginx that can be run' if given else
-                     'nginx is not installed (on Debian or Ubuntu: sudo apt install nginx; '
-                     'the service need not be running)')
+    raise Unservable(
+        f'{given} is not an nginx that can be run'
+        if given
+        else 'nginx is not installed (on Debian or Ubuntu: sudo apt install nginx; '
+        'the service need not be running)'
+    )
 
 
 def mime_types(nginx):
     """The mime.types next to the nginx's own configuration, so files get the
     types they get in production; None if there is none."""
     try:
-        v = subprocess.run([nginx, '-V'], capture_output=True, text=True, timeout=10).stderr
+        v = subprocess.run(
+            [nginx, '-V'], capture_output=True, text=True, timeout=10
+        ).stderr
     except (OSError, subprocess.SubprocessError):
         return None
     m = re.search(r'--conf-path=(\S+)', v)
-    for d in ([os.path.dirname(m.group(1))] if m else []) + ['/etc/nginx', '/usr/local/etc/nginx']:
+    for d in ([os.path.dirname(m.group(1))] if m else []) + [
+        '/etc/nginx',
+        '/usr/local/etc/nginx',
+    ]:
         if os.path.isfile(os.path.join(d, 'mime.types')):
             return os.path.join(d, 'mime.types')
     return None
@@ -82,7 +97,7 @@ def own_logins(block, htpasswd):
     for line in block.split('\n'):
         c = routes.code(line)
         m = AUTH_FILE.match(c)
-        out.append(m.group(1) + htpasswd + ';' + line[m.end():] if m else line)
+        out.append(m.group(1) + htpasswd + ';' + line[m.end() :] if m else line)
     return '\n'.join(out)
 
 
@@ -92,7 +107,8 @@ def die_with_parent():
     private nginx outlives its run. Elsewhere the with block's cleanup has to do."""
     try:
         import ctypes
-        ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGTERM)     # PR_SET_PDEATHSIG
+
+        ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
     except (OSError, AttributeError):
         pass
 
@@ -107,10 +123,16 @@ def config(work, port, block, mime):
     """nginx.conf for a run: everything nginx writes is in WORK; one server on
     a loopback port, with the archive's block and nothing else (other paths
     are 404)."""
-    q = lambda *p: '"' + os.path.join(work, *p) + '"'    # noqa: E731
-    types = f'include "{mime}";' if mime else 'types { text/html html; text/css css; application/javascript js; }'
-    indented = '\n'.join(('        ' + l) if l else l for l in block.rstrip('\n').split('\n'))
-    return f'''# Written by wp-static-archive lib/serve.py for one run; removed after it.
+    q = lambda *p: '"' + os.path.join(work, *p) + '"'  # noqa: E731
+    types = (
+        f'include "{mime}";'
+        if mime
+        else 'types { text/html html; text/css css; application/javascript js; }'
+    )
+    indented = '\n'.join(
+        ('        ' + l) if l else l for l in block.rstrip('\n').split('\n')
+    )
+    return f"""# Written by wp-static-archive lib/serve.py for one run; removed after it.
 worker_processes 1;
 pid {q('nginx.pid')};
 error_log {q('error.log')} warn;
@@ -133,7 +155,7 @@ http {{
 {indented}
     }}
 }}
-'''
+"""
 
 
 class Served:
@@ -184,8 +206,10 @@ def serve(archive, kept=None, nginx=None):
         raise Unservable(str(e)) from None
     path = r['path']
     if not re.fullmatch(r'/([^/]+/)*', path) or '/../' in path or '/./' in path:
-        raise Unservable(f'{archive}/.archive/routes.json has a path nginx would not serve: {path!r}')
-    work = tempfile.mkdtemp(prefix='wp-static-archive-serve-')     # 0700
+        raise Unservable(
+            f'{archive}/.archive/routes.json has a path nginx would not serve: {path!r}'
+        )
+    work = tempfile.mkdtemp(prefix='wp-static-archive-serve-')  # 0700
     process = None
     try:
         for d in ('empty', 'temp', SERVED):
@@ -205,26 +229,40 @@ def serve(archive, kept=None, nginx=None):
         if kept is None:
             block = routes.new_block(r, root, htpasswd, archive)
         else:
-            block = own_logins(routes.merged_block(r, kept if kept.endswith('\n') else kept + '\n',
-                                                   htpasswd, root), htpasswd)
+            block = own_logins(
+                routes.merged_block(
+                    r, kept if kept.endswith('\n') else kept + '\n', htpasswd, root
+                ),
+                htpasswd,
+            )
         conf = os.path.join(work, 'nginx.conf')
         args = ['-p', work + '/', '-c', conf, '-e', os.path.join(work, 'error.log')]
         mime = mime_types(nginx)
         failed = ''
-        for _ in range(5):          # another program may take the free port first
+        for _ in range(5):  # another program may take the free port first
             port = free_port()
             with open(conf, 'w', encoding='utf-8') as fh:
                 fh.write(config(work, port, block, mime))
-            t = subprocess.run([nginx, '-t', '-q', *args], capture_output=True, text=True)
+            t = subprocess.run(
+                [nginx, '-t', '-q', *args], capture_output=True, text=True
+            )
             if t.returncode:
-                raise Unservable('nginx refuses the configuration for the archive:\n'
-                                 + (t.stderr or t.stdout).strip())
+                raise Unservable(
+                    'nginx refuses the configuration for the archive:\n'
+                    + (t.stderr or t.stdout).strip()
+                )
             with open(os.path.join(work, 'stderr.log'), 'ab') as err:
-                process = subprocess.Popen([nginx, *args], stdin=subprocess.DEVNULL,
-                                           stdout=subprocess.DEVNULL, stderr=err,
-                                           preexec_fn=die_with_parent if sys.platform == 'linux' else None)
+                process = subprocess.Popen(
+                    [nginx, *args],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=err,
+                    preexec_fn=die_with_parent if sys.platform == 'linux' else None,
+                )
             url = f'http://127.0.0.1:{port}{path}'
-            if answers(url + routes.GENERATION, SERVED, time.monotonic() + STARTUP, process):
+            if answers(
+                url + routes.GENERATION, SERVED, time.monotonic() + STARTUP, process
+            ):
                 break
             stop(process)
             process = None
@@ -234,7 +272,9 @@ def serve(archive, kept=None, nginx=None):
         else:
             failed = failed or 'no free port'
         if not process:
-            raise Unservable('the private nginx did not start: ' + (failed.strip() or 'no answer'))
+            raise Unservable(
+                'the private nginx did not start: ' + (failed.strip() or 'no answer')
+            )
         yield Served(url, path, USER, password, work, process)
     finally:
         if process:
@@ -262,23 +302,37 @@ def stop(process):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description='Serve an archive privately, as nginx will publish it.')
+    ap = argparse.ArgumentParser(
+        description='Serve an archive privately, as nginx will publish it.'
+    )
     ap.add_argument('archive', help='the archive folder (the one holding .archive/)')
-    ap.add_argument('--kept', metavar='BLOCKFILE', help="the block nginx has now for the archive's path")
+    ap.add_argument(
+        '--kept',
+        metavar='BLOCKFILE',
+        help="the block nginx has now for the archive's path",
+    )
     ap.add_argument('--nginx', help='the nginx to run (default: the one on PATH)')
     a = ap.parse_args(argv)
-    kept = open(a.kept, encoding='utf-8', errors='surrogateescape').read() if a.kept else None
+    kept = (
+        open(a.kept, encoding='utf-8', errors='surrogateescape').read()
+        if a.kept
+        else None
+    )
 
     def interrupted(signum, frame):
         raise KeyboardInterrupt
+
     # kill, a closed terminal, or Ctrl-C: all stop nginx and remove the run's folder
     for sig in (signal.SIGTERM, getattr(signal, 'SIGHUP', None)):
         if sig:
             signal.signal(sig, interrupted)
     try:
         with serve(a.archive, kept=kept, nginx=a.nginx) as s:
-            print(f'{s.url}\nprotected pages: user {s.user}, password {s.password}\n'
-                  f'nginx logs: {s.work}\nServing until interrupted (Ctrl-C).', flush=True)
+            print(
+                f'{s.url}\nprotected pages: user {s.user}, password {s.password}\n'
+                f'nginx logs: {s.work}\nServing until interrupted (Ctrl-C).',
+                flush=True,
+            )
             try:
                 s.process.wait()
                 print('nginx stopped:\n' + s.log(), file=sys.stderr)
@@ -289,7 +343,10 @@ def main(argv=None):
         print(e, file=sys.stderr)
         return 2
     except routes.KeptBlock as e:
-        print(f"the kept block can't be served as a deploy would publish it: {e}", file=sys.stderr)
+        print(
+            f"the kept block can't be served as a deploy would publish it: {e}",
+            file=sys.stderr,
+        )
         return 3
 
 

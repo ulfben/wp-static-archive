@@ -1,5 +1,6 @@
 """lib/report.py, the one deploy verdict, and lib/ownsite.py, which keeps the
 rebuild token on the site's own host."""
+
 import http.server, json, os, shutil, subprocess, sys, tempfile, threading, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -18,7 +19,9 @@ class Verdict(unittest.TestCase):
 
     def test_missing_posts_refuse_unless_allowed(self):
         self.assertFalse(report.verdict({'unpublished': 1}, [], [])['ready'])
-        self.assertTrue(report.verdict({'unpublished': 1}, [], [], allow_missing=True)['ready'])
+        self.assertTrue(
+            report.verdict({'unpublished': 1}, [], [], allow_missing=True)['ready']
+        )
 
     def test_files_pending_review_refuse(self):
         v = report.verdict({}, [], ['wp-content/uploads/a.csv'])
@@ -28,6 +31,7 @@ class Verdict(unittest.TestCase):
 
 class Archive(unittest.TestCase):
     """An archive folder with a report written the way lib/build.sh writes it."""
+
     def setUp(self):
         self.dir = tempfile.mkdtemp(prefix='wsa-report-')
         os.makedirs(os.path.join(self.dir, '.archive'))
@@ -36,30 +40,66 @@ class Archive(unittest.TestCase):
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def put(self, name, text):
-        with open(os.path.join(self.dir, '.archive', name), 'w', encoding='utf-8') as fh:
+        with open(
+            os.path.join(self.dir, '.archive', name), 'w', encoding='utf-8'
+        ) as fh:
             fh.write(text)
 
     def env(self, **counts):
-        e = {k: v for k, v in os.environ.items() if not k.startswith('C_') and k != 'ALLOW_MISSING'}
-        e.update(STATUS='built', VERSION='2026.12.05', URL=URL, INSTALL='/srv/www/2015', OUTPUT=self.dir,
-                 FIXES_FILE='/nonexistent', COPY_MODE='copy', PROTECTED_CONTENT='skip',
-                 **{f'C_{k}': str(v) for k, v in counts.items()})
+        e = {
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith('C_') and k != 'ALLOW_MISSING'
+        }
+        e.update(
+            STATUS='built',
+            VERSION='2026.12.05',
+            URL=URL,
+            INSTALL='/srv/www/2015',
+            OUTPUT=self.dir,
+            FIXES_FILE='/nonexistent',
+            COPY_MODE='copy',
+            PROTECTED_CONTENT='skip',
+            **{f'C_{k}': str(v) for k, v in counts.items()},
+        )
         return e
 
     def write(self, **counts):
-        subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'lib', 'report.py'), 'write', self.dir],
-                       env=self.env(**counts), check=True)
+        subprocess.run(
+            [
+                sys.executable,
+                '-I',
+                os.path.join(ROOT, 'lib', 'report.py'),
+                'write',
+                self.dir,
+            ],
+            env=self.env(**counts),
+            check=True,
+        )
 
     def check(self, *args, **env):
         e = self.env()
         e.update(env)
-        return subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'lib', 'report.py'), 'check',
-                               self.dir, *args], env=e, capture_output=True, text=True)
+        return subprocess.run(
+            [
+                sys.executable,
+                '-I',
+                os.path.join(ROOT, 'lib', 'report.py'),
+                'check',
+                self.dir,
+                *args,
+            ],
+            env=e,
+            capture_output=True,
+            text=True,
+        )
 
     def test_written_and_judged_alike(self):
         self.write(pages=3, unpublished=0)
         r = report.load(self.dir)
-        self.assertEqual((r['schema_version'], r['url'], r['status']), (report.SCHEMA, URL, 'built'))
+        self.assertEqual(
+            (r['schema_version'], r['url'], r['status']), (report.SCHEMA, URL, 'built')
+        )
         self.assertTrue(r['deploy']['ready'])
         self.assertEqual(self.check('--url', URL).returncode, 0)
 
@@ -84,11 +124,23 @@ class Archive(unittest.TestCase):
         self.assertIn('not https://example.org/2016/', p.stdout)
 
     def test_unusable_reports_never_pass(self):
-        cases = {'missing': None, 'not JSON': '{', 'a list': '[]',
-                 'another tool': json.dumps({'tool': 'x', 'schema_version': 1}),
-                 'unknown schema': json.dumps({'tool': 'wp-static-archive', 'schema_version': 99,
-                                               'counts': {}, 'deploy': {'ready': True}}),
-                 'no verdict': json.dumps({'tool': 'wp-static-archive', 'schema_version': 1})}
+        cases = {
+            'missing': None,
+            'not JSON': '{',
+            'a list': '[]',
+            'another tool': json.dumps({'tool': 'x', 'schema_version': 1}),
+            'unknown schema': json.dumps(
+                {
+                    'tool': 'wp-static-archive',
+                    'schema_version': 99,
+                    'counts': {},
+                    'deploy': {'ready': True},
+                }
+            ),
+            'no verdict': json.dumps(
+                {'tool': 'wp-static-archive', 'schema_version': 1}
+            ),
+        }
         for what, text in cases.items():
             with self.subTest(what):
                 path = os.path.join(self.dir, '.archive', 'report.json')
@@ -102,14 +154,28 @@ class Archive(unittest.TestCase):
 
     def test_owner_is_the_reports_site(self):
         self.write(pages=3)
-        owner = lambda url: subprocess.run([sys.executable, '-I', os.path.join(ROOT, 'lib', 'report.py'),
-                                            'owner', self.dir, url], capture_output=True, text=True)
+        owner = lambda url: subprocess.run(
+            [
+                sys.executable,
+                '-I',
+                os.path.join(ROOT, 'lib', 'report.py'),
+                'owner',
+                self.dir,
+                url,
+            ],
+            capture_output=True,
+            text=True,
+        )
         self.assertEqual(owner(URL).returncode, 0)
         other = owner('https://example.org/2016/')
         self.assertEqual(other.returncode, 1)
-        self.assertIn(f'is the archive of {URL}, not https://example.org/2016/', other.stdout)
+        self.assertIn(
+            f'is the archive of {URL}, not https://example.org/2016/', other.stdout
+        )
         os.remove(os.path.join(self.dir, '.archive', 'report.json'))
-        self.assertEqual(owner(URL).returncode, 1)          # no report: whose is it? not replaced
+        self.assertEqual(
+            owner(URL).returncode, 1
+        )  # no report: whose is it? not replaced
 
     def test_judged_by_todays_rules(self):
         # A report that says ready, from counts today's rules refuse: refused.
@@ -125,15 +191,24 @@ class Archive(unittest.TestCase):
 
 class TokenStaysHome(unittest.TestCase):
     """A redirect to another host never carries the token there."""
+
     def setUp(self):
         seen = self.seen = []
 
         class H(http.server.BaseHTTPRequestHandler):
             def do_GET(self):
-                seen.append((self.headers.get('Host', '').split(':')[0], self.path,
-                             self.headers.get(ownsite.HEADER)))
+                seen.append(
+                    (
+                        self.headers.get('Host', '').split(':')[0],
+                        self.path,
+                        self.headers.get(ownsite.HEADER),
+                    )
+                )
                 port = self.server.server_address[1]
-                hops = {'/same': f'http://127.0.0.1:{port}/end', '/away': f'http://localhost:{port}/end'}
+                hops = {
+                    '/same': f'http://127.0.0.1:{port}/end',
+                    '/away': f'http://localhost:{port}/end',
+                }
                 if self.path in hops:
                     self.send_response(302)
                     self.send_header('Location', hops[self.path])
@@ -145,6 +220,7 @@ class TokenStaysHome(unittest.TestCase):
 
             def log_message(self, *a):
                 pass
+
         self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.base = f'http://127.0.0.1:{self.server.server_address[1]}'
@@ -159,7 +235,10 @@ class TokenStaysHome(unittest.TestCase):
 
     def test_other_host_never_gets_it(self):
         ownsite.open_url(self.base + '/away', token='secret', timeout=10).read()
-        self.assertEqual([(h, t) for h, _, t in self.seen], [('127.0.0.1', 'secret'), ('localhost', None)])
+        self.assertEqual(
+            [(h, t) for h, _, t in self.seen],
+            [('127.0.0.1', 'secret'), ('localhost', None)],
+        )
 
 
 if __name__ == '__main__':

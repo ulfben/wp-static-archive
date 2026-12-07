@@ -1,4 +1,5 @@
 """Run an archive script against a disposable fixture with external I/O blocked."""
+
 import contextlib
 import io
 import os
@@ -37,16 +38,33 @@ class ArchiveFixture(unittest.TestCase):
 
         script = Path(ROOT) / 'lib' / (self.tool + '.py')
         stdout, stderr = io.StringIO(), io.StringIO()
-        argv = [str(script), '--site', str(self.site), '--sub', '/2010',
-                '--url', 'https://example.org/2010/', '--reports', str(self.reports),
-                *map(str, args)]
-        with patch('sys.argv', argv), \
-                patch('subprocess.run', side_effect=wp or unexpected), \
-                patch('urllib.request.urlopen', side_effect=fetch or unexpected), \
-                patch.object(ownsite, 'open_url', side_effect=lambda url, timeout=60, **kw:
-                             (fetch or unexpected)(urllib.request.Request(url), timeout=timeout)), \
-                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), \
-                warnings.catch_warnings():
+        argv = [
+            str(script),
+            '--site',
+            str(self.site),
+            '--sub',
+            '/2010',
+            '--url',
+            'https://example.org/2010/',
+            '--reports',
+            str(self.reports),
+            *map(str, args),
+        ]
+        with (
+            patch('sys.argv', argv),
+            patch('subprocess.run', side_effect=wp or unexpected),
+            patch('urllib.request.urlopen', side_effect=fetch or unexpected),
+            patch.object(
+                ownsite,
+                'open_url',
+                side_effect=lambda url, timeout=60, **kw: (fetch or unexpected)(
+                    urllib.request.Request(url), timeout=timeout
+                ),
+            ),
+            contextlib.redirect_stdout(stdout),
+            contextlib.redirect_stderr(stderr),
+            warnings.catch_warnings(),
+        ):
             # The scripts use one-shot open(...).read() in several places.
             warnings.simplefilter('ignore', ResourceWarning)
             try:

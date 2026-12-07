@@ -29,6 +29,7 @@ Reports go to ~/.local/state/wp-static-archive/verify/<host>_<path>.txt
 problem lines as <host>_<path>.json for scripts and agents, and the summary
 to stdout. Exit status 1 if anything was lost.
 """
+
 import fnmatch
 import html
 import json
@@ -43,16 +44,37 @@ import urllib.request
 from html.parser import HTMLParser
 
 HELPER = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'wp-helper.php')
-REPORTS = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),
-                       'wp-static-archive', 'verify')
+REPORTS = os.path.join(
+    os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),
+    'wp-static-archive',
+    'verify',
+)
 UA = 'wp-static-archive-verify'
 # The same list wp-static-archive gives rsync (step 3c): what the build never copies.
-EXCLUDES = ['/wp-admin/', '/wp-includes/', '/wp-content/plugins/', '/wp-content/themes/',
-            '/wp-content/mu-plugins/', '/wp-content/languages/', '/wp-content/upgrade*/',
-            '/wp-content/cache/', '/wp-content/backup*/', '/wp-content/ngg/',
-            '/wp-content/uploads/redux/', '/readme.html', '/license.txt',
-            '/wp-config-sample.php', '*.php', '*.phtml', '*.phar', '.*', '*.sql', '*.sql.*',
-            '*.log', '*.bak']
+EXCLUDES = [
+    '/wp-admin/',
+    '/wp-includes/',
+    '/wp-content/plugins/',
+    '/wp-content/themes/',
+    '/wp-content/mu-plugins/',
+    '/wp-content/languages/',
+    '/wp-content/upgrade*/',
+    '/wp-content/cache/',
+    '/wp-content/backup*/',
+    '/wp-content/ngg/',
+    '/wp-content/uploads/redux/',
+    '/readme.html',
+    '/license.txt',
+    '/wp-config-sample.php',
+    '*.php',
+    '*.phtml',
+    '*.phar',
+    '.*',
+    '*.sql',
+    '*.sql.*',
+    '*.log',
+    '*.bak',
+]
 PAGE_EXT = {'', 'html', 'htm', 'php', 'asp', 'aspx', 'shtml'}
 TEXT_EXT = {'html', 'htm', 'css', 'js', 'xml', 'txt', 'json', 'svg'}
 IMG_EXT = ['jpg', 'jpeg', 'png', 'gif', 'JPG', 'JPEG', 'PNG', 'GIF']
@@ -62,11 +84,23 @@ IMG_EXT = ['jpg', 'jpeg', 'png', 'gif', 'JPG', 'JPEG', 'PNG', 'GIF']
 
 # ------------------------------------------------------------------ text
 
-BLOCK = set('p div br li ul ol td th tr table thead tbody h1 h2 h3 h4 h5 h6 blockquote pre '
-            'dt dd dl section article header footer nav aside figure figcaption hr form '
-            'option select label caption center'.split())
-SKIP = {'script', 'style', 'noscript', 'template', 'textarea', 'object', 'video', 'audio',
-        'iframe', 'title'}
+BLOCK = set(
+    'p div br li ul ol td th tr table thead tbody h1 h2 h3 h4 h5 h6 blockquote pre '
+    'dt dd dl section article header footer nav aside figure figcaption hr form '
+    'option select label caption center'.split()
+)
+SKIP = {
+    'script',
+    'style',
+    'noscript',
+    'template',
+    'textarea',
+    'object',
+    'video',
+    'audio',
+    'iframe',
+    'title',
+}
 
 
 class TextOf(HTMLParser):
@@ -104,10 +138,24 @@ class TextOf(HTMLParser):
             self.parts.append(data)
 
 
-QUOTES = str.maketrans({'‘': "'", '’': "'", '‚': "'", '′': "'",
-                        '“': '"', '”': '"', '„': '"', '″': '"',
-                        '–': '-', '—': '-', '−': '-', ' ': ' ',
-                        '­': None, '​': None})
+QUOTES = str.maketrans(
+    {
+        '‘': "'",
+        '’': "'",
+        '‚': "'",
+        '′': "'",
+        '“': '"',
+        '”': '"',
+        '„': '"',
+        '″': '"',
+        '–': '-',
+        '—': '-',
+        '−': '-',
+        ' ': ' ',
+        '­': None,
+        '​': None,
+    }
+)
 
 
 def norm(s):
@@ -123,7 +171,9 @@ def text_lines(markup):
     p.feed(markup)
     p.close()
     lines = [norm(l) for l in ''.join(p.parts).split('\n')]
-    return [l for l in lines if len(l) >= 8 and len(l.split()) >= 2], norm(''.join(p.title))
+    return [l for l in lines if len(l) >= 8 and len(l.split()) >= 2], norm(
+        ''.join(p.title)
+    )
 
 
 SNAPSHOT_LINK = re.compile(r'\s?<a class="archive-snapshot"[^>]*>.*?</a>', re.S)
@@ -141,6 +191,7 @@ def page_text(markup):
 
 
 # ------------------------------------------------------------------ files
+
 
 def find_file(root, rel):
     """The file a reference names, as the build may have repaired it: Flash video
@@ -180,7 +231,9 @@ def ci_path(root, rel):
         except OSError:
             return None
         exact = [parts[i]] if parts[i] in names else []
-        for n in exact + [n for n in names if n.lower() == parts[i].lower() and n != parts[i]]:
+        for n in exact + [
+            n for n in names if n.lower() == parts[i].lower() and n != parts[i]
+        ]:
             hit = walk(os.path.join(cur, n), i + 1)
             if hit:
                 return hit
@@ -189,9 +242,11 @@ def ci_path(root, rel):
     return walk(root, 0)
 
 
-REF_ATTR = re.compile(r'''\b(?:src|href|poster|data|value|lowsrc)\s*=\s*(?:"([^"]*)"|'([^']*)')''', re.I)
-SRCSET = re.compile(r'''\bsrcset\s*=\s*(?:"([^"]*)"|'([^']*)')''', re.I)
-ABS_URL = re.compile(r'''(?:https?:)?//[^\s"'<>()\\]+''', re.I)
+REF_ATTR = re.compile(
+    r"""\b(?:src|href|poster|data|value|lowsrc)\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.I
+)
+SRCSET = re.compile(r"""\bsrcset\s*=\s*(?:"([^"]*)"|'([^']*)')""", re.I)
+ABS_URL = re.compile(r"""(?:https?:)?//[^\s"'<>()\\]+""", re.I)
 
 
 def refs(markup):
@@ -209,7 +264,7 @@ def refs(markup):
     # non-URL attribute values separately for embeds such as flashvars.
     embedded = [r for r in out if not re.match(r'^\s*(?:https?:)?//', r, re.I)]
     text = SRCSET.sub(' ', REF_ATTR.sub(' ', markup)) + '\n' + '\n'.join(embedded)
-    for _ in range(3):          # player.php?file=https%3A%2F%2F...
+    for _ in range(3):  # player.php?file=https%3A%2F%2F...
         for m in ABS_URL.finditer(text):
             out.add(html.unescape(m.group(0)).rstrip('.,;'))
         # Decode URLs that have not yet been extracted. Decoding an already
@@ -219,37 +274,57 @@ def refs(markup):
         if new == unmatched:
             break
         text = new
-    for r in list(out):         # a video inside a player's query string
+    for r in list(out):  # a video inside a player's query string
         q = urllib.parse.urlsplit(r).query
         for _, v in urllib.parse.parse_qsl(q):
             if re.match(r'(?:https?:)?//', v):
                 out.add(v)
     return {r.strip() for r in out if r.strip()}
 
+
 # Match the bare references repaired by lib/fixup.py. Explicit relative paths
 # (./example.org, uploads/example.org) are still checked as local files.
 BARE_EMAIL = re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}', re.I)
 BARE_DOMAIN = re.compile(
     r'(?:[a-z0-9-]+\.)+(?:se|com|org|net|nu|eu|uk|de|fi|no|dk|is|io|tv|me|info|biz|edu|gov|int|jp|fr|nl|ca|us|au)'
-    r'(?=[/?#]|$)', re.I)
+    r'(?=[/?#]|$)',
+    re.I,
+)
 
 
 # ------------------------------------------------------------------ one archive
 
+
 class Site:
     def __init__(self, host, path, wp, root, others):
-        self.host, self.path, self.wp, self.root, self.others = host, path, wp, root, others
+        self.host, self.path, self.wp, self.root, self.others = (
+            host,
+            path,
+            wp,
+            root,
+            others,
+        )
         self.ours = {h.lower().removeprefix('www.') for h, *_ in others}
         self.name = host + path.rstrip('/')
         self.url = f'https://{host}{path}'
         self.lines, self.problems, self.counts = [], 0, {}
         self.problem_lines = []
         fl = os.path.join(root, '.archive', 'fix-list.txt')
-        self.fixlist = open(fl, encoding='utf-8', errors='replace').read() if os.path.isfile(fl) else ''
+        self.fixlist = (
+            open(fl, encoding='utf-8', errors='replace').read()
+            if os.path.isfile(fl)
+            else ''
+        )
         self.fixnorm = norm(re.sub(r'<[^>]+>', ' ', self.fixlist))
         # the text of each "find:", to recognise lines a fix-list rule changed
-        self.finds = [f for f in (norm(re.sub(r'<[^>]+>', ' ', m))
-                                  for m in re.findall(r'^find:\s*(.+?)\s*$', self.fixlist, re.M)) if len(f) >= 5]
+        self.finds = [
+            f
+            for f in (
+                norm(re.sub(r'<[^>]+>', ' ', m))
+                for m in re.findall(r'^find:\s*(.+?)\s*$', self.fixlist, re.M)
+            )
+            if len(f) >= 5
+        ]
         self.removes = re.findall(r'^remove:\s*(.+?)\s*$', self.fixlist, re.M)
         # Built with PROTECTED_CONTENT=skip: password-protected pages hold a note,
         # not their content. Archives from before the setting kept the content.
@@ -262,7 +337,11 @@ class Site:
         # Files the build's inventory left for a person to decide on.
         self.unreviewed = (report.get('deploy') or {}).get('review') or []
         ie = os.path.join(root, '.archive', 'inventory-excluded.txt')
-        self.excluded = set(open(ie, encoding='utf-8').read().split('\n')) - {''} if os.path.isfile(ie) else set()
+        self.excluded = (
+            set(open(ie, encoding='utf-8').read().split('\n')) - {''}
+            if os.path.isfile(ie)
+            else set()
+        )
         self.pagecache = {}
 
     def count(self, key, n=1):
@@ -278,11 +357,17 @@ class Site:
         """The report for scripts and agents: the counts under stable names
         (spaces become underscores) and every problem line. No timestamp, so
         verifying an unchanged archive twice writes the same file."""
-        return {'tool': 'wp-static-archive-verify', 'archive': self.name,
-                'url': self.url, 'root': str(self.root), 'install': str(self.wp),
-                'ok': not self.problems, 'problems': self.problems,
-                'counts': {k.replace(' ', '_'): v for k, v in sorted(self.counts.items())},
-                'problem_lines': self.problem_lines}
+        return {
+            'tool': 'wp-static-archive-verify',
+            'archive': self.name,
+            'url': self.url,
+            'root': str(self.root),
+            'install': str(self.wp),
+            'ok': not self.problems,
+            'problems': self.problems,
+            'counts': {k.replace(' ', '_'): v for k, v in sorted(self.counts.items())},
+            'problem_lines': self.problem_lines,
+        }
 
     # -- where a WordPress URL lives in the archive
     def rel_of(self, url):
@@ -295,7 +380,7 @@ class Site:
             return None
         if not (s.path + '/').startswith(self.path) and s.path != self.path.rstrip('/'):
             return None
-        return s.path[len(self.path):] if s.path.startswith(self.path) else '', s.query
+        return s.path[len(self.path) :] if s.path.startswith(self.path) else '', s.query
 
     def page_file(self, url):
         r = self.rel_of(url)
@@ -310,7 +395,11 @@ class Site:
                 c = os.path.join(folder, 'index.html')
             if os.path.isfile(c):
                 return c
-            if not query and raw.strip('/') and os.path.isfile(folder.rstrip('/') + '.html'):
+            if (
+                not query
+                and raw.strip('/')
+                and os.path.isfile(folder.rstrip('/') + '.html')
+            ):
                 return folder.rstrip('/') + '.html'
         return None
 
@@ -324,21 +413,30 @@ class Site:
                 if name == 'index.html':
                     nxt = os.path.join(folder, str(n), 'index.html')
                 elif name.startswith('index.html@'):
-                    nxt = os.path.join(folder, name[:-len('.html')] + f'&page={n}.html')
+                    nxt = os.path.join(
+                        folder, name[: -len('.html')] + f'&page={n}.html'
+                    )
                 else:
                     break
                 if not os.path.isfile(nxt):
                     break
-                text += ' ' + page_text(open(nxt, encoding='utf-8', errors='replace').read())[0]
+                text += (
+                    ' '
+                    + page_text(open(nxt, encoding='utf-8', errors='replace').read())[0]
+                )
             self.pagecache[f] = text, title
         return self.pagecache[f]
 
     # -- the checks
     def run(self):
         items = []
-        for extra in ([], ['--skip-themes']):   # some old themes crash under wp-cli
-            out = subprocess.run(['wp', 'eval-file', HELPER, 'verify-dump'] + extra, cwd=self.wp,
-                                 capture_output=True, text=True)
+        for extra in ([], ['--skip-themes']):  # some old themes crash under wp-cli
+            out = subprocess.run(
+                ['wp', 'eval-file', HELPER, 'verify-dump'] + extra,
+                cwd=self.wp,
+                capture_output=True,
+                text=True,
+            )
             for l in out.stdout.splitlines():
                 try:
                     items.append(json.loads(l))
@@ -346,8 +444,10 @@ class Site:
                     pass
             if any(i.get('kind') == 'site' for i in items):
                 if extra:
-                    self.say('  rendered without the theme (it fails under wp-cli); theme shortcodes '
-                             'show up as unrendered')
+                    self.say(
+                        '  rendered without the theme (it fails under wp-cli); theme shortcodes '
+                        'show up as unrendered'
+                    )
                 break
             items = []
         if not any(i.get('kind') == 'site' for i in items):
@@ -369,7 +469,7 @@ class Site:
         for p in posts:
             self.count('pages')
             f = self.page_file(p['url'])
-            label = f"{p['type']} {p['id']} {p['url']}"
+            label = f'{p["type"]} {p["id"]} {p["url"]}'
             if not f:
                 self.say(f'MISSING PAGE  {label}', True)
                 self.count('pages missing')
@@ -378,12 +478,16 @@ class Site:
             want_title = norm(re.sub(r'<[^>]+>', '', p['title']))
             if want_title and want_title not in text and want_title not in title:
                 if self.rel_of(p['url']) == ('', ''):
-                    self.say(f'  front page title not shown by the theme  {label}: {want_title!r}')
+                    self.say(
+                        f'  front page title not shown by the theme  {label}: {want_title!r}'
+                    )
                 else:
                     self.say(f'TITLE MISSING  {label}: {want_title!r}', True)
                     self.count('titles missing')
             if p.get('protected') and self.protected_skipped:
-                self.say(f'  password-protected, left out (PROTECTED_CONTENT=skip)  {label}')
+                self.say(
+                    f'  password-protected, left out (PROTECTED_CONTENT=skip)  {label}'
+                )
                 self.count('pages protected and left out')
                 continue
             lines, _ = text_lines(p['content'])
@@ -399,7 +503,9 @@ class Site:
             # comments_template()): if none of them is on the page, the live
             # site didn't show them either. Only some missing is a loss.
             if said and not any(l in text for l in said):
-                self.say(f'  {len(p["comments"])} comments not shown by the theme  {label}')
+                self.say(
+                    f'  {len(p["comments"])} comments not shown by the theme  {label}'
+                )
                 self.count('comments not shown by the theme', len(p['comments']))
                 lines = [l for l in lines if l not in said]
             for line in dict.fromkeys(lines):
@@ -411,24 +517,38 @@ class Site:
                 # only the text between the tags.
                 if SHORTCODE.search(line):
                     self.count('text unrendered shortcodes')
-                    gone = [s for s in map(norm, SHORTCODE.split(line)) if len(s) >= 8 and s not in text]
+                    gone = [
+                        s
+                        for s in map(norm, SHORTCODE.split(line))
+                        if len(s) >= 8 and s not in text
+                    ]
                     if not gone:
                         continue
                     line = ' … '.join(gone)
                 if line in pings:
-                    self.say(f'  pingback not shown by the theme  {label}: {line[:120]!r}')
+                    self.say(
+                        f'  pingback not shown by the theme  {label}: {line[:120]!r}'
+                    )
                     self.count('text pingbacks not shown')
                 elif line in self.fixnorm or any(f in line for f in self.finds):
                     self.say(f'  text changed by the fix list  {label}: {line[:120]!r}')
                     self.count('text by fix list')
-                elif re.search(r'flash player|adobe flash|macromedia|javascript (is )?(disabled|enabled)', line):
+                elif re.search(
+                    r'flash player|adobe flash|macromedia|javascript (is )?(disabled|enabled)',
+                    line,
+                ):
                     self.say(f'  Flash notice dropped  {label}: {line[:120]!r}')
                     self.count('text Flash notices')
-                elif line == 'view larger map' and 'class="archive-map"' in open(
-                        f, encoding='utf-8', errors='replace').read():
+                elif (
+                    line == 'view larger map'
+                    and 'class="archive-map"'
+                    in open(f, encoding='utf-8', errors='replace').read()
+                ):
                     # An old Google Maps frame's caption link: the modernizer's
                     # OpenStreetMap figure has a link of its own in its place.
-                    self.say(f'  map link replaced by the OpenStreetMap figure  {label}')
+                    self.say(
+                        f'  map link replaced by the OpenStreetMap figure  {label}'
+                    )
                     self.count('text map links replaced')
                 else:
                     self.say(f'TEXT MISSING  {label}: {line[:160]!r}', True)
@@ -438,7 +558,9 @@ class Site:
         self.check_cross(cross)
 
     def check_ref(self, ref, base, label, cross):
-        if ref.lower().startswith(('mailto:', 'javascript:', 'data:', 'tel:', '#')) or BARE_EMAIL.fullmatch(ref):
+        if ref.lower().startswith(
+            ('mailto:', 'javascript:', 'data:', 'tel:', '#')
+        ) or BARE_EMAIL.fullmatch(ref):
             return
         url = urllib.parse.urljoin(base, ref)
         s = urllib.parse.urlsplit(url)
@@ -446,22 +568,29 @@ class Site:
             return
         ext = os.path.splitext(urllib.parse.unquote(s.path))[1].lstrip('.').lower()
         if ext in PAGE_EXT:
-            return              # pages: the build's link check covers them
+            return  # pages: the build's link check covers them
         r = self.rel_of(url)
         if r is None:
             if BARE_DOMAIN.match(ref):
                 return
             host = (s.hostname or '').lower().removeprefix('www.')
             if host in self.ours:
-                cross.setdefault(urllib.parse.urlunsplit(('https', s.netloc, s.path, s.query, '')), label)
+                cross.setdefault(
+                    urllib.parse.urlunsplit(('https', s.netloc, s.path, s.query, '')),
+                    label,
+                )
             return
         rel = urllib.parse.unquote(r[0])
         # A domain-like name can also be a local file. Keep verifying it if
         # either tree contains it, so a dropped file still reports FILE LOST.
-        if BARE_DOMAIN.match(ref) and not any(find_file(root, rel)[0] for root in (self.root, self.wp)):
+        if BARE_DOMAIN.match(ref) and not any(
+            find_file(root, rel)[0] for root in (self.root, self.wp)
+        ):
             return
         if ext == 'swf' and rel.startswith('wp-content/plugins/'):
-            self.count('Flash players replaced')     # a plugin's player; the archive uses <video>
+            self.count(
+                'Flash players replaced'
+            )  # a plugin's player; the archive uses <video>
             return
         self.count('files referenced')
         path, how = find_file(self.root, rel)
@@ -472,7 +601,9 @@ class Site:
         if r[1] and find_file(self.root, rel + '@' + r[1])[0]:
             return
         if find_file(self.wp, rel)[0]:
-            self.say(f'FILE LOST  {rel}  (in the install, not in the archive; {label})', True)
+            self.say(
+                f'FILE LOST  {rel}  (in the install, not in the archive; {label})', True
+            )
             self.count('files lost')
         else:
             self.say(f'  file missing on the live site too  {rel}  ({label})')
@@ -485,7 +616,9 @@ class Site:
             if code in (200, 401):
                 continue
             if code == 404 and not self.in_other_install(url):
-                self.say(f'  cross-site file missing on the live site too  {url}  ({label})')
+                self.say(
+                    f'  cross-site file missing on the live site too  {url}  ({label})'
+                )
                 self.count('files broken before')
                 continue
             self.say(f'CROSS-SITE FILE {code}  {url}  ({label})', True)
@@ -498,15 +631,18 @@ class Site:
         host = (s.hostname or '').lower().removeprefix('www.')
         for h, path, wp, _ in self.others:
             if h.lower().removeprefix('www.') == host and s.path.startswith(path):
-                return bool(find_file(wp, urllib.parse.unquote(s.path[len(path):]))[0])
-        return True     # not an archived site: cannot tell, so report it
+                return bool(find_file(wp, urllib.parse.unquote(s.path[len(path) :]))[0])
+        return True  # not an archived site: cannot tell, so report it
 
     def check_terms(self, terms):
         self.say('## Categories and tags')
         for t in terms:
             self.count('terms')
             if not self.page_file(t['url']):
-                self.say(f"MISSING TERM PAGE  {t['taxonomy']} {t['name']!r} ({t['count']} posts) {t['url']}", True)
+                self.say(
+                    f'MISSING TERM PAGE  {t["taxonomy"]} {t["name"]!r} ({t["count"]} posts) {t["url"]}',
+                    True,
+                )
                 self.count('terms missing')
 
     def check_disk(self):
@@ -514,9 +650,22 @@ class Site:
         ex = os.path.join(REPORTS, '.exclude')
         with open(ex, 'w') as fh:
             fh.write('\n'.join(EXCLUDES) + '\n')
-        out = subprocess.run(['rsync', '-rn', '--size-only', '--exclude-from', ex,
-                              '--out-format', '%n', self.wp + '/', self.root + '/'],
-                             capture_output=True, text=True, errors='surrogateescape')
+        out = subprocess.run(
+            [
+                'rsync',
+                '-rn',
+                '--size-only',
+                '--exclude-from',
+                ex,
+                '--out-format',
+                '%n',
+                self.wp + '/',
+                self.root + '/',
+            ],
+            capture_output=True,
+            text=True,
+            errors='surrogateescape',
+        )
         for err in out.stderr.splitlines():
             self.say(f'  rsync: {err}')
         for rel in out.stdout.splitlines():
@@ -525,10 +674,16 @@ class Site:
             self.count('disk files differing')
             ext = os.path.splitext(rel)[1].lstrip('.').lower()
             here = os.path.join(self.root, rel)
-            if ext in ('flv', 'f4v') and os.path.isfile(os.path.splitext(here)[0] + '.mp4'):
+            if ext in ('flv', 'f4v') and os.path.isfile(
+                os.path.splitext(here)[0] + '.mp4'
+            ):
                 self.count('disk Flash converted')
-            elif any(fnmatch.fnmatch(rel, g.strip('/')) or rel.startswith(g.strip('/').rstrip('*') + '/')
-                     or fnmatch.fnmatch(rel, g.strip('/') + '/*') for g in self.removes):
+            elif any(
+                fnmatch.fnmatch(rel, g.strip('/'))
+                or rel.startswith(g.strip('/').rstrip('*') + '/')
+                or fnmatch.fnmatch(rel, g.strip('/') + '/*')
+                for g in self.removes
+            ):
                 self.say(f'  left out by the fix list  {rel}')
                 self.count('disk removed by fix list')
             elif rel in self.excluded:
@@ -538,8 +693,11 @@ class Site:
                 if ext in TEXT_EXT:
                     self.count('disk text rewritten')
                 else:
-                    self.say(f'DIFFERENT SIZE  {rel}  ({os.path.getsize(os.path.join(self.wp, rel))} '
-                             f'in the install, {os.path.getsize(here)} in the archive)', True)
+                    self.say(
+                        f'DIFFERENT SIZE  {rel}  ({os.path.getsize(os.path.join(self.wp, rel))} '
+                        f'in the install, {os.path.getsize(here)} in the archive)',
+                        True,
+                    )
                     self.count('disk changed')
             elif ci_path(self.root, rel):
                 self.count('disk letter case')
@@ -554,8 +712,15 @@ _heads = {}
 def head(url):
     if url not in _heads:
         s = urllib.parse.urlsplit(url)
-        safe = urllib.parse.urlunsplit((s.scheme, s.netloc, urllib.parse.quote(s.path, safe='/%:@!$&\'()*+,;='),
-                                        urllib.parse.quote(s.query, safe='=&%/:+,;@'), ''))
+        safe = urllib.parse.urlunsplit(
+            (
+                s.scheme,
+                s.netloc,
+                urllib.parse.quote(s.path, safe="/%:@!$&'()*+,;="),
+                urllib.parse.quote(s.query, safe='=&%/:+,;@'),
+                '',
+            )
+        )
         req = urllib.request.Request(safe, method='HEAD', headers={'User-Agent': UA})
         try:
             _heads[url] = urllib.request.urlopen(req, timeout=30).status
@@ -568,11 +733,19 @@ def head(url):
 
 # ------------------------------------------------------------------ main
 
-COLS = [('pages', 'pages'), ('pages missing', 'pg miss'), ('text lines', 'lines'),
-        ('text missing', 'txt miss'), ('files referenced', 'files'), ('files lost', 'lost'),
-        ('files broken before', 'broken before'), ('cross-site broken', 'x-site'),
-        ('terms missing', 'term miss'), ('disk left behind', 'left behind'),
-        ('disk changed', 'size diff')]
+COLS = [
+    ('pages', 'pages'),
+    ('pages missing', 'pg miss'),
+    ('text lines', 'lines'),
+    ('text missing', 'txt miss'),
+    ('files referenced', 'files'),
+    ('files lost', 'lost'),
+    ('files broken before', 'broken before'),
+    ('cross-site broken', 'x-site'),
+    ('terms missing', 'term miss'),
+    ('disk left behind', 'left behind'),
+    ('disk changed', 'size diff'),
+]
 
 
 def main(chosen, live, tag=''):
@@ -586,25 +759,37 @@ def main(chosen, live, tag=''):
     for c in chosen:
         name, host, path, wp, root = c.name, c.host, c.path, c.install, c.archive
         if not os.path.isdir(wp) or not os.path.isdir(root):
-            print(f'{name}: skipped, {wp if not os.path.isdir(wp) else root} is gone', file=sys.stderr)
+            print(
+                f'{name}: skipped, {wp if not os.path.isdir(wp) else root} is gone',
+                file=sys.stderr,
+            )
             continue
         print(f'checking {name} ...', file=sys.stderr, flush=True)
         s = Site(host, path, wp, root, found).run()
         rep = os.path.join(REPORTS, name.replace('/', '_') + tag + '.txt')
         with open(rep, 'w', encoding='utf-8', errors='surrogateescape') as fh:
             fh.write(f'# {name}: archive {root} vs install {wp}\n')
-            fh.write('# ' + ', '.join(f'{k}: {v}' for k, v in sorted(s.counts.items())) + '\n\n')
+            fh.write(
+                '# '
+                + ', '.join(f'{k}: {v}' for k, v in sorted(s.counts.items()))
+                + '\n\n'
+            )
             fh.write('\n'.join(s.lines) + '\n')
-        with open(rep[:-4] + '.json', 'w', encoding='utf-8', errors='surrogateescape') as fh:
+        with open(
+            rep[:-4] + '.json', 'w', encoding='utf-8', errors='surrogateescape'
+        ) as fh:
             json.dump(s.as_json(), fh, indent=2, ensure_ascii=False)
             fh.write('\n')
         sites.append(s)
     if not sites:
         sys.exit('no archives matched')
     w = max(len(s.name) for s in sites)
-    print(f"{'archive':<{w}}  " + '  '.join(h for _, h in COLS) + '  problems')
+    print(f'{"archive":<{w}}  ' + '  '.join(h for _, h in COLS) + '  problems')
     for s in sites:
-        print(f'{s.name:<{w}}  ' + '  '.join(f'{s.counts.get(k, 0):>{len(h)}}' for k, h in COLS)
-              + f'  {s.problems:>8}')
+        print(
+            f'{s.name:<{w}}  '
+            + '  '.join(f'{s.counts.get(k, 0):>{len(h)}}' for k, h in COLS)
+            + f'  {s.problems:>8}'
+        )
     print(f'\nDetails: {REPORTS}/<host>_<path>.txt (lines in CAPITALS are problems).')
     return 1 if any(s.problems for s in sites) else 0

@@ -14,6 +14,7 @@ Snapshots and restored archives are hard links into the live archive, like the
 archive is into the install: correct only while nothing writes through a file
 in place (AGENTS.md). The tool replaces files, so this holds for its own builds.
 """
+
 import contextlib, difflib, glob, os, re, shlex, shutil, subprocess, sys, tempfile, threading, time
 
 LIB = os.path.dirname(os.path.realpath(__file__))
@@ -22,15 +23,34 @@ NGINX_DIR = os.environ.get('NGINX_DIR', '/etc/nginx')
 TEXT = {'.html', '.htm', '.css', '.js', '.txt', '.json', '.xml', '.tsv', '.svg'}
 IGNORED = {'.archive/wget.log'}
 STAMPS = [
-    (re.compile(rb'wp-static-archive \d{4}\.\d{2}\.\d{2}(?:\.\d+)?'), rb'wp-static-archive VERSION'),
+    (
+        re.compile(rb'wp-static-archive \d{4}\.\d{2}\.\d{2}(?:\.\d+)?'),
+        rb'wp-static-archive VERSION',
+    ),
     (re.compile(rb'(Archived(?: by [^\n<]+?)? on )\d{4}-\d{2}-\d{2}'), rb'\1DATE'),
     (re.compile(rb'(wp-static-archive VERSION, )\d{4}-\d{2}-\d{2}'), rb'\1DATE'),
-    (re.compile(rb'(# Static archive made by wp-static-archive on )\d{4}-\d{2}-\d{2}'), rb'\1DATE'),
+    (
+        re.compile(
+            rb'(# Static archive made by wp-static-archive on )\d{4}-\d{2}-\d{2}'
+        ),
+        rb'\1DATE',
+    ),
 ]
 # Report files whose line count says something about the build's quality.
-REPORTS = ['unpublished.txt', 'missing.txt', 'php-links.txt', 'soft404.txt', 'offsite.txt',
-           'fixes.txt', 'modernize.txt', 'videos.txt', 'protected.txt', 'redirects.tsv',
-           'inventory-pending.txt', 'inventory-excluded.txt']
+REPORTS = [
+    'unpublished.txt',
+    'missing.txt',
+    'php-links.txt',
+    'soft404.txt',
+    'offsite.txt',
+    'fixes.txt',
+    'modernize.txt',
+    'videos.txt',
+    'protected.txt',
+    'redirects.tsv',
+    'inventory-pending.txt',
+    'inventory-excluded.txt',
+]
 
 
 def in_dir(base, site):
@@ -39,13 +59,17 @@ def in_dir(base, site):
 
 
 def state_dir(*parts):
-    d = os.path.join(os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),
-                     'wp-static-archive', *parts)
+    d = os.path.join(
+        os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),
+        'wp-static-archive',
+        *parts,
+    )
     os.makedirs(d, exist_ok=True)
     return d
 
 
 # ------------------------------------------------------------------ build, deploy, candidate
+
 
 def run_builds(jobs, done):
     """lib/build.sh for each (site, args), one after another. One job runs in
@@ -54,12 +78,13 @@ def run_builds(jobs, done):
         site, args = jobs[0]
         return subprocess.run([BUILD, *args]).returncode
     if any({'--deploy', '--candidate', '--promote'} & set(args) for _, args in jobs):
-        subprocess.run(['sudo', '-v'], check=True)      # ask once, up front
+        subprocess.run(['sudo', '-v'], check=True)  # ask once, up front
     stop = threading.Event()
 
     def keep_sudo():
         while not stop.wait(60):
             subprocess.run(['sudo', '-n', '-v'], capture_output=True)
+
     threading.Thread(target=keep_sudo, daemon=True).start()
     logs = state_dir('logs')
     results = []
@@ -72,19 +97,28 @@ def run_builds(jobs, done):
                 p = subprocess.run([BUILD, *args], stdout=fh, stderr=subprocess.STDOUT)
             took = f'{time.time() - start:.0f}s'
             results.append((site.name, p.returncode))
-            print(f'    {"ok" if p.returncode == 0 else "FAILED (exit %d)" % p.returncode}, {took}')
+            print(
+                f'    {"ok" if p.returncode == 0 else "FAILED (exit %d)" % p.returncode}, {took}'
+            )
             if p.returncode:
-                tail = open(log, encoding='utf-8', errors='replace').read().splitlines()[-3:]
+                tail = (
+                    open(log, encoding='utf-8', errors='replace')
+                    .read()
+                    .splitlines()[-3:]
+                )
                 print('    ' + '\n    '.join(tail))
     finally:
         stop.set()
     failed = [n for n, rc in results if rc]
-    print(f'\n{len(results) - len(failed)} {done}, {len(failed)} failed'
-          + (': ' + ', '.join(failed) if failed else ''))
+    print(
+        f'\n{len(results) - len(failed)} {done}, {len(failed)} failed'
+        + (': ' + ', '.join(failed) if failed else '')
+    )
     return 1 if failed else 0
 
 
 # ------------------------------------------------------------------ snapshot
+
 
 def snapshot(base, sites):
     if os.path.exists(base) and os.listdir(base):
@@ -100,6 +134,7 @@ def snapshot(base, sites):
 
 
 # ------------------------------------------------------------------ compare
+
 
 def files(root):
     out = {}
@@ -130,7 +165,11 @@ def same(a, b):
 
 
 def lines(p):
-    return len(open(p, encoding='utf-8', errors='replace').read().splitlines()) if os.path.isfile(p) else None
+    return (
+        len(open(p, encoding='utf-8', errors='replace').read().splitlines())
+        if os.path.isfile(p)
+        else None
+    )
 
 
 def compare(sites, snapshots=None, candidates=None, strict=False):
@@ -156,24 +195,51 @@ def compare(sites, snapshots=None, candidates=None, strict=False):
         added = sorted(new.keys() - old.keys())
         removed = sorted(old.keys() - new.keys())
         changed = sorted(f for f in old.keys() & new.keys() if not same(old[f], new[f]))
-        pages = lambda fs: [f for f in fs if not f.startswith('.archive/') and f.endswith(('.html', '.htm'))]
-        rest = lambda fs: [f for f in fs if not f.startswith('.archive/') and not f.endswith(('.html', '.htm'))]
+        pages = lambda fs: [
+            f
+            for f in fs
+            if not f.startswith('.archive/') and f.endswith(('.html', '.htm'))
+        ]
+        rest = lambda fs: [
+            f
+            for f in fs
+            if not f.startswith('.archive/') and not f.endswith(('.html', '.htm'))
+        ]
         deltas = []
         for r in REPORTS:
-            a, b = lines(os.path.join(old_dir, '.archive', r)), lines(os.path.join(new_dir, '.archive', r))
+            a, b = (
+                lines(os.path.join(old_dir, '.archive', r)),
+                lines(os.path.join(new_dir, '.archive', r)),
+            )
             if a != b:
-                deltas.append(f'{r} {a if a is not None else "-"}->{b if b is not None else "-"}')
+                deltas.append(
+                    f'{r} {a if a is not None else "-"}->{b if b is not None else "-"}'
+                )
                 if (b or 0) > (a or 0):
-                    problems.append(f'{s.name}: .archive/{r} grew from {a or 0} to {b} lines')
+                    problems.append(
+                        f'{s.name}: .archive/{r} grew from {a or 0} to {b} lines'
+                    )
         lost = [f for f in removed if not f.startswith('.archive/')]
         if lost:
             problems.append(f'{s.name}: {len(lost)} files gone, e.g. {lost[0]}')
-        rows.append((s.name, len(pages(changed)), len(pages(added)), len(pages(removed)),
-                     len(rest(changed)) + len(rest(added)) + len(rest(removed)), deltas))
+        rows.append(
+            (
+                s.name,
+                len(pages(changed)),
+                len(pages(added)),
+                len(pages(removed)),
+                len(rest(changed)) + len(rest(added)) + len(rest(removed)),
+                deltas,
+            )
+        )
         detail = os.path.join(outdir, s.name.replace('/', '_') + '.txt')
         with open(detail, 'w', encoding='utf-8') as fh:
             fh.write(f'# {s.name}: {news} {new_dir} vs {olds} {old_dir}\n')
-            for title, fs in (('ADDED', added), ('REMOVED', removed), ('CHANGED', changed)):
+            for title, fs in (
+                ('ADDED', added),
+                ('REMOVED', removed),
+                ('CHANGED', changed),
+            ):
                 fh.write(f'\n## {title} ({len(fs)})\n' + ''.join(f'{f}\n' for f in fs))
             fh.write('\n## REPORT LINE COUNTS\n' + ''.join(f'{d}\n' for d in deltas))
             fh.write('\n## DIFFS (changed text files, first 60 lines each)\n')
@@ -182,14 +248,20 @@ def compare(sites, snapshots=None, candidates=None, strict=False):
                     continue
                 a = normalized(old[f]).decode('utf-8', 'replace').splitlines()
                 b = normalized(new[f]).decode('utf-8', 'replace').splitlines()
-                diff = list(difflib.unified_diff(a, b, f'{olds}/{f}', f'{news}/{f}', lineterm='', n=1))
+                diff = list(
+                    difflib.unified_diff(
+                        a, b, f'{olds}/{f}', f'{news}/{f}', lineterm='', n=1
+                    )
+                )
                 fh.write('\n'.join(diff[:60]) + ('\n...\n' if len(diff) > 60 else '\n'))
     if not rows:
         sys.exit('nothing compared')
     w = max(len(r[0]) for r in rows)
     print(f'{"site":<{w}}  pages changed  added  removed  other files  report lines')
     for n, ch, ad, rm, ot, deltas in rows:
-        print(f'{n:<{w}}  {ch:>13}  {ad:>5}  {rm:>7}  {ot:>11}  {", ".join(deltas) or "-"}')
+        print(
+            f'{n:<{w}}  {ch:>13}  {ad:>5}  {rm:>7}  {ot:>11}  {", ".join(deltas) or "-"}'
+        )
     print(f'\nDetails and diffs: {outdir}/<host>_<path>.txt')
     if strict and problems:
         print('\nstrict: failed\n  ' + '\n  '.join(problems), file=sys.stderr)
@@ -197,6 +269,7 @@ def compare(sites, snapshots=None, candidates=None, strict=False):
 
 
 # ------------------------------------------------------------------ inventory
+
 
 def fixes_dir(config):
     found = os.environ.get('FIXES_DIR')
@@ -215,25 +288,48 @@ def inventory(sites, config, label=''):
     total = {'files': 0, 'excluded': 0, 'pending': 0}
     out = []
     for s in sites:
-        fixes = os.path.join(fdir, s.host, (s.sub.replace('/', '-') if s.sub else '_root') + '.txt')
+        fixes = os.path.join(
+            fdir, s.host, (s.sub.replace('/', '-') if s.sub else '_root') + '.txt'
+        )
         with tempfile.TemporaryDirectory() as reports:
-            p = subprocess.run([sys.executable, '-I', tool, '--site', s.archive, '--reports', reports,
-                                '--fixes', fixes, '--report-only'], capture_output=True, text=True)
+            p = subprocess.run(
+                [
+                    sys.executable,
+                    '-I',
+                    tool,
+                    '--site',
+                    s.archive,
+                    '--reports',
+                    reports,
+                    '--fixes',
+                    fixes,
+                    '--report-only',
+                ],
+                capture_output=True,
+                text=True,
+            )
             if p.returncode:
-                print(f'{s.name}{label}: inventory failed: {p.stderr.strip()[:300]}', file=sys.stderr)
+                print(
+                    f'{s.name}{label}: inventory failed: {p.stderr.strip()[:300]}',
+                    file=sys.stderr,
+                )
                 continue
             c = dict(l.split('=', 1) for l in p.stdout.split())
             text = open(os.path.join(reports, 'inventory.txt'), encoding='utf-8').read()
         total['files'] += int(c['INV_FILES'])
         total['excluded'] += int(c['INV_EXCLUDED'])
         total['pending'] += int(c['INV_PENDING'])
-        print(f'{s.name}{label}: {c["INV_FILES"]} files, {c["INV_UNREFERENCED"]} linked from no page, '
-              f'{c["INV_EXCLUDED"]} would be left out, {c["INV_ALLOWED"]} allowed, {c["INV_PENDING"]} awaiting review')
+        print(
+            f'{s.name}{label}: {c["INV_FILES"]} files, {c["INV_UNREFERENCED"]} linked from no page, '
+            f'{c["INV_EXCLUDED"]} would be left out, {c["INV_ALLOWED"]} allowed, {c["INV_PENDING"]} awaiting review'
+        )
         if int(c['INV_EXCLUDED']) or int(c['INV_PENDING']):
             body = text.split('\nlinked from no page or stylesheet')[0]
             out.append(f'=== {s.name}{label}   (fix list: {fixes})\n{body}')
-    print(f'\nall: {total["files"]} files, {total["excluded"]} would be left out, '
-          f'{total["pending"]} awaiting review')
+    print(
+        f'\nall: {total["files"]} files, {total["excluded"]} would be left out, '
+        f'{total["pending"]} awaiting review'
+    )
     if out:
         print('\n' + '\n\n'.join(out))
 
@@ -252,8 +348,13 @@ def nginx_commands():
     """How restore writes, tests and reloads nginx: the same settings as
     lib/build.sh (SUDO, NGINX_TEST, NGINX_RELOAD), read when called."""
     sudo = shlex.split(os.environ.get('SUDO', 'sudo'))
-    test = shlex.split(os.environ.get('NGINX_TEST') or ' '.join(sudo + ['nginx', '-t', '-q']))
-    reload = shlex.split(os.environ.get('NGINX_RELOAD') or ' '.join(sudo + ['systemctl', 'reload', 'nginx']))
+    test = shlex.split(
+        os.environ.get('NGINX_TEST') or ' '.join(sudo + ['nginx', '-t', '-q'])
+    )
+    reload = shlex.split(
+        os.environ.get('NGINX_RELOAD')
+        or ' '.join(sudo + ['systemctl', 'reload', 'nginx'])
+    )
     return sudo, test, reload
 
 
@@ -273,6 +374,7 @@ def restore(base, site):
     deploy removes it once nginx is done with it), and the list of sites
     records the restored one."""
     import routes, sites as sitelist
+
     n, live, path, name = site.name, site.archive, site.path, site.base
     snap = in_dir(base, site)
     if not os.path.isdir(snap):
@@ -283,9 +385,13 @@ def restore(base, site):
     def read(f):
         with open(f, encoding='utf-8') as fh:
             return fh.read()
+
     old_block = saved_block(read(saved), path) if os.path.isfile(saved) else None
     if old_block is None:
-        print(f'{n}: no saved nginx block in {saved}; the current one is kept', file=sys.stderr)
+        print(
+            f'{n}: no saved nginx block in {saved}; the current one is kept',
+            file=sys.stderr,
+        )
     stamp = time.strftime('%Y%m%d-%H%M%S')
     builds = f'{name}.builds'
     gen_root = os.path.join(builds, stamp)
@@ -293,7 +399,12 @@ def restore(base, site):
     sudo, nginx_test, nginx_reload = nginx_commands()
 
     def write(text):
-        subprocess.run(sudo + ['tee', snippet], input=text.encode(), stdout=subprocess.DEVNULL, check=True)
+        subprocess.run(
+            sudo + ['tee', snippet],
+            input=text.encode(),
+            stdout=subprocess.DEVNULL,
+            check=True,
+        )
 
     def drop_empty(folder):
         while folder.startswith(builds + os.sep):
@@ -318,15 +429,26 @@ def restore(base, site):
     try:
         r = routes.load(snap)
     except SystemExit as e:
-        sys.exit(f'{n}: cannot restore without the snapshot\'s routes ({e.code}); nothing changed')
+        sys.exit(
+            f"{n}: cannot restore without the snapshot's routes ({e.code}); nothing changed"
+        )
     htpasswd = os.path.join(NGINX_DIR, f'htpasswd-{site.host}')
-    if r['protected'] and subprocess.run(sudo + ['test', '-s', htpasswd]).returncode != 0:
-        sys.exit(f"{n}: the snapshot protects {len(r['protected'])} pages and needs {htpasswd}, "
-                 'which does not exist; nothing changed')
+    if (
+        r['protected']
+        and subprocess.run(sudo + ['test', '-s', htpasswd]).returncode != 0
+    ):
+        sys.exit(
+            f'{n}: the snapshot protects {len(r["protected"])} pages and needs {htpasswd}, '
+            'which does not exist; nothing changed'
+        )
     try:
-        block = routes.merged_block(r, old_block if old_block is not None else now, htpasswd, gen_root)
+        block = routes.merged_block(
+            r, old_block if old_block is not None else now, htpasswd, gen_root
+        )
     except routes.KeptBlock as e:
-        sys.exit(f'{n}: the nginx block for {path} cannot serve the snapshot ({e}); nothing changed')
+        sys.exit(
+            f'{n}: the nginx block for {path} cannot serve the snapshot ({e}); nothing changed'
+        )
     if os.path.exists(gen_root):
         sys.exit(f'{n}: {gen_root} exists already; restore again in a second')
 
@@ -339,27 +461,48 @@ def restore(base, site):
 
     # 3. The block, written and tested, not yet reloaded: nginx still serves
     #    what it did.
-    new = re.sub(BLOCK.format(path=re.escape(path)), lambda m: block, current, count=1, flags=re.S)
+    new = re.sub(
+        BLOCK.format(path=re.escape(path)),
+        lambda m: block,
+        current,
+        count=1,
+        flags=re.S,
+    )
     write(new)
     if subprocess.run(nginx_test).returncode != 0:
         write(current)
-        give_up(f'the block for the snapshot fails nginx -t, so the current one was put back; compare '
-                f'{saved} with {snippet} by hand')
+        give_up(
+            f'the block for the snapshot fails nginx -t, so the current one was put back; compare '
+            f'{saved} with {snippet} by hand'
+        )
 
     # 4. The reload is the switch. The folder that was served stays where it
     #    is: old workers may still read it. If the reload failed, nginx may
     #    still have taken it in part, so the staged folder stays too.
     if subprocess.run(nginx_reload).returncode != 0:
         write(current)
-        sys.exit(f'{n}: nginx did not reload, so the current block was put back (reload nginx by hand); '
-                 f'the snapshot stays in {staged}')
+        sys.exit(
+            f'{n}: nginx did not reload, so the current block was put back (reload nginx by hand); '
+            f'the snapshot stays in {staged}'
+        )
     try:
         sitelist.record(site.url, site.install, staged, 'live')
     except OSError as e:
-        sys.exit(f'{n}: nginx serves the snapshot from {staged} now, but the list of sites could not be '
-                 f'updated ({e}). Record it by hand: python3 {LIB}/sites.py record {site.url} '
-                 f'{site.install} {staged} live')
-    print(f'{n}: snapshot put back in {staged}'
-          + (f'; the folder served before stays in {live}' if live and os.path.isdir(live) else ''))
-    print(f'{n}: nginx block ' + (f'put back as it was in {saved}, ' if old_block is not None else 'kept, ')
-          + 'serving the restored folder; nginx reloaded')
+        sys.exit(
+            f'{n}: nginx serves the snapshot from {staged} now, but the list of sites could not be '
+            f'updated ({e}). Record it by hand: python3 {LIB}/sites.py record {site.url} '
+            f'{site.install} {staged} live'
+        )
+    print(
+        f'{n}: snapshot put back in {staged}'
+        + (
+            f'; the folder served before stays in {live}'
+            if live and os.path.isdir(live)
+            else ''
+        )
+    )
+    print(
+        f'{n}: nginx block '
+        + (f'put back as it was in {saved}, ' if old_block is not None else 'kept, ')
+        + 'serving the restored folder; nginx reloaded'
+    )

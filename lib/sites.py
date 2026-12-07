@@ -22,13 +22,16 @@ host when that matches exactly one site.
                         (exit 1 if another site's archive is FOLDER, holds it
                         or is inside it)
 """
+
 import argparse, difflib, glob, os, re, sys, tempfile
 from collections import namedtuple
 
 STATUSES = ('built', 'live')
-HEADER = ('# Sites archived by wp-static-archive: URL, WordPress install, archive folder,\n'
-          '# status (built: a copy only; live: served in WordPress\'s place). Written by\n'
-          '# build and deploy; delete a line to forget a site (its files stay).\n')
+HEADER = (
+    '# Sites archived by wp-static-archive: URL, WordPress install, archive folder,\n'
+    "# status (built: a copy only; live: served in WordPress's place). Written by\n"
+    '# build and deploy; delete a line to forget a site (its files stay).\n'
+)
 
 
 class Site(namedtuple('Site', 'url install archive status')):
@@ -56,7 +59,9 @@ class Site(namedtuple('Site', 'url install archive status')):
         return base_of(self.archive)
 
 
-BUILDS = re.compile(r'(.+)\.builds[/\\][^/\\]+([/\\].+)')     # either separator: tests run on Windows too
+BUILDS = re.compile(
+    r'(.+)\.builds[/\\][^/\\]+([/\\].+)'
+)  # either separator: tests run on Windows too
 
 
 def base_of(archive):
@@ -69,7 +74,9 @@ def base_of(archive):
 
 def config_dir():
     return os.environ.get('WP_STATIC_ARCHIVE_CONFIG') or os.path.join(
-        os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'wp-static-archive')
+        os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'),
+        'wp-static-archive',
+    )
 
 
 def list_file(config=None):
@@ -93,7 +100,9 @@ def load(config=None):
             continue
         parts = line.split('\t')
         if len(parts) != 4 or parts[3] not in STATUSES:
-            sys.exit(f'{path}:{n}: expected URL, install, archive folder and built|live, separated by tabs')
+            sys.exit(
+                f'{path}:{n}: expected URL, install, archive folder and built|live, separated by tabs'
+            )
         sites.append(Site(*parts))
     return sites
 
@@ -127,8 +136,17 @@ def overlapping(sites, url, folder):
 
     def within(a, b):
         return a == b or a.startswith(b.rstrip(os.sep) + os.sep)
-    return [s for s in sites if s.url != url and s.archive
-            and (within(real, os.path.realpath(s.archive)) or within(os.path.realpath(s.archive), real))]
+
+    return [
+        s
+        for s in sites
+        if s.url != url
+        and s.archive
+        and (
+            within(real, os.path.realpath(s.archive))
+            or within(os.path.realpath(s.archive), real)
+        )
+    ]
 
 
 def matches(sites, word):
@@ -137,7 +155,11 @@ def matches(sites, word):
         url = normal_url(word)
         return [s for s in sites if s.url == url]
     w = word.strip('/')
-    for test in (lambda s: s.name == w, lambda s: s.sub == w and s.sub, lambda s: s.host == w):
+    for test in (
+        lambda s: s.name == w,
+        lambda s: s.sub == w and s.sub,
+        lambda s: s.host == w,
+    ):
         found = [s for s in sites if test(s)]
         if found:
             return found
@@ -154,7 +176,9 @@ def find(sites, word):
     if len(found) == 1:
         return found[0]
     if found:
-        raise Unknown(f'{word} could be ' + ', '.join(s.name for s in found) + '; give host/path')
+        raise Unknown(
+            f'{word} could be ' + ', '.join(s.name for s in found) + '; give host/path'
+        )
     names = [s.name for s in sites] + [s.sub for s in sites if s.sub]
     close = difflib.get_close_matches(word.strip('/'), names, n=3)
     hint = f'; did you mean {" or ".join(close)}?' if close else ''
@@ -165,33 +189,51 @@ def find(sites, word):
 
 # ------------------------------------------------------------------ nginx, once
 
+
 def from_nginx(nginx_dir, scheme='https'):
     """The archives nginx serves, from the blocks this tool wrote: for a list of
     sites made after the archives were (import-nginx)."""
     found = []
-    for conf in sorted(glob.glob(os.path.join(nginx_dir, 'snippets', 'static-archive-*.conf'))):
+    for conf in sorted(
+        glob.glob(os.path.join(nginx_dir, 'snippets', 'static-archive-*.conf'))
+    ):
         host = re.search(r'static-archive-(.+)\.conf$', conf).group(1)
         text = open(conf, encoding='utf-8').read()
-        for m in re.finditer(r'# BEGIN static-archive (\S+)\n(.*?)# END static-archive', text, re.S):
+        for m in re.finditer(
+            r'# BEGIN static-archive (\S+)\n(.*?)# END static-archive', text, re.S
+        ):
             path, body = m.group(1), m.group(2)
             wp = re.search(r' from (/\S+?)\.?$', body, re.M)
             root = re.search(r'^\s*root\s+(\S+);', body, re.M)
             if wp and root:
-                found.append(Site(f'{scheme}://{host}{path}', wp.group(1),
-                                  os.path.join(root.group(1), path.strip('/')).rstrip('/'), 'live'))
+                found.append(
+                    Site(
+                        f'{scheme}://{host}{path}',
+                        wp.group(1),
+                        os.path.join(root.group(1), path.strip('/')).rstrip('/'),
+                        'live',
+                    )
+                )
     return found
 
 
 def main():
-    p = argparse.ArgumentParser(description='Add or update a site in the list (used by lib/build.sh).')
+    p = argparse.ArgumentParser(
+        description='Add or update a site in the list (used by lib/build.sh).'
+    )
     sub = p.add_subparsers(dest='cmd', required=True)
     r = sub.add_parser('record')
     r.add_argument('--config')
-    r.add_argument('url'); r.add_argument('install'); r.add_argument('archive')
+    r.add_argument('url')
+    r.add_argument('install')
+    r.add_argument('archive')
     r.add_argument('status', choices=STATUSES)
-    o = sub.add_parser('overlap', help='exit 1, naming them, if other sites have their archive there')
+    o = sub.add_parser(
+        'overlap', help='exit 1, naming them, if other sites have their archive there'
+    )
     o.add_argument('--config')
-    o.add_argument('url'); o.add_argument('folder')
+    o.add_argument('url')
+    o.add_argument('folder')
     a = p.parse_args()
     if a.cmd == 'overlap':
         others = overlapping(load(a.config), a.url, a.folder)
