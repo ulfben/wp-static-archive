@@ -7,7 +7,7 @@ cleanup() {
   local status=$?
   trap - EXIT
   "${compose[@]}" down --volumes --rmi local || {
-    if (( status == 0 )); then status=1; fi
+    if ((status == 0)); then status=1; fi
   }
   exit "$status"
 }

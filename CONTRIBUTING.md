@@ -36,18 +36,22 @@ behind it. In particular:
 
 Run this block from the repository root in Bash on Linux. Use Python 3.10 or
 later and put the lint tools on your PATH. CI uses ShellCheck 0.10.0,
-Ruff 0.17.6, and actionlint 1.7.12.
+shfmt 3.15.0, Ruff 0.17.6, and actionlint 1.7.12.
 
 ```bash
 (
   set -euo pipefail
   git ls-files -z -- '*.sh' | xargs -0 -r shellcheck --norc --format=gcc
+  git ls-files -z -- '*.sh' | xargs -0 -r shfmt -d
   ruff check
   actionlint -shellcheck= -pyflakes=
   PYTHONWARNINGS=error::DeprecationWarning,error::SyntaxWarning \
     python3 -m unittest discover -s tests -t . -v
 )
 ```
+
+Apply the shell formatting with
+`git ls-files -z -- '*.sh' | xargs -0 -r shfmt -w`.
 
 With Docker Compose available, run `tests/e2e/run.sh` for the end-to-end fixture
 suite.
