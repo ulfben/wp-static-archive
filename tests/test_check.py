@@ -211,6 +211,114 @@ class Pieces(unittest.TestCase):
         self.assertIn('pip install playwright', err.getvalue())
 
 
+class Sample(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.archive = Path(temporary.name) / '2010'
+        files = {
+            'index.html': '<body class="home blog"><h1>front</h1></body>',
+            'about/index.html': '<body class="page-template-default page">about</body>',
+            'news/hello/index.html': '<body class="single single-post">post</body>',
+            'category/news/index.html': '<body class="archive category category-news">category</body>',
+            'tag/fun/index.html': '<body class="archive tag tag-fun">tag</body>',
+            'blog/index.html': '<body class="blog paged paged-2">blog</body>',
+            'sessions/talk/index.html': '<body class="single single-sessions">session</body>',
+            'program/index.html': '<body class="page-template page-template-special">program</body>',
+            'report-fix/index.html': '<body class="page">fix</body>',
+            'report-modernize/index.html': '<body class="page">modernize</body>',
+            'report-protected/index.html': '<body class="page">protected</body>',
+            'report-moved/index.html': '<body class="page">moved</body>',
+            'plain/1/index.html': '<body>plain one</body>',
+            'plain/2/index.html': '<body>plain two</body>',
+            '2009/06/02/post/index.html': '<body>date post</body>',
+            '2009/06/index.html': '<body>date archive</body>',
+            'category/other/index.html': '<body>category without classes</body>',
+            'index.html@page_id=5.html': '<body>plain permalink</body>',
+        }
+        for name, text in files.items():
+            p = self.archive / name
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text, encoding='utf-8')
+        reports = self.archive / '.archive'
+        reports.mkdir()
+        (reports / 'fixes.txt').write_text(
+            'report-fix/index.html: https://example.org/2010/x -> index.html (made relative)\n'
+            'old.html -> report-moved/index.html (moved to its real address)\n',
+            encoding='utf-8',
+        )
+        (reports / 'modernize.txt').write_text(
+            'report-modernize/index.html: jQuery\n', encoding='utf-8'
+        )
+        (reports / 'protected.txt').write_text(
+            'https://example.org/2010/report-protected/ (fix list)\n',
+            encoding='utf-8',
+        )
+
+    def test_one_of_each_template_and_every_report_page(self):
+        pages = check.pages_of(self.archive)
+        chosen = check.sample(self.archive, SITE, None, pages)
+        self.assertEqual(len(chosen), len(pages))
+        self.assertEqual(chosen[0]['page'], '')
+        self.assertEqual(chosen[0]['reasons'], ['front'])
+        reasons = {item['page']: item['reasons'] for item in chosen}
+        every_reason = {reason for item in chosen for reason in item['reasons']}
+        for reason in (
+            'template:page',
+            'template:post',
+            'template:category',
+            'template:tag',
+            'template:archive',
+            'template:custom:sessions',
+            'template:page-template:special',
+        ):
+            with self.subTest(reason=reason):
+                self.assertIn(reason, every_reason)
+        for page, reason in {
+            'report-fix/': 'report:fixes',
+            'report-moved/': 'report:fixes',
+            'report-modernize/': 'report:modernize',
+            'report-protected/': 'report:protected',
+        }.items():
+            with self.subTest(page=page):
+                self.assertIn(reason, reasons[page])
+        self.assertNotIn('old/', reasons, 'the old address is not a page')
+        self.assertEqual(check.page_template(self.archive, '2009/06/02/post/'), 'post')
+        self.assertEqual(check.page_template(self.archive, '2009/06/'), 'archive')
+        self.assertEqual(
+            check.page_template(self.archive, 'category/other/'), 'category'
+        )
+        self.assertEqual(check.page_template(self.archive, '?page_id=5'), 'page')
+
+    def test_samples_of_a_size_are_a_prefix_of_the_whole_sample(self):
+        whole = check.sample(self.archive, SITE, None)
+        for size in (1, 3, 8):
+            with self.subTest(size=size):
+                self.assertEqual(check.sample(self.archive, SITE, size), whole[:size])
+
+    def test_the_same_archive_gives_the_same_sample_under_any_hash_seed(self):
+        first = check.sample(self.archive, SITE, 6)
+        self.assertEqual(check.sample(self.archive, SITE, 6), first)
+        script = (
+            'import json,sys;'
+            f'sys.path.insert(0, {os.path.join(ROOT, "lib")!r});'
+            'import check;'
+            'print(json.dumps(check.sample(sys.argv[1], sys.argv[2], 6)))'
+        )
+        outputs = []
+        for seed in ('1', '2', 'random'):
+            with self.subTest(seed=seed):
+                env = dict(os.environ, PYTHONHASHSEED=seed)
+                outputs.append(
+                    subprocess.check_output(
+                        [sys.executable, '-c', script, str(self.archive), SITE],
+                        env=env,
+                        text=True,
+                    )
+                )
+        self.assertEqual(len(set(outputs)), 1, outputs)
+
+
 @unittest.skipUnless(
     browser_here() or NEED_BROWSER, 'needs Playwright with Chromium, and nginx (POSIX)'
 )
@@ -254,7 +362,7 @@ class Browser(unittest.TestCase):
         else:
             p.write_text(content, encoding='utf-8')
 
-    def run_check(self, *pages):
+    def run_check(self, *pages, args=()):
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             code = check.main(
@@ -264,6 +372,7 @@ class Browser(unittest.TestCase):
                     str(self.out),
                     '--tag',
                     '.candidate',
+                    *args,
                     *[x for p in pages for x in ('--page', p)],
                 ]
             )
@@ -350,7 +459,7 @@ class Browser(unittest.TestCase):
             {'video.example.com': False},
         )
 
-    def test_every_page_at_desktop_the_front_page_at_both_widths(self):
+    def test_every_page_at_desktop_the_sample_at_both_widths(self):
         code, data, text = self.run_check()
         self.assertEqual(code, 1)
         widths = {p['url']: [w['width'] for w in p['widths']] for p in data['pages']}
@@ -358,16 +467,30 @@ class Browser(unittest.TestCase):
             widths,
             {
                 SITE: ['desktop', 'phone'],
-                SITE + '?page_id=5': ['desktop'],
-                SITE + 'new/': ['desktop'],
-                SITE + 'secret/': ['desktop'],
-                SITE + 'sub/': ['desktop'],
+                SITE + '?page_id=5': ['desktop', 'phone'],
+                SITE + 'new/': ['desktop', 'phone'],
+                SITE + 'secret/': ['desktop', 'phone'],
+                SITE + 'sub/': ['desktop', 'phone'],
             },
         )
         self.assertEqual(
             sorted(os.listdir(self.out / 'example.org_2010.candidate')),
-            ['front.desktop.png', 'front.phone.png'],
+            [
+                'front.desktop.png',
+                'front.phone.png',
+                'new.desktop.png',
+                'new.phone.png',
+                'page_id=5.desktop.png',
+                'page_id=5.phone.png',
+                'secret.desktop.png',
+                'secret.phone.png',
+                'sub.desktop.png',
+                'sub.phone.png',
+            ],
         )
+        self.assertEqual(len(data['sample']), 5)
+        self.assertEqual(data['sample'][0]['reasons'], ['front'])
+        self.assertIn('Sample for screenshots (desktop and phone):', text)
         self.assertEqual(
             {h: v['review'] for h, v in data['outside'].items()},
             {
@@ -379,9 +502,39 @@ class Browser(unittest.TestCase):
         self.assertIn('5 pages in ', text.split('\n')[1])
         self.assertIn(
             'Outside embeds (content the visitor came to see; information), not sent:\n'
-            '  video.example.com  document 1  on 1 pages',
+            '  video.example.com  document 2  on 1 pages',
             text,
         )
+
+    def test_pages_limits_the_screenshots_not_the_cheap_checks(self):
+        code, data, text = self.run_check(args=('--pages', '2'))
+        self.assertEqual(code, 1)
+        self.assertEqual(len(data['pages']), 5)
+        self.assertEqual(
+            [p['url'] for p in data['pages'] if len(p['widths']) == 2],
+            [SITE, SITE + '?page_id=5'],
+        )
+        self.assertEqual([x['page'] for x in data['sample']], ['', '?page_id=5'])
+        self.assertEqual(
+            sorted(os.listdir(self.out / 'example.org_2010.candidate')),
+            [
+                'front.desktop.png',
+                'front.phone.png',
+                'page_id=5.desktop.png',
+                'page_id=5.phone.png',
+            ],
+        )
+        self.assertIn('Sample for screenshots (desktop and phone):', text)
+
+    def test_pages_all_gives_every_page_both_widths(self):
+        code, data, _ = self.run_check(args=('--pages', 'all'))
+        self.assertEqual(code, 1)
+        self.assertEqual(len(data['sample']), 5)
+        self.assertEqual(
+            {len(p['widths']) for p in data['pages']},
+            {2},
+        )
+        self.assertEqual(len(os.listdir(self.out / 'example.org_2010.candidate')), 10)
 
     def test_a_page_that_never_yields_is_bounded(self):
         self.put(
