@@ -200,9 +200,11 @@ def parser():
 
     c = cmd(
         'restore',
-        "Put one site's snapshot back in place, and its nginx block as it was.",
-        'The current archive is kept next to it (<archive>.regressed-<time>). Needs\n'
-        'sudo when the nginx block changed.',
+        "Put one site's snapshot back, and its nginx block as it was.",
+        'The snapshot is published as a new build (<archive>.builds/<time>), like a\n'
+        "deploy: the content and rules are the snapshot's, the build folder and\n"
+        'generation stamp are new. The archive served until then stays in its own\n'
+        'build folder. Needs sudo when the nginx block changed.',
     )
     c.add_argument('site', metavar='SITE')
     c.add_argument('--snapshot', metavar='DIR', required=True)

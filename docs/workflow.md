@@ -251,8 +251,10 @@ wp-static-archive deploy 2015 2016 --candidate       # publish the ones that loo
 ```
 
 After a deploy, `compare --snapshot ~/snapshots/2026-12-06` shows what it
-changed, and `restore 2015 --snapshot ~/snapshots/2026-12-06` puts a site back
-as it was. A snapshot is hard links into the live archives (and, with
+changed, and `restore 2015 --snapshot ~/snapshots/2026-12-06` puts a site's
+content and nginx rules back as they were. Like a deploy, it publishes them as
+a new build, so the build folder and the generation stamp are new; the
+archive served until then stays in its own build folder. A snapshot is hard links into the live archives (and, with
 `COPY_MODE=hardlink`, into the installs): a cheap way back that costs no disk,
 not a backup. A file changed in place changes in the snapshot too, and a disk
 that fails takes both. Keep backups of your own. Every page names the tool version that built it:

@@ -158,7 +158,8 @@ the address back to WordPress for everyone (`PUBLIC_REBUILD=1` allows that).
 `deploy` builds a fresh copy and publishes it the same way. Give several
 names, or `--all`, to do many sites in one go. Afterwards,
 `compare --snapshot DIR` shows what a deploy changed, and `restore` puts a
-site's snapshot back.
+site's snapshot back, as a new build (the content and rules are the
+snapshot's; the build folder and generation stamp are new).
 
 ### What a deploy promises
 
