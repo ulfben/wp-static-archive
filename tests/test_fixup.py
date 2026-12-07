@@ -55,6 +55,40 @@ class Fixup(ArchiveFixture):
         self.assertFalse((self.site / 'gallery/page/2/wp-content').exists())
         self.assertEqual('0', out['MISSING'])
 
+    def test_background_links(self):
+        out = self.fixup()
+        page = slurp(self.site / 'gallery/page/2/background.html')
+        self.assertIn(
+            'id="root-relative" '
+            'background="../../../wp-content/themes/t/images/guest.png"',
+            page,
+        )
+        self.assertIn(
+            'id="already-resolves" '
+            'background="../../../wp-content/themes/t/images/guest.png"',
+            page,
+        )
+        self.assertIn(
+            'id="absolute" background="https://cdn.example.net/banners/guest.png"',
+            page,
+        )
+        self.assertIn(
+            'id="css-in-style" '
+            'style="background: url(wp-content/themes/t/images/guest.png)"',
+            page,
+        )
+        self.assertEqual('0', out['MISSING'])
+        fixes = slurp(self.reports / 'fixes.txt')
+        self.assertIn(
+            'gallery/page/2/background.html: '
+            'wp-content/themes/t/images/guest.png -> '
+            'wp-content/themes/t/images/guest.png '
+            '(relative link meant from the site root)',
+            fixes,
+        )
+        self.assertEqual('0', self.fixup()['FIXES'])
+        self.assert_expected('gallery/page/2/background.html')
+
     def test_skip_rules_counted_from_modernize(self):
         with open(self.fixes, 'a', encoding='utf-8') as fh:
             fh.write(
@@ -160,6 +194,7 @@ class Fixup(ArchiveFixture):
             'styles/main.css',
             'styles/copied.css',
             'gallery/page/2/index.html',
+            'gallery/page/2/background.html',
             'restore/post/index.html',
             'restore/category/index.html',
             'wp-content/uploads/2011/04/portrait.jpg',
