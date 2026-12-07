@@ -81,6 +81,22 @@ Until you go live, the real site is still served by WordPress, so you can
 compare each archived page with the original side by side. (On a rebuild, the
 live site is the previous archive; compare with that.)
 
+`check` does that pass over a sample for you (until the next step puts it in
+the CLI, run `lib/check.py`):
+
+```sh
+python3 lib/check.py /path/to/2015.candidate --tag .candidate --against live
+python3 lib/check.py /path/to/2015.candidate --tag .candidate --against wordpress
+```
+
+`--against live` serves the site's live archive privately, from the sites
+list; `--against wordpress` reads the WordPress install while it still
+answers. Both write a text and JSON report, screenshots at a desktop and a
+phone width, and `<report>.pairs.html`: the two sources side by side, with
+the elements whose position or size differs (images, headings, links,
+paragraphs) under each pair. Layout differences are for you to judge; the
+check does not pass or fail on how a page looks.
+
 To rebuild a site that is already live, build a candidate:
 
 ```sh

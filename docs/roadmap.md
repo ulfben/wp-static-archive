@@ -208,7 +208,21 @@ In this order, so every later step runs against a faithful server:
   permalink shape. Run twice on three of the live archives, the sample was
   identical each time: 11 pages (all in the sample), 39 s a run; 32 pages
   (12 in the sample), 85–89 s; 38 pages (12), 76–78 s.
-- [ ] `--against`: the second source, and the layout comparison.
+- [x] `--against`: the second source, and the layout comparison. `live`
+  serves the registered live archive privately; `wordpress` reads the install
+  the build's report names, and sends only the site's own host. Each sample
+  page is shown next to the same page from the second source (screenshots,
+  both sides' errors) in `NAME.pairs.html`, with the images, headings, links
+  and paragraphs whose box moved or resized; 2 px is rounding. A rewritten
+  link or image address does not break a pair, and added or removed elements
+  are listed before moved ones when a page has more differences than the
+  listing limit. Measured in the replica: an 11-page archive against its live
+  copy had 0 differences among 1,880 elements (1m10); a 69-page site against
+  its WordPress had all 24 pairs differ, 1,324 differences among 1,932
+  elements (3m29). Most were the archived-link marker, header nav geometry
+  and cumulative row-height shifts; the pairs showed no page broken. Layout
+  is information for a person to judge, and the second source's errors never
+  change the exit status.
 - [ ] Behaviour tests for what modernize adds (lightbox, slideshow, video).
 - [ ] `check` in the CLI and `help`; docs/workflow.md's "Look at the pages"
   uses it; a test on a fixture archive, skipped where Playwright isn't
