@@ -634,9 +634,11 @@ class Browser(unittest.TestCase):
             '<!doctype html><title>photos</title>'
             '<script src="../archive-lightbox.js" defer></script>'
             '<body><a href="../one.jpg" rel="lightbox[g]">'
-            '<img src="../ok.png" width="100" height="100" alt="one"></a>'
+            '<img src="../ok.png" width="100" height="100" alt="one" '
+            'style="display:block"></a>'
             '<a href="../two.jpg" rel="lightbox[g]">'
-            '<img src="../ok.png" width="100" height="100" alt="two"></a>',
+            '<img src="../ok.png" width="100" height="100" alt="two" '
+            'style="display:block"></a>',
         )
         self.put(
             'slides/index.html',
@@ -652,7 +654,9 @@ class Browser(unittest.TestCase):
             'video/index.html',
             '<!doctype html><title>video</title>'
             '<script src="../archive-video.js" defer></script>'
-            '<body><a class="archive-video" href="../clip.mp4">Play</a>'
+            '<body><a class="archive-video" href="../clip.mp4">'
+            '<img src="../ok.png" width="100" height="20" alt="Play" '
+            'style="display:block"></a>'
             '<video class="archive-vidbg" src="../clip.mp4" autoplay muted '
             'playsinline></video>',
         )

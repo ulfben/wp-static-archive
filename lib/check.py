@@ -682,21 +682,51 @@ LIGHTBOX_LINK = """
   const ordered = grouped
     ? grouped.concat(links.filter((a) => !grouped.includes(a)))
     : links;
-  const clickable = (a) => {
-    if (!a.getClientRects().length) return false;
-    a.scrollIntoView({block: 'center', inline: 'center'});
-    const r = a.getBoundingClientRect();
+  const shown = (el) => {
+    let e = el;
+    while (e && e !== document.documentElement) {
+      const cs = getComputedStyle(e);
+      if (cs.visibility === 'hidden' || cs.display === 'none') return false;
+      if (Number(cs.opacity) === 0) return false;
+      e = e.parentElement;
+    }
+    return true;
+  };
+  const hitTest = (el) => {
+    if (!el.getClientRects().length) return false;
+    el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+    const r = el.getBoundingClientRect();
     if (!r.width || !r.height) return false;
     const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1);
     const y = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1);
     const hit = document.elementFromPoint(x, y);
-    return !!hit && (hit === a || a.contains(hit));
+    return !!hit && (hit === el || el.contains(hit));
   };
-  const chosen = ordered.find(clickable);
+  // The link itself may have no box (a block image inside an inline anchor),
+  // so click whatever part of it the mouse would actually reach.
+  const target = (a) => {
+    for (const el of [a, ...a.querySelectorAll('img, span, svg')]) {
+      if (shown(el) && hitTest(el)) return el;
+    }
+    return null;
+  };
+  let chosen = null, click = null;
+  for (const a of ordered) {
+    const t = target(a);
+    if (t) { chosen = a; click = t; break; }
+  }
+  if (!chosen) {  // between two slides of a crossfade: try the hidden ones
+    for (const a of ordered) {
+      for (const el of [a, ...a.querySelectorAll('img, span, svg')]) {
+        if (hitTest(el)) { chosen = a; click = el; break; }
+      }
+      if (chosen) break;
+    }
+  }
   if (!chosen) return {href: null, why: 'no photo link could be clicked'};
   document.querySelectorAll('[data-archive-check]')
     .forEach((e) => e.removeAttribute('data-archive-check'));
-  chosen.setAttribute('data-archive-check', 'lightbox');
+  click.setAttribute('data-archive-check', 'lightbox');
   return {href: chosen.href};
 }
 """
@@ -734,29 +764,75 @@ SLIDESHOWS = """
 
 VIDEO_LINK = """
 () => {
-  const link = document.querySelector('a.archive-video');
   const script = [...document.scripts].some((s) => {
     const src = (s.getAttribute('src') || '').split(/[?#]/)[0];
     return src === 'archive-video.js' || src.endsWith('/archive-video.js');
   });
-  if (!link) return null;
-  link.setAttribute('data-archive-check', 'video');
-  return {href: link.href, script: script};
+  const links = [...document.querySelectorAll('a.archive-video')];
+  if (!links.length) return null;
+  const shown = (el) => {
+    let e = el;
+    while (e && e !== document.documentElement) {
+      const cs = getComputedStyle(e);
+      if (cs.visibility === 'hidden' || cs.display === 'none') return false;
+      if (Number(cs.opacity) === 0) return false;
+      e = e.parentElement;
+    }
+    return true;
+  };
+  const hitTest = (el) => {
+    if (!el.getClientRects().length) return false;
+    el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+    const r = el.getBoundingClientRect();
+    if (!r.width || !r.height) return false;
+    const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1);
+    const y = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1);
+    const hit = document.elementFromPoint(x, y);
+    return !!hit && (hit === el || el.contains(hit));
+  };
+  // The link may have no box of its own (a block image inside an inline
+  // anchor), and an old theme may wrap it in a stack: click what is reached.
+  const target = (a) => {
+    for (const el of [a, ...a.querySelectorAll('img, span, svg')]) {
+      if (shown(el) && hitTest(el)) return el;
+    }
+    return null;
+  };
+  let chosen = null, click = null;
+  for (const a of links) {
+    const t = target(a);
+    if (t) { chosen = a; click = t; break; }
+  }
+  if (!chosen) {  // between two slides of a crossfade: try the hidden ones
+    for (const a of links) {
+      for (const el of [a, ...a.querySelectorAll('img, span, svg')]) {
+        if (hitTest(el)) { chosen = a; click = el; break; }
+      }
+      if (chosen) break;
+    }
+  }
+  if (!chosen) {
+    return {href: null, why: 'no video link could be clicked', script: script};
+  }
+  document.querySelectorAll('[data-archive-check]')
+    .forEach((e) => e.removeAttribute('data-archive-check'));
+  click.setAttribute('data-archive-check', 'video');
+  return {href: chosen.href, script: script};
 }
 """
 
-VIDEOS = """
-() => [...document.querySelectorAll('video.archive-vidbg, video.archive-video')]
-  .map((v) => ({
-    src: v.currentSrc || v.src
-      || ((v.querySelector('source') || {}).src || ''),
-  }))
-"""
+# The tool's own <video>: a background (archive-vidbg), a Flash player
+# turned native by fixup (controls + preload=none, with no class to name it),
+# or one the video dialog makes when a link is clicked.
+VIDEO_SELECTOR = (
+    'video.archive-vidbg, video.archive-video, video[controls][preload="none"]'
+)
 
 VIDEO_METADATA = """
-async ([selector, index, timeout]) => {
-  const video = document.querySelectorAll(selector)[index];
-  if (!video) return {ok: false, why: 'the video element disappeared'};
+async (video, timeout) => {
+  if (!video || !video.isConnected) {
+    return {ok: false, why: 'the video element disappeared'};
+  }
   const src = () => video.currentSrc || video.src
     || ((video.querySelector('source') || {}).src || '');
   if (video.error) {
@@ -966,24 +1042,26 @@ async def run_behaviour(page, target, seen, left):
                 }
             )
 
-    # Native <video> elements the tool added: their metadata loads.
+    # Native <video> elements the tool added: their metadata loads. Element
+    # handles, not an index: asking for the metadata sets `preload`, which
+    # would change what the selector matches.
     try:
-        videos = await page.evaluate(VIDEOS)
+        videos = await page.query_selector_all(VIDEO_SELECTOR)
     except Exception as e:  # noqa: BLE001
         videos = []
         tests.append({'component': 'video', 'ok': False, 'why': first_line(e)})
-    for index, video in enumerate(videos):
+    for video in videos:
         timeout = await wait_ms()
-        result = await page.evaluate(
-            VIDEO_METADATA,
-            ['video.archive-vidbg, video.archive-video', index, timeout],
-        )
+        try:
+            result = await video.evaluate(VIDEO_METADATA, timeout)
+        except Exception as e:  # noqa: BLE001
+            result = {'ok': False, 'why': first_line(e)}
         tests.append(
             {
                 'component': 'video',
                 'ok': bool(result['ok']),
                 'why': result.get('why') or None,
-                'url': target.public(result.get('src') or video['src']),
+                'url': target.public(result.get('src') or ''),
             }
         )
 
@@ -995,7 +1073,15 @@ async def run_behaviour(page, target, seen, left):
         link = None
         tests.append({'component': 'video dialog', 'ok': False, 'why': first_line(e)})
     if link is not None:
-        if not link['script']:
+        if not link['href']:
+            tests.append(
+                {
+                    'component': 'video dialog',
+                    'ok': False,
+                    'why': link.get('why') or 'no video link could be clicked',
+                }
+            )
+        elif not link['script']:
             tests.append(
                 {
                     'component': 'video dialog',
@@ -1016,10 +1102,10 @@ async def run_behaviour(page, target, seen, left):
                     state='attached',
                     timeout=timeout,
                 )
-                result = await page.evaluate(
-                    VIDEO_METADATA,
-                    ['dialog.archive-video-dialog video', 0, timeout],
-                )
+                video = await page.query_selector('dialog.archive-video-dialog video')
+                if video is None:
+                    raise AssertionError('the dialog has no video')
+                result = await video.evaluate(VIDEO_METADATA, timeout)
                 tests.append(
                     {
                         'component': 'video dialog',
