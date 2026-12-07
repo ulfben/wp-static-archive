@@ -22,6 +22,8 @@ unknown report is never a pass.
 """
 
 import argparse, json, os, sys
+from collections.abc import Iterable, Mapping, Sequence
+from typing import TypedDict, cast
 
 SCHEMA = 1  # bump when a field changes meaning or goes away; adding one is fine
 TOOL = 'wp-static-archive'
@@ -48,25 +50,54 @@ class Unusable(Exception):
     """No report this version can judge: missing, unreadable or unknown."""
 
 
-def verdict(counts, unused_fix_rules, pending_review, allow_missing=False):
+class _StoredVerdict(TypedDict):
+    review: list[str]
+
+
+class Verdict(_StoredVerdict):
+    ready: bool
+    errors: list[str]
+    warnings: list[str]
+
+
+class _RequiredReportFields(TypedDict):
+    tool: str
+    schema_version: int
+    counts: dict[str, int]
+    deploy: _StoredVerdict
+
+
+class ArchiveReport(_RequiredReportFields, total=False):
+    url: str
+    install: str
+    status: str
+    unused_fix_rules: list[str] | None
+
+
+def verdict(
+    counts: Mapping[str, int],
+    unused_fix_rules: Sequence[str],
+    pending_review: Iterable[str],
+    allow_missing: bool = False,
+) -> Verdict:
     """Whether a build may be published. errors: it is refused; review: a
     person must decide first (refused too); warnings: worth a look first."""
-    c = lambda k: counts.get(k, 0)
     errors, warnings = [], []
-    if c('unpublished') and not allow_missing:
-        errors.append(
-            f'{c("unpublished")} published posts/pages missing (unpublished.txt)'
-        )
+    unpublished = counts.get('unpublished', 0)
+    if unpublished and not allow_missing:
+        errors.append(f'{unpublished} published posts/pages missing (unpublished.txt)')
     for key, what in WARN:
-        if c(key):
-            warnings.append(f'{c(key)} {what}')
+        found = counts.get(key, 0)
+        if found:
+            warnings.append(f'{found} {what}')
     if unused_fix_rules:
         warnings.append(
             f'{len(unused_fix_rules)} fix rules matched nothing (sitefixes.txt)'
         )
-    if c('files_excluded'):
+    excluded = counts.get('files_excluded', 0)
+    if excluded:
         warnings.append(
-            f'{c("files_excluded")} files left out as dumps, keys or credentials (inventory.txt)'
+            f'{excluded} files left out as dumps, keys or credentials (inventory.txt)'
         )
     review = [
         f'{p}: allow: or remove: in the fix list (inventory.txt)'
@@ -80,7 +111,11 @@ def verdict(counts, unused_fix_rules, pending_review, allow_missing=False):
     }
 
 
-def load(archive):
+def _string_list(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def load(archive: str | os.PathLike[str]) -> ArchiveReport:
     """An archive's report.json, or Unusable saying why it can't be judged."""
     path = os.path.join(archive, '.archive', 'report.json')
     try:
@@ -92,17 +127,30 @@ def load(archive):
         raise Unusable(f'{path} cannot be read ({e})')
     if not isinstance(r, dict) or r.get('tool') != TOOL:
         raise Unusable(f'{path} is not a {TOOL} report')
-    if r.get('schema_version') != SCHEMA:
+    version = r.get('schema_version')
+    if type(version) is not int or version != SCHEMA:
         raise Unusable(
             f'{path} has schema_version {r.get("schema_version")!r}; this version reads {SCHEMA}: '
             'build it again'
         )
-    if not isinstance(r.get('counts'), dict) or not isinstance(r.get('deploy'), dict):
+    counts, deploy = r.get('counts'), r.get('deploy')
+    if not isinstance(counts, dict) or not isinstance(deploy, dict):
         raise Unusable(f'{path} lacks its counts or deploy verdict')
-    return r
+    if any(type(n) is not int or n < 0 for n in counts.values()):
+        raise Unusable(f'{path}: counts must contain non-negative integers')
+    if not _string_list(deploy.get('review')):
+        raise Unusable(f'{path}: deploy.review must be a list of strings')
+    unused = r.get('unused_fix_rules')
+    if unused is not None and not _string_list(unused):
+        raise Unusable(f'{path}: unused_fix_rules must be a list of strings')
+    for key in ('url', 'install', 'status'):
+        if key in r and not isinstance(r[key], str):
+            raise Unusable(f'{path}: {key} must be a string')
+    # Preserve fields outside the publish check when set_status writes the report.
+    return cast(ArchiveReport, r)
 
 
-def owner(archive):
+def owner(archive: str | os.PathLike[str]) -> str:
     """The site an archive folder belongs to, by its report's url (any schema:
     only the url is read), or Unusable."""
     path = os.path.join(archive, '.archive', 'report.json')
@@ -115,23 +163,24 @@ def owner(archive):
         )
     except (OSError, ValueError) as e:
         raise Unusable(f'{path} cannot be read ({e})')
-    if (
-        not isinstance(r, dict)
-        or r.get('tool') != TOOL
-        or not isinstance(r.get('url'), str)
-    ):
-        raise Unusable(f'{path} does not name the site it is an archive of')
-    return r['url']
+    if isinstance(r, dict) and r.get('tool') == TOOL:
+        url = r.get('url')
+        if isinstance(url, str):
+            return url
+    raise Unusable(f'{path} does not name the site it is an archive of')
 
 
-def pending_review(report):
+def pending_review(report: ArchiveReport) -> list[str]:
     """The files awaiting a decision, as the report lists them."""
-    return [
-        x.split(': allow: or remove:')[0] for x in report['deploy'].get('review') or []
-    ]
+    return [x.split(': allow: or remove:')[0] for x in report['deploy']['review']]
 
 
-def judge(report, url=None, allow_missing=False, install=None):
+def judge(
+    report: ArchiveReport,
+    url: str | None = None,
+    allow_missing: bool = False,
+    install: str | None = None,
+) -> Verdict:
     """The verdict on a loaded report, by today's rules (not the ones it was
     written with), and for the site at URL, built from INSTALL, if given."""
     v = verdict(
@@ -151,7 +200,7 @@ def judge(report, url=None, allow_missing=False, install=None):
     return v
 
 
-def set_status(archive, status):
+def set_status(archive: str | os.PathLike[str], status: str) -> None:
     r = load(archive)
     r['status'] = status
     path = os.path.join(archive, '.archive', 'report.json')
@@ -161,17 +210,16 @@ def set_status(archive, status):
     os.replace(path + '.new', path)
 
 
-def write(archive):
+def write(archive: str | os.PathLike[str]) -> None:
     e = os.environ
     arch = os.path.join(archive, '.archive')
 
-    def lines(name):
+    def lines(name: str) -> list[str]:
         p = os.path.join(arch, name)
-        return (
-            open(p, encoding='utf-8', errors='replace').read().splitlines()
-            if os.path.isfile(p)
-            else []
-        )
+        if not os.path.isfile(p):
+            return []
+        with open(p, encoding='utf-8', errors='replace') as fh:
+            return fh.read().splitlines()
 
     counts = {
         k[2:].lower(): int(v)
@@ -205,8 +253,10 @@ def write(archive):
         fh.write('\n')
 
 
-def main(argv=None):
-    p = argparse.ArgumentParser(prog='report.py', description=__doc__.split('\n\n')[0])
+def main(argv: Sequence[str] | None = None) -> int:
+    p = argparse.ArgumentParser(
+        prog='report.py', description=(__doc__ or '').split('\n\n')[0]
+    )
     sub = p.add_subparsers(dest='cmd', required=True)
     sub.add_parser('write').add_argument('archive')
     c = sub.add_parser('check')
