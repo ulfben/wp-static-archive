@@ -566,6 +566,23 @@ class Browser(unittest.TestCase):
         report.update(tool='wp-static-archive', url=SITE)
         self.put('.archive/report.json', json.dumps(report))
         self.put('ok.png', PNG)
+        self.put('one.jpg', PNG)
+        self.put('two.jpg', PNG)
+        self.put(
+            'clip.mp4',
+            (Path(ROOT) / 'tests' / 'fixtures' / 'check' / 'clip.mp4').read_bytes(),
+        )
+        self.put('bad.mp4', 'not a video')
+        self.put(
+            'archive-lightbox.js',
+            (Path(ROOT) / 'lib' / 'viewer.js').read_text(encoding='utf-8'),
+        )
+        self.put(
+            'archive-video.js',
+            (
+                Path(ROOT) / 'tests' / 'expected' / 'fixup' / 'archive-video.js'
+            ).read_text(encoding='utf-8'),
+        )
         self.put(
             'index.html',
             """<!DOCTYPE html><html><head><title>front</title>
@@ -610,6 +627,150 @@ class Browser(unittest.TestCase):
             (self.out / 'example.org_2010.candidate.json').read_text(encoding='utf-8')
         )
         return code, data, out.getvalue()
+
+    def test_behaviour_of_the_lightbox_slideshow_and_video(self):
+        self.put(
+            'photos/index.html',
+            '<!doctype html><title>photos</title>'
+            '<script src="../archive-lightbox.js" defer></script>'
+            '<body><a href="../one.jpg" rel="lightbox[g]">'
+            '<img src="../ok.png" width="100" height="100" alt="one"></a>'
+            '<a href="../two.jpg" rel="lightbox[g]">'
+            '<img src="../ok.png" width="100" height="100" alt="two"></a>',
+        )
+        self.put(
+            'slides/index.html',
+            '<!doctype html><title>slides</title>'
+            '<style id="archive-modernize">'
+            '@keyframes archive-fade-2{0%{opacity:0}10%{opacity:1}'
+            '50%{opacity:1}60%{opacity:0}100%{opacity:0}}'
+            '.archive-fade-2>*{animation:archive-fade-2 5s linear infinite}'
+            '</style><body><div class="archive-fade archive-fade-2">'
+            '<img src="../ok.png" alt="one"><img src="../ok.png" alt="two"></div>',
+        )
+        self.put(
+            'video/index.html',
+            '<!doctype html><title>video</title>'
+            '<script src="../archive-video.js" defer></script>'
+            '<body><a class="archive-video" href="../clip.mp4">Play</a>'
+            '<video class="archive-vidbg" src="../clip.mp4" autoplay muted '
+            'playsinline></video>',
+        )
+        code, data, text = self.run_check('photos/', 'slides/', 'video/')
+        self.assertEqual(code, 0, json.dumps(data, indent=1))
+        tests = {
+            (page['url'], width['width']): width['behaviour']['tests']
+            for page in data['pages']
+            for width in page['widths']
+        }
+        for key in tests:
+            with self.subTest(page=key):
+                self.assertTrue(tests[key], key)
+                self.assertTrue(all(test['ok'] for test in tests[key]), tests[key])
+        components = {test['component'] for tests in tests.values() for test in tests}
+        self.assertEqual(components, {'lightbox', 'slideshow', 'video', 'video dialog'})
+        self.assertIn('behaviour  lightbox ok', text)
+        self.assertIn('behaviour  slideshow ok', text)
+        self.assertIn('behaviour  video ok', text)
+
+    def test_a_broken_component_is_an_error_with_the_page(self):
+        self.put(
+            'lightbox-broken/index.html',
+            '<!doctype html><title>photos</title>'
+            '<script src="archive-lightbox.js" defer></script>'
+            '<body><a href="../one.jpg" rel="lightbox[g]">'
+            '<img src="../ok.png" width="100" height="100" alt="one"></a>',
+        )
+        self.put(
+            'lightbox-broken/archive-lightbox.js',
+            '/* the viewer was not copied into this archive */',
+        )
+        self.put(
+            'slides-broken/index.html',
+            '<!doctype html><title>slides</title>'
+            '<style id="archive-modernize">.archive-fade-2>*{opacity:1}</style>'
+            '<body><div class="archive-fade archive-fade-2">'
+            '<img src="../ok.png" alt="one"><img src="../ok.png" alt="two"></div>',
+        )
+        self.put(
+            'video-navigates/index.html',
+            '<!doctype html><title>video</title>'
+            '<script src="archive-video.js" defer></script>'
+            '<body><a class="archive-video" href="../clip.mp4">Play</a>',
+        )
+        self.put(
+            'video-navigates/archive-video.js',
+            '/* the dialog was lost: the link navigates to the file */',
+        )
+        self.put(
+            'video-unplayable/index.html',
+            '<!doctype html><title>video</title>'
+            '<script src="archive-video.js" defer></script>'
+            '<body><a class="archive-video" href="../bad.mp4">Play</a>',
+        )
+        self.put(
+            'video-unplayable/archive-video.js',
+            (
+                Path(ROOT) / 'tests' / 'expected' / 'fixup' / 'archive-video.js'
+            ).read_text(encoding='utf-8'),
+        )
+        code, data, text = self.run_check(
+            'lightbox-broken/',
+            'slides-broken/',
+            'video-navigates/',
+            'video-unplayable/',
+        )
+        self.assertEqual(code, 1)
+        by_page = {
+            page['url'].removeprefix(SITE): page['widths'][0]['behaviour']['tests']
+            for page in data['pages']
+        }
+        self.assertFalse(by_page['lightbox-broken/'][0]['ok'])
+        self.assertIn('navigated away', by_page['lightbox-broken/'][0]['why'])
+        self.assertFalse(by_page['slides-broken/'][0]['ok'])
+        self.assertIn('keyframes', by_page['slides-broken/'][0]['why'])
+        self.assertFalse(by_page['video-navigates/'][0]['ok'])
+        self.assertIn('navigated away', by_page['video-navigates/'][0]['why'])
+        self.assertFalse(by_page['video-unplayable/'][0]['ok'])
+        self.assertIn('media error', by_page['video-unplayable/'][0]['why'])
+        for line in (
+            'lightbox: the click navigated away',
+            'slideshow: archive-fade-2 has no keyframes',
+            'video dialog: the click navigated away',
+            'video dialog: media error',
+        ):
+            self.assertIn(line, text)
+
+    def test_a_video_that_did_not_load_is_an_error_once(self):
+        self.put(
+            'video-missing/index.html',
+            '<!doctype html><title>video</title>'
+            '<script src="../archive-video.js" defer></script>'
+            '<body><a class="archive-video" href="../missing.mp4">Play</a>'
+            '<video class="archive-vidbg" src="../missing.mp4" autoplay muted '
+            'playsinline></video>',
+        )
+        code, data, text = self.run_check('video-missing/')
+        self.assertEqual(code, 1)
+        [page] = data['pages']
+        for width in page['widths']:
+            tests = width['behaviour']['tests']
+            self.assertTrue(tests)
+            self.assertTrue(all(not test['ok'] for test in tests), tests)
+        # The request failed, so the behaviour test doesn't repeat it: one
+        # error for each width, naming the file.
+        lines = [line for line in text.splitlines() if 'missing.mp4' in line]
+        self.assertEqual(len(lines), len(page['widths']), text)
+        for line in lines:
+            self.assertIn('did not load: ', line)
+            self.assertIn('HTTP 404', line)
+
+    def test_a_page_without_the_components_has_no_behaviour_tests(self):
+        code, data, _ = self.run_check('sub/')
+        self.assertEqual(code, 0)
+        [page] = data['pages']
+        for seen in page['widths']:
+            self.assertEqual(seen['behaviour'], {'seconds': 0.0, 'tests': []})
 
     def test_a_broken_front_page(self):
         code, data, text = self.run_check('')

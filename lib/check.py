@@ -629,7 +629,440 @@ def layout_differences(first, second, tolerance=LAYOUT_TOLERANCE, limit=LAYOUT_L
     }
 
 
-async def check_width(browser, target, page_url, width, shots, suffix='', layout=False):
+BEHAVIOUR_TIMEOUT = 5  # seconds for one interaction, also inside PAGE_BUDGET
+
+# A click that the component handles calls preventDefault on document. A click
+# it doesn't handle (a missing script, a link that was never wired up) reaches
+# this listener at window, which stops the navigation so the rest of the page's
+# checks can run, and records that it would have navigated away.
+NAVIGATION_GUARD = """
+() => {
+  window.__archiveBehaviourNavigated = false;
+  if (window.__archiveBehaviourGuard) {
+    window.removeEventListener('click', window.__archiveBehaviourGuard);
+  }
+  window.__archiveBehaviourGuard = (e) => {
+    if (e.defaultPrevented) return;
+    e.preventDefault();
+    window.__archiveBehaviourNavigated = true;
+  };
+  window.addEventListener('click', window.__archiveBehaviourGuard);
+}
+"""
+
+LIGHTBOX_LINK = """
+() => {
+  const photo = (a) => {
+    const href = a.getAttribute('href') || '';
+    if (!/\\.(jpe?g|png|gif|webp|avif|bmp|svg)([?#].*)?$/i.test(href)) return false;
+    return /lightbox/i.test(a.rel) || a.classList.contains('ngg-simplelightbox')
+      || !!a.querySelector('img');
+  };
+  const scripts = [...document.scripts].map((s) => {
+    const src = (s.getAttribute('src') || '').split(/[?#]/)[0];
+    return src === 'archive-lightbox.js' || src.endsWith('/archive-lightbox.js');
+  });
+  if (!scripts.some(Boolean)) return null;
+  const links = [...document.querySelectorAll('a[href]')].filter(photo);
+  if (!links.length) return {href: null};
+  const group = (a) => {
+    const m = /lightbox\\[([^\\]]+)\\]/i.exec(a.rel);
+    if (m) return 'rel:' + m[1];
+    if (a.classList.contains('ngg-simplelightbox') && a.rel) return 'ngg:' + a.rel;
+    if (/lightbox/i.test(a.rel)) return null;
+    return a.closest('.gallery, .wp-block-gallery, .blocks-gallery-grid, '
+      + '.ngg-galleryoverview, .tiled-gallery');
+  };
+  const groups = new Map();
+  for (const a of links) {
+    const g = group(a);
+    if (g) groups.set(g, (groups.get(g) || []).concat(a));
+  }
+  const grouped = [...groups.values()].find((xs) => xs.length > 1);
+  const ordered = grouped
+    ? grouped.concat(links.filter((a) => !grouped.includes(a)))
+    : links;
+  const clickable = (a) => {
+    if (!a.getClientRects().length) return false;
+    a.scrollIntoView({block: 'center', inline: 'center'});
+    const r = a.getBoundingClientRect();
+    if (!r.width || !r.height) return false;
+    const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1);
+    const y = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1);
+    const hit = document.elementFromPoint(x, y);
+    return !!hit && (hit === a || a.contains(hit));
+  };
+  const chosen = ordered.find(clickable);
+  if (!chosen) return {href: null, why: 'no photo link could be clicked'};
+  document.querySelectorAll('[data-archive-check]')
+    .forEach((e) => e.removeAttribute('data-archive-check'));
+  chosen.setAttribute('data-archive-check', 'lightbox');
+  return {href: chosen.href};
+}
+"""
+
+SLIDESHOWS = """
+() => {
+  const style = document.getElementById('archive-modernize');
+  const css = style ? style.textContent : '';
+  const out = [];
+  for (const el of document.querySelectorAll('[class]')) {
+    const cls = [...el.classList].find((c) => /^archive-fade-\\d+$/.test(c));
+    if (!cls) continue;
+    const n = Number(cls.slice('archive-fade-'.length));
+    const children = [...el.children];
+    const images = children.flatMap((child) => [...child.querySelectorAll('img')]);
+    const animations = el.getAnimations({subtree: true})
+      .filter((a) => (a.animationName || '') === cls);
+    out.push({
+      cls: cls,
+      n: n,
+      children: children.length,
+      keyframes: css.includes('@keyframes ' + cls),
+      animations: animations.length,
+      running: animations.filter((a) => a.playState === 'running').length,
+      paused: animations.filter((a) => a.playState === 'paused').length,
+      images: images.length,
+      missing: images.filter((i) => !(i.complete && i.naturalWidth > 0))
+        .map((i) => i.currentSrc || i.src),
+      hovered: el.matches(':hover'),
+    });
+  }
+  return out;
+}
+"""
+
+VIDEO_LINK = """
+() => {
+  const link = document.querySelector('a.archive-video');
+  const script = [...document.scripts].some((s) => {
+    const src = (s.getAttribute('src') || '').split(/[?#]/)[0];
+    return src === 'archive-video.js' || src.endsWith('/archive-video.js');
+  });
+  if (!link) return null;
+  link.setAttribute('data-archive-check', 'video');
+  return {href: link.href, script: script};
+}
+"""
+
+VIDEOS = """
+() => [...document.querySelectorAll('video.archive-vidbg, video.archive-video')]
+  .map((v) => ({
+    src: v.currentSrc || v.src
+      || ((v.querySelector('source') || {}).src || ''),
+  }))
+"""
+
+VIDEO_METADATA = """
+async ([selector, index, timeout]) => {
+  const video = document.querySelectorAll(selector)[index];
+  if (!video) return {ok: false, why: 'the video element disappeared'};
+  const src = () => video.currentSrc || video.src
+    || ((video.querySelector('source') || {}).src || '');
+  if (video.error) {
+    return {ok: false, src: src(), why: 'media error ' + video.error.code};
+  }
+  if (video.readyState >= 1) return {ok: true, src: src()};
+  return await new Promise((resolve) => {
+    let done = false;
+    const finish = (ok, why) => {
+      if (done) return;
+      done = true;
+      video.removeEventListener('loadedmetadata', loaded);
+      video.removeEventListener('error', failed);
+      resolve({ok: ok, src: src(), why: why});
+    };
+    const loaded = () => finish(true, '');
+    const failed = () => finish(false, 'media error '
+      + (video.error ? video.error.code : 'unknown'));
+    video.addEventListener('loadedmetadata', loaded);
+    video.addEventListener('error', failed);
+    setTimeout(() => finish(false, 'metadata did not load'), timeout);
+    try {
+      video.preload = 'metadata';
+      video.load();
+    } catch (e) {
+      finish(false, String(e));
+    }
+  });
+}
+"""
+
+
+async def move_mouse_off_fades(page):
+    """Keep a hovered crossfade from pausing: a lightbox click may have left
+    the mouse over one."""
+    size = await page.evaluate('() => [innerWidth, innerHeight]')
+    width, height = size
+    points = [
+        (1, 1),
+        (width - 2, 2),
+        (1, height - 2),
+        (width - 2, height - 2),
+        (width // 2, height - 2),
+    ]
+    for x, y in points:
+        await page.mouse.move(x, y)
+        hovered = await page.evaluate(
+            "() => [...document.querySelectorAll('.archive-fade')]"
+            '.some((e) => e.matches(":hover"))'
+        )
+        if not hovered:
+            return
+
+
+async def run_behaviour(page, target, seen, left):
+    """The interactions that prove what modernize adds still works: the photo
+    viewer, the CSS crossfades and native video. Only where their own markers
+    are on the page, after the screenshot and the layout measurement. A
+    failure is an error with the component, and is deduplicated against a
+    request that already failed."""
+    started = time.monotonic()
+    tests = []
+
+    async def wait_ms(seconds=BEHAVIOUR_TIMEOUT):
+        return int(max(250, min(seconds * 1000, (left() - 0.2) * 1000)))
+
+    async def navigated():
+        try:
+            return await page.evaluate('() => !!window.__archiveBehaviourNavigated')
+        except Exception:  # noqa: BLE001, the page or context went away
+            return True
+
+    async def image_shown(timeout):
+        await page.wait_for_function(
+            """() => {
+              const d = document.querySelector('dialog.alb[open]');
+              if (!d) return false;
+              const img = d.querySelector('img');
+              return img && img.complete && img.naturalWidth > 0;
+            }""",
+            timeout=timeout,
+        )
+
+    if seen.get('timed_out') or left() < 1:
+        seen['behaviour'] = {'seconds': 0.0, 'tests': tests}
+        return
+
+    # The photo viewer: a photo link opens the dialog, the image loads, next
+    # and previous move through its group, and close closes it.
+    try:
+        found = await page.evaluate(LIGHTBOX_LINK)
+    except Exception as e:  # noqa: BLE001
+        found = None
+        tests.append({'component': 'lightbox', 'ok': False, 'why': first_line(e)})
+    if found is not None:
+        if not found['href']:
+            tests.append(
+                {
+                    'component': 'lightbox',
+                    'ok': False,
+                    'why': found.get('why')
+                    or 'archive-lightbox.js is loaded but the page has no photo link',
+                }
+            )
+        else:
+            timeout = await wait_ms()
+            try:
+                await page.evaluate(NAVIGATION_GUARD)
+                await page.locator('[data-archive-check="lightbox"]').click(
+                    timeout=timeout
+                )
+                await page.wait_for_selector(
+                    'dialog.alb[open]', state='attached', timeout=timeout
+                )
+                await image_shown(timeout)
+                current = await page.evaluate(
+                    """() => {
+                      const d = document.querySelector('dialog.alb[open]');
+                      const i = d && d.querySelector('img');
+                      return i ? i.src : '';
+                    }"""
+                )
+                if current != found['href']:
+                    raise AssertionError('the dialog shows another image')
+                single = await page.evaluate(
+                    """() => {
+                      const d = document.querySelector('dialog.alb[open]');
+                      return !d || d.classList.contains('alb-single');
+                    }"""
+                )
+                if not single:
+                    await page.locator('dialog.alb[open] .alb-next').click(
+                        timeout=timeout
+                    )
+                    await page.wait_for_function(
+                        """(previous) => {
+                          const d = document.querySelector('dialog.alb[open]');
+                          const i = d && d.querySelector('img');
+                          return i && i.src !== previous && i.complete
+                            && i.naturalWidth > 0;
+                        }""",
+                        arg=current,
+                        timeout=timeout,
+                    )
+                    await page.locator('dialog.alb[open] .alb-prev').click(
+                        timeout=timeout
+                    )
+                    await page.wait_for_function(
+                        """(previous) => {
+                          const d = document.querySelector('dialog.alb[open]');
+                          const i = d && d.querySelector('img');
+                          return i && i.src === previous && i.complete;
+                        }""",
+                        arg=current,
+                        timeout=timeout,
+                    )
+                await page.locator('dialog.alb[open] .alb-close').click(timeout=timeout)
+                await page.wait_for_function(
+                    "() => !document.querySelector('dialog.alb[open]')",
+                    timeout=timeout,
+                )
+                tests.append({'component': 'lightbox', 'ok': True})
+            except Exception as e:  # noqa: BLE001
+                away = await navigated()
+                why = first_line(e)
+                if away:
+                    why = 'the click navigated away instead of opening the viewer'
+                tests.append({'component': 'lightbox', 'ok': False, 'why': why})
+
+    # A CSS crossfade is running before its interval is waited out: its N
+    # children each have the archive-fade-N animation, and their images load.
+    try:
+        slides = await page.evaluate(SLIDESHOWS)
+    except Exception as e:  # noqa: BLE001
+        slides = []
+        tests.append({'component': 'slideshow', 'ok': False, 'why': first_line(e)})
+    if slides:
+        await move_mouse_off_fades(page)
+        try:
+            slides = await page.evaluate(SLIDESHOWS)
+        except Exception:  # noqa: BLE001
+            pass
+        for slide in slides:
+            why = ''
+            if not slide['keyframes']:
+                why = f'{slide["cls"]} has no keyframes in archive-modernize'
+            elif slide['children'] != slide['n']:
+                why = (
+                    f'{slide["cls"]} has {slide["children"]} children, not {slide["n"]}'
+                )
+            elif slide['animations'] != slide['n'] or slide['running'] != slide['n']:
+                why = (
+                    f'{slide["cls"]}: {slide["running"]} of {slide["n"]} '
+                    'animations are running'
+                )
+            elif slide['missing']:
+                urls = [target.public(u) for u in slide['missing']]
+                new = [u for u in urls if u not in seen['images']]
+                if new:
+                    why = 'slideshow image did not load: ' + ', '.join(new)
+            tests.append(
+                {
+                    'component': 'slideshow',
+                    'ok': not why,
+                    'why': why or None,
+                    'slides': slide['cls'],
+                }
+            )
+
+    # Native <video> elements the tool added: their metadata loads.
+    try:
+        videos = await page.evaluate(VIDEOS)
+    except Exception as e:  # noqa: BLE001
+        videos = []
+        tests.append({'component': 'video', 'ok': False, 'why': first_line(e)})
+    for index, video in enumerate(videos):
+        timeout = await wait_ms()
+        result = await page.evaluate(
+            VIDEO_METADATA,
+            ['video.archive-vidbg, video.archive-video', index, timeout],
+        )
+        tests.append(
+            {
+                'component': 'video',
+                'ok': bool(result['ok']),
+                'why': result.get('why') or None,
+                'url': target.public(result.get('src') or video['src']),
+            }
+        )
+
+    # The video link makes a dialog with a <video>; a link that navigates to
+    # the file is the usual breakage (the script did not run).
+    try:
+        link = await page.evaluate(VIDEO_LINK)
+    except Exception as e:  # noqa: BLE001
+        link = None
+        tests.append({'component': 'video dialog', 'ok': False, 'why': first_line(e)})
+    if link is not None:
+        if not link['script']:
+            tests.append(
+                {
+                    'component': 'video dialog',
+                    'ok': False,
+                    'why': 'archive-video link without archive-video.js',
+                    'url': target.public(link['href']),
+                }
+            )
+        else:
+            timeout = await wait_ms()
+            try:
+                await page.evaluate(NAVIGATION_GUARD)
+                await page.locator('[data-archive-check="video"]').click(
+                    timeout=timeout
+                )
+                await page.wait_for_selector(
+                    'dialog.archive-video-dialog[open] video',
+                    state='attached',
+                    timeout=timeout,
+                )
+                result = await page.evaluate(
+                    VIDEO_METADATA,
+                    ['dialog.archive-video-dialog video', 0, timeout],
+                )
+                tests.append(
+                    {
+                        'component': 'video dialog',
+                        'ok': bool(result['ok']),
+                        'why': result.get('why') or None,
+                        'url': target.public(result.get('src') or link['href']),
+                    }
+                )
+                await page.keyboard.press('Escape')
+                await page.wait_for_function(
+                    "() => !document.querySelector('dialog.archive-video-dialog[open]')",
+                    timeout=timeout,
+                )
+            except Exception as e:  # noqa: BLE001
+                away = await navigated()
+                why = first_line(e)
+                if away:
+                    why = 'the click navigated away instead of opening the dialog'
+                tests.append(
+                    {
+                        'component': 'video dialog',
+                        'ok': False,
+                        'why': why,
+                        'url': target.public(link['href']),
+                    }
+                )
+
+    seen['behaviour'] = {
+        'seconds': round(time.monotonic() - started, 1),
+        'tests': tests,
+    }
+
+
+async def check_width(
+    browser,
+    target,
+    page_url,
+    width,
+    shots,
+    suffix='',
+    layout=False,
+    behaviour=False,
+):
     """One page at one width, in a context of its own; a screenshot into the
     folder SHOTS unless it is None, its name ending in SUFFIX; LAYOUT measures
     the elements a layout comparison needs. A dict of what was seen."""
@@ -661,6 +1094,7 @@ async def check_width(browser, target, page_url, width, shots, suffix='', layout
         'screenshot': None,
         'layout': [],
         'layout_error': None,
+        'behaviour': {'seconds': 0.0, 'tests': []},
     }
     blocked = set()
     aborted_media, answered_media = [], set()
@@ -735,7 +1169,9 @@ async def check_width(browser, target, page_url, width, shots, suffix='', layout
         )
 
     def response(resp):
-        if resp.request.resource_type == 'media' and resp.status < 400:
+        if resp.request.resource_type == 'media':
+            # Any answer, including a 404: that is reported as its own error,
+            # so an abort of the same URL afterwards is not a second one.
             answered_media.add(resp.request.url)
         if resp.status >= 400 and resp.request.url not in blocked:
             k = 'outside' if target.kind(resp.url) == 'outside' else 'own'
@@ -829,6 +1265,8 @@ async def check_width(browser, target, page_url, width, shots, suffix='', layout
                     },
                 )
                 seen['screenshot'] = os.path.basename(shot)
+            if behaviour:
+                await run_behaviour(page, target, seen, left)
         except Exception as e:  # noqa: BLE001
             if timeout(e):
                 seen['timed_out'] = True
@@ -865,6 +1303,14 @@ def findings(seen):
         )
     for u in seen['images']:
         errors.append(f'image did not load: {u}')
+    failed_urls = {f['url'] for f in seen['failed']}
+    for test in seen.get('behaviour', {}).get('tests', []):
+        if test['ok']:
+            continue
+        if test.get('url') and test['url'] in failed_urls:
+            continue  # the request failure is already an error, once
+        where = f' ({test["url"]})' if test.get('url') else ''
+        errors.append(f'{test["component"]}: {test["why"]}{where}')
     if seen['timed_out']:
         warnings.append(
             f'timed out after {seen["seconds"]} s; what was seen so far is listed'
@@ -874,6 +1320,13 @@ def findings(seen):
     for u in seen['mixed']:
         warnings.append(f'mixed content (http on an https site): {u}')
     return errors, warnings
+
+
+def behaviour_summary(tests):
+    """The interactions tried on one page, for the text report."""
+    return ', '.join(
+        f'{test["component"]} {"ok" if test["ok"] else "failed"}' for test in tests
+    )
 
 
 def outside_hosts(results):
@@ -904,7 +1357,7 @@ def outside_hosts(results):
 
 
 async def check_all(
-    target, pages, full, shots, jobs, progress, suffix='', layout=False
+    target, pages, full, shots, jobs, progress, suffix='', layout=False, behaviour=False
 ):
     """Every page in PAGES at desktop width, and those in FULL at every width
     with screenshots and, when LAYOUT, the elements to compare; JOBS at a
@@ -931,6 +1384,7 @@ async def check_all(
                         shots if shown else None,
                         suffix,
                         layout and shown,
+                        behaviour and shown,
                     )
                 )
         done += 1
@@ -1199,6 +1653,12 @@ def write_reports(target, results, out, name, started, chosen=None, against=None
                     + (f'  {" | ".join(both)}' if both else '')
                 )
                 body += [f'  error    {x}' for x in e] + [f'  warning  {x}' for x in w]
+                tests = seen.get('behaviour', {}).get('tests') or []
+                if tests:
+                    body.append(
+                        f'  behaviour  {behaviour_summary(tests)}  '
+                        f'{seen["behaviour"]["seconds"]} s'
+                    )
     if against is not None:
         second = against_name(against['kind'])
         body += [
@@ -1329,6 +1789,7 @@ def run(
             count,
             '.candidate' if against else '',
             against is not None,
+            True,
         )
     )
     second = None
@@ -1347,6 +1808,7 @@ def run(
                     count,
                     f'.{kind}',
                     True,
+                    False,
                 )
             ),
         }

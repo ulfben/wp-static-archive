@@ -223,7 +223,18 @@ In this order, so every later step runs against a faithful server:
   and cumulative row-height shifts; the pairs showed no page broken. Layout
   is information for a person to judge, and the second source's errors never
   change the exit status.
-- [ ] Behaviour tests for what modernize adds (lightbox, slideshow, video).
+- [x] Behaviour tests for what modernize adds (lightbox, slideshow, video).
+  After the screenshot, and only at the sample's widths, a page with the
+  tool's own markers gets the smallest interaction that proves each still
+  works: a photo link opens the viewer, next and previous step through its
+  group and close closes it; a CSS crossfade has its N children and N
+  `archive-fade-N` animations running, with their images loaded, without
+  waiting out a 5 s slide; a native `<video>` reports loaded metadata; and a
+  video link opens its dialog instead of navigating to the file. The second
+  source of `--against` is never tested: WordPress has none of these
+  components. A failure is one error with the page and the component, not a
+  second one for a request already reported. About 0.5–1 s added per sample
+  page and width.
 - [ ] `check` in the CLI and `help`; docs/workflow.md's "Look at the pages"
   uses it; a test on a fixture archive, skipped where Playwright isn't
   installed, and a GitHub Actions job of its own that installs Playwright
