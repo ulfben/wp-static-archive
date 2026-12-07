@@ -61,6 +61,7 @@ shows which step changed what on each page.
 | `visual-composer` | Visual Composer's front-end script goes: full-width rows get a few lines without jQuery, its flexslider galleries become a strip that scrolls and swipes with the theme's arrows, parallax rows scroll normally; pages with tabs, accordions, charts or grids are left alone |
 | `video-background` | A jQuery video background becomes a native `<video>` |
 | `widgets` | Social widgets, share buttons, dead embeds and Google Maps become plain links, quotes or an OpenStreetMap embed |
+| `https-embeds` | An `http://` YouTube frame, which an https page blocks as mixed content, loads over `https://` |
 | `scripts` | Removes scripts that cannot work without WordPress (comment-reply, media editor, Flash players, preloaders, NextGEN helpers), and stylesheets nothing on the page uses: Dashicons, admin buttons, and the Font Awesome, slider, trigger button, video overlay and Shadowbox styles NextGEN and Flash video plugins loaded everywhere |
 | `fonts` | Copies Google Fonts into the archive (pages and stylesheets), and merges the per-weight rules of a variable font into one rule with a weight range |
 | `jquery` | Drops jQuery from pages where nothing left uses it |
