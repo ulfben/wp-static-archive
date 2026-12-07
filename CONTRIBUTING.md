@@ -56,6 +56,13 @@ Apply the shell formatting with
 With Docker Compose available, run `tests/e2e/run.sh` for the end-to-end fixture
 suite.
 
+### Format shell scripts before committing
+
+Install [prek](https://prek.j178.dev/installation/) and run
+`prek install --prepare-hooks` from the repository root. This sets up the
+pre-commit hook with the same shfmt version as CI for staged `.sh` files.
+If shfmt changes a file, review the diff, stage it, and retry the commit.
+
 ## Reporting a bug
 
 Open an issue with the command you ran, the build summary, and the relevant
