@@ -1,4 +1,5 @@
 """Offline regression checks for references in WordPress-rendered content."""
+
 from pathlib import Path
 import runpy
 import tempfile
@@ -16,8 +17,13 @@ class VerifyReferences(unittest.TestCase):
         self.archive = Path(directory.name) / 'archive'
         self.wp.mkdir()
         self.archive.mkdir()
-        self.site = VERIFY['Site']('example.org', '/2015/', self.wp, self.archive,
-                                   [('example.org', '/2015/', self.wp, self.archive)])
+        self.site = VERIFY['Site'](
+            'example.org',
+            '/2015/',
+            self.wp,
+            self.archive,
+            [('example.org', '/2015/', self.wp, self.archive)],
+        )
         self.base = 'https://example.org/2015/'
 
     def check_references(self, markup):
@@ -64,21 +70,35 @@ class VerifyReferences(unittest.TestCase):
     def test_embedded_flash_reference_is_still_checked(self):
         (self.wp / 'talk.flv').touch()
         self.check_references(
-            '<param name="flashvars" value="file=https%3A%2F%2Fexample.org%2F2015%2Ftalk.flv">')
+            '<param name="flashvars" value="file=https%3A%2F%2Fexample.org%2F2015%2Ftalk.flv">'
+        )
         self.assertEqual(self.site.counts.get('files lost'), 1)
 
     def test_a_google_map_link_replaced_by_the_map_figure_is_not_lost(self):
-        content = ('<p>Find us here.</p><p><iframe src="http://maps.google.com/maps?ll=57.6,18.3&amp;output=embed">'
-                   '</iframe><br /><small><a href="http://maps.google.com/maps?ll=57.6,18.3">View larger map</a>'
-                   '</small></p>')
-        post = {'id': 5, 'type': 'page', 'url': self.base + 'about/', 'title': 'About', 'content': content,
-                'comments': []}
+        content = (
+            '<p>Find us here.</p><p><iframe src="http://maps.google.com/maps?ll=57.6,18.3&amp;output=embed">'
+            '</iframe><br /><small><a href="http://maps.google.com/maps?ll=57.6,18.3">View larger map</a>'
+            '</small></p>'
+        )
+        post = {
+            'id': 5,
+            'type': 'page',
+            'url': self.base + 'about/',
+            'title': 'About',
+            'content': content,
+            'comments': [],
+        }
         (self.archive / 'about').mkdir()
         page = self.archive / 'about' / 'index.html'
-        for figure, lost in (('<figure class="archive-map"><iframe></iframe></figure>', 0), ('', 1)):
+        for figure, lost in (
+            ('<figure class="archive-map"><iframe></iframe></figure>', 0),
+            ('', 1),
+        ):
             with self.subTest(figure=bool(figure)):
-                page.write_text(f'<html><body><h1>About</h1><p>Find us here.</p>{figure}</body></html>',
-                                encoding='utf-8')
+                page.write_text(
+                    f'<html><body><h1>About</h1><p>Find us here.</p>{figure}</body></html>',
+                    encoding='utf-8',
+                )
                 self.site.counts.clear()
                 self.site.check_posts([post])
                 self.assertEqual(self.site.counts.get('text missing', 0), lost)

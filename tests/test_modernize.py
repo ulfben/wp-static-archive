@@ -1,6 +1,7 @@
 """Offline modernize fixtures. Regenerate expected files after a deliberate change
 with UPDATE_EXPECTED=1 python3 -m unittest tests.test_modernize, then review the diff.
 """
+
 import hashlib
 from pathlib import Path
 import re
@@ -22,17 +23,27 @@ class Modernize(ArchiveFixture):
             'https://fonts.gstatic.com/s/fixture/font.woff2': 'font.woff2',
         }
         for url, name in entries.items():
-            shutil.copyfile(self.fixture / 'cache' / name,
-                            self.cache / hashlib.sha1(url.encode()).hexdigest())
+            shutil.copyfile(
+                self.fixture / 'cache' / name,
+                self.cache / hashlib.sha1(url.encode()).hexdigest(),
+            )
 
     def modernize(self, themes=None):
-        return self.run_tool('--cache', self.cache, '--themes', themes or self.fixture / 'themes')
+        return self.run_tool(
+            '--cache', self.cache, '--themes', themes or self.fixture / 'themes'
+        )
 
     def test_lightboxes_and_jquery(self):
         self.modernize()
-        self.assert_expected('lightbox-single.html', 'lightbox-group.html',
-                             'gallery/lightbox-nextgen.html', 'lightbox-image.html',
-                             'jquery-inline.html', 'jquery-external.html', 'jquery-data.html')
+        self.assert_expected(
+            'lightbox-single.html',
+            'lightbox-group.html',
+            'gallery/lightbox-nextgen.html',
+            'lightbox-image.html',
+            'jquery-inline.html',
+            'jquery-external.html',
+            'jquery-data.html',
+        )
         viewer_file = self.site / 'archive-lightbox.js'
         self.assertTrue(viewer_file.is_file(), 'missing archive-lightbox.js')
         viewer = slurp(viewer_file)
@@ -51,16 +62,21 @@ class Modernize(ArchiveFixture):
         # only the photo viewer is left, and jQuery goes even though the viewer
         # (written by an earlier page here) mentions jQuery in a comment
         self.assertTrue((self.site / 'archive-lightbox.js').is_file())
-        self.assertEqual(['archive-lightbox.js'], re.findall(r'<script src="([^"]*)"', page))
+        self.assertEqual(
+            ['archive-lightbox.js'], re.findall(r'<script src="([^"]*)"', page)
+        )
         self.assertNotIn('jquery', page.lower())
         self.assertEqual(1, page.count('<script id="archive-wheel">'))
 
     def test_fonts(self):
         self.modernize()
-        self.assert_expected('fonts/page.html', 'fonts/page.css',
-                             'archive-fonts/fonts-14162c5e5f.css')
-        self.assertEqual((self.fixture / 'cache' / 'font.woff2').read_bytes(),
-                         (self.site / 'archive-fonts' / 's_fixture_font.woff2').read_bytes())
+        self.assert_expected(
+            'fonts/page.html', 'fonts/page.css', 'archive-fonts/fonts-14162c5e5f.css'
+        )
+        self.assertEqual(
+            (self.fixture / 'cache' / 'font.woff2').read_bytes(),
+            (self.site / 'archive-fonts' / 's_fixture_font.woff2').read_bytes(),
+        )
 
     def test_widgets(self):
         self.modernize()
@@ -70,12 +86,26 @@ class Modernize(ArchiveFixture):
         self.modernize()
         self.assert_expected('share.html')
         page = (self.site / 'share.html').read_text(encoding='utf-8')
-        for gone in ('sharer.php', 'twitter.com/share', 'plus.google.com/share', 'shareArticle',
-                     'pinmarklet', 'intent/', 'social-button', 'fa-twitter'):
+        for gone in (
+            'sharer.php',
+            'twitter.com/share',
+            'plus.google.com/share',
+            'shareArticle',
+            'pinmarklet',
+            'intent/',
+            'social-button',
+            'fa-twitter',
+        ):
             self.assertNotIn(gone, page)
-        for kept in ('Follow @ExampleGame', '#ExConf13', '(#ExConf19)', 'Post about us',
-                     'https://twitter.com/ExampleGame/status/123', 'https://www.linkedin.com/in/someone/',
-                     '<ul class="menu"></ul>'):     # an empty list that held no share buttons stays
+        for kept in (
+            'Follow @ExampleGame',
+            '#ExConf13',
+            '(#ExConf19)',
+            'Post about us',
+            'https://twitter.com/ExampleGame/status/123',
+            'https://www.linkedin.com/in/someone/',
+            '<ul class="menu"></ul>',
+        ):  # an empty list that held no share buttons stays
             self.assertIn(kept, page)
         self.assertNotIn('Tweet #ExConf13', page)
 
@@ -92,12 +122,27 @@ class Modernize(ArchiveFixture):
         self.assert_expected('eventum.html', 'vc-tabs.html')
         page = slurp(self.site / 'eventum.html')
         self.assertEqual([], re.findall(r'<script[^>]*\bsrc=', page))
-        for gone in ('jquery', 'bootstrap', 'loopcounter', 'main.js', 'js_composer_front.min.js', 'flexslider-min',
-                     'id="countdown-timer"', 'dashicons', 'buttons.min', 'vc_lte_ie9'):
+        for gone in (
+            'jquery',
+            'bootstrap',
+            'loopcounter',
+            'main.js',
+            'js_composer_front.min.js',
+            'flexslider-min',
+            'id="countdown-timer"',
+            'dashicons',
+            'buttons.min',
+            'vc_lte_ie9',
+        ):
             self.assertNotIn(gone, page)
-        for kept in ('js_composer.min.css', '<h2 class="countdown-timer-title">The Conference</h2>',
-                     '<style>.site-header.sticky{background:#222}</style>', 'class="flex-next"',
-                     '<div class="archive-strip wpb_gallery_slides', '.archive-strip>.slides{'):
+        for kept in (
+            'js_composer.min.css',
+            '<h2 class="countdown-timer-title">The Conference</h2>',
+            '<style>.site-header.sticky{background:#222}</style>',
+            'class="flex-next"',
+            '<div class="archive-strip wpb_gallery_slides',
+            '.archive-strip>.slides{',
+        ):
             self.assertIn(kept, page)
         self.assertEqual(1, page.count('<script id="archive-eventum">'))
         self.assertEqual(1, page.count('<script id="archive-vc">'))
@@ -112,7 +157,13 @@ class Modernize(ArchiveFixture):
         self.modernize()
         self.assert_expected('nextgen-css.html', 'nextgen-icons.html')
         page = slurp(self.site / 'nextgen-css.html')
-        for gone in ('shadowbox.css', 'trigger_buttons.css', 'video_play_overlay.css', 'FontAwesome', 'slick'):
+        for gone in (
+            'shadowbox.css',
+            'trigger_buttons.css',
+            'video_play_overlay.css',
+            'FontAwesome',
+            'slick',
+        ):
             self.assertNotIn(gone, page)
         for kept in ('ngg_basic_slideshow.css', 'nextgen_basic_thumbnails.css'):
             self.assertIn(kept, page)
@@ -123,22 +174,30 @@ class Modernize(ArchiveFixture):
 
     def test_fix_list_skips_rules(self):
         fixes = self.work / 'fixes.txt'
-        fixes.write_text('# turned off for one page\n'
-                         'why: the page still needs jQuery\n'
-                         'skip: jquery\n'
-                         'files: jquery-data.html\n'
-                         '\n'
-                         'why: no photo viewer on this site\n'
-                         'skip: lightbox\n'
-                         '\n'
-                         'why: matches no file\n'
-                         'skip: fonts\n'
-                         'files: nowhere/**\n', encoding='utf-8')
-        self.run_tool('--cache', self.cache, '--themes', self.fixture / 'themes', '--fixes', fixes)
+        fixes.write_text(
+            '# turned off for one page\n'
+            'why: the page still needs jQuery\n'
+            'skip: jquery\n'
+            'files: jquery-data.html\n'
+            '\n'
+            'why: no photo viewer on this site\n'
+            'skip: lightbox\n'
+            '\n'
+            'why: matches no file\n'
+            'skip: fonts\n'
+            'files: nowhere/**\n',
+            encoding='utf-8',
+        )
+        self.run_tool(
+            '--cache', self.cache, '--themes', self.fixture / 'themes', '--fixes', fixes
+        )
         self.assertIn('jquery.min', slurp(self.site / 'jquery-data.html'))
         self.assertFalse((self.site / 'archive-lightbox.js').exists())
-        counts = dict(l.split('\t') for l in slurp(self.reports / 'modernize-skips.tsv').splitlines())
-        self.assertEqual({'2', '6', '9'}, set(counts))       # each rule by its first line
+        counts = dict(
+            l.split('\t')
+            for l in slurp(self.reports / 'modernize-skips.tsv').splitlines()
+        )
+        self.assertEqual({'2', '6', '9'}, set(counts))  # each rule by its first line
         self.assertEqual('1', counts['2'])
         self.assertGreater(int(counts['6']), 1)
         self.assertEqual('0', counts['9'])
@@ -148,7 +207,9 @@ class Modernize(ArchiveFixture):
         fixes.write_text('why: typo\nskip: jqeury\n', encoding='utf-8')
         with self.assertRaises(SystemExit) as raised:
             self.run_tool('--cache', self.cache, '--fixes', fixes)
-        self.assertIn('skip: jqeury is not a modernize rule', str(raised.exception.code))
+        self.assertIn(
+            'skip: jqeury is not a modernize rule', str(raised.exception.code)
+        )
 
     def test_second_run_reports_no_changes(self):
         self.assertGreater(int(self.modernize()['MODERNIZED']), 0)
@@ -157,17 +218,24 @@ class Modernize(ArchiveFixture):
     def test_render_noise(self):
         page = self.site / 'noise' / 'index.html'
         page.parent.mkdir()
-        a, b = '664d7754ee82c164f817ac45beb6af8e-21444724200', '664d7754ee82c164f817ac45beb6af8e-9239096270'
-        page.write_text('<html><head><style>\n\t\t/* Cached: December 4, 2026 at 1:36pm */\n\t\tp{}\n</style></head>'
-                        f'<body><div id="ngg-slideshow-{a}"></div><div id="ngg-slideshow-{b}"></div>'
-                        f'<a href="#ngg-slideshow-{a}">again</a>\n'
-                        '<!-- #tablepress-symposium_participants from cache -->\n<table></table></body></html>',
-                        encoding='utf-8')
+        a, b = (
+            '664d7754ee82c164f817ac45beb6af8e-21444724200',
+            '664d7754ee82c164f817ac45beb6af8e-9239096270',
+        )
+        page.write_text(
+            '<html><head><style>\n\t\t/* Cached: December 4, 2026 at 1:36pm */\n\t\tp{}\n</style></head>'
+            f'<body><div id="ngg-slideshow-{a}"></div><div id="ngg-slideshow-{b}"></div>'
+            f'<a href="#ngg-slideshow-{a}">again</a>\n'
+            '<!-- #tablepress-symposium_participants from cache -->\n<table></table></body></html>',
+            encoding='utf-8',
+        )
         self.modernize()
         text = slurp(page)
         self.assertIn('id="ngg-slideshow-664d7754ee82c164f817ac45beb6af8e-1"', text)
         self.assertIn('id="ngg-slideshow-664d7754ee82c164f817ac45beb6af8e-2"', text)
-        self.assertIn('href="#ngg-slideshow-664d7754ee82c164f817ac45beb6af8e-1"', text)   # same id, same number
+        self.assertIn(
+            'href="#ngg-slideshow-664d7754ee82c164f817ac45beb6af8e-1"', text
+        )  # same id, same number
         self.assertNotIn('Cached:', text)
         self.assertNotIn('from cache', text)
         self.assertIn('<table></table>', text)
@@ -177,36 +245,70 @@ class Modernize(ArchiveFixture):
         self.assert_expected('google-map-frame.html')
         page = slurp(self.site / 'google-map-frame.html')
         self.assertNotIn('<iframe src="http://maps.google', page)
-        self.assertNotIn('View larger map', page)               # the caption links to the map now
+        self.assertNotIn('View larger map', page)  # the caption links to the map now
         # the paragraph that held only the map and its link is the figure now
         self.assertIn('<h2>Venue</h2>\n<figure class="archive-map">', page)
-        self.assertIn('bbox=18.26235,57.62712,18.31508,57.65349&amp;layer=mapnik"', page)   # z=14 around ll=, no pin
+        self.assertIn(
+            'bbox=18.26235,57.62712,18.31508,57.65349&amp;layer=mapnik"', page
+        )  # z=14 around ll=, no pin
         self.assertIn('style="height:217px;max-width:512px"', page)
-        self.assertIn('<a href="https://www.openstreetmap.org/search?query=Wisby%20Strand%2C%20Strandv%C3%A4gen%204'
-                      '%2CVisby%2C%20Sweden#map=14/57.640302/18.288717">Wisby Strand, Strandvägen 4,Visby, Sweden</a>', page)
-        self.assertIn('Find us here: <figure class="archive-map">', page)      # maps.google.se, no place: a map link
-        self.assertIn('<a href="https://www.openstreetmap.org/#map=12/57.6/18.3">Open the map in OpenStreetMap</a>', page)
-        self.assertIn('https://maps.google.com/maps?q=Somewhere&amp;output=embed', page)   # no centre: left alone
-        self.assertIn('<p><a href="http://maps.google.com/maps?q=Wisby+Strand">Wisby Strand</a></p>', page)  # a link works
+        self.assertIn(
+            '<a href="https://www.openstreetmap.org/search?query=Wisby%20Strand%2C%20Strandv%C3%A4gen%204'
+            '%2CVisby%2C%20Sweden#map=14/57.640302/18.288717">Wisby Strand, Strandvägen 4,Visby, Sweden</a>',
+            page,
+        )
+        self.assertIn(
+            'Find us here: <figure class="archive-map">', page
+        )  # maps.google.se, no place: a map link
+        self.assertIn(
+            '<a href="https://www.openstreetmap.org/#map=12/57.6/18.3">Open the map in OpenStreetMap</a>',
+            page,
+        )
+        self.assertIn(
+            'https://maps.google.com/maps?q=Somewhere&amp;output=embed', page
+        )  # no centre: left alone
+        self.assertIn(
+            '<p><a href="http://maps.google.com/maps?q=Wisby+Strand">Wisby Strand</a></p>',
+            page,
+        )  # a link works
 
     def test_font_weights_of_a_variable_font_merge(self):
         def face(family, style, weight, file, rng='U+0000-00FF'):
-            return (f"/* latin */\n@font-face {{\n  font-family: '{family}';\n  font-style: {style};\n"
-                    f"  font-weight: {weight};\n  src: url(archive-fonts/{file}.woff2) format('woff2');\n"
-                    f"  unicode-range: {rng};\n}}\n")
-        css = ''.join(face('Roboto', s, w, f'r-{s}') for s in ('normal', 'italic') for w in range(100, 1000, 100))
-        css += face('Roboto', 'normal', 400, 'r-normal', 'U+0100-024F')       # alone: stays
-        css += face('Lato', 'normal', 400, 'lato') + face('Lato', 'normal', 700, 'lato')   # a gap: stays
-        css += face('Oswald', 'normal', 400, 'o-400') + face('Oswald', 'normal', 500, 'o-500')  # two files
+            return (
+                f"/* latin */\n@font-face {{\n  font-family: '{family}';\n  font-style: {style};\n"
+                f"  font-weight: {weight};\n  src: url(archive-fonts/{file}.woff2) format('woff2');\n"
+                f'  unicode-range: {rng};\n}}\n'
+            )
+
+        css = ''.join(
+            face('Roboto', s, w, f'r-{s}')
+            for s in ('normal', 'italic')
+            for w in range(100, 1000, 100)
+        )
+        css += face('Roboto', 'normal', 400, 'r-normal', 'U+0100-024F')  # alone: stays
+        css += face('Lato', 'normal', 400, 'lato') + face(
+            'Lato', 'normal', 700, 'lato'
+        )  # a gap: stays
+        css += face('Oswald', 'normal', 400, 'o-400') + face(
+            'Oswald', 'normal', 500, 'o-500'
+        )  # two files
         page = self.site / 'faces.html'
-        page.write_text(f'<html><head><style>\n{css}</style></head><body><p>x</p></body></html>', encoding='utf-8')
+        page.write_text(
+            f'<html><head><style>\n{css}</style></head><body><p>x</p></body></html>',
+            encoding='utf-8',
+        )
         self.modernize()
         text = slurp(page)
         self.assertEqual(2 + 1 + 2 + 2, text.count('@font-face'))
         for style in ('normal', 'italic'):
-            self.assertIn(f"font-style: {style};\n  font-weight: 100 900;\n  src: url(archive-fonts/r-{style}.woff2)", text)
+            self.assertIn(
+                f'font-style: {style};\n  font-weight: 100 900;\n  src: url(archive-fonts/r-{style}.woff2)',
+                text,
+            )
         self.assertEqual(2, text.count('font-weight: 100 900;'))
-        self.assertEqual(text.count('/* latin */'), text.count('@font-face'))   # each kept rule keeps its comment
+        self.assertEqual(
+            text.count('/* latin */'), text.count('@font-face')
+        )  # each kept rule keeps its comment
         for kept in ('lato.woff2', 'o-400.woff2', 'o-500.woff2', 'font-weight: 700;'):
             self.assertIn(kept, text)
         self.modernize()

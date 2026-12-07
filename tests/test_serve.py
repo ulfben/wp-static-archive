@@ -2,6 +2,7 @@
 one will. The tests that start nginx are skipped where there is none, except
 where WP_STATIC_ARCHIVE_TEST_NGINX=1 (GitHub Actions) says it must be there.
 """
+
 import base64
 import hashlib
 import json
@@ -42,16 +43,21 @@ class Pieces(unittest.TestCase):
         user, rest = serve.htpasswd_line('check', 'secret').rstrip('\n').split(':', 1)
         self.assertEqual(user, 'check')
         self.assertTrue(rest.startswith('{SSHA}'))
-        raw = base64.b64decode(rest[len('{SSHA}'):])
+        raw = base64.b64decode(rest[len('{SSHA}') :])
         digest, salt = raw[:20], raw[20:]
         self.assertEqual(hashlib.sha1(b'secret' + salt).digest(), digest)
-        self.assertNotEqual(serve.htpasswd_line('check', 'secret'), serve.htpasswd_line('check', 'secret'))
+        self.assertNotEqual(
+            serve.htpasswd_line('check', 'secret'),
+            serve.htpasswd_line('check', 'secret'),
+        )
 
     def test_own_logins_points_every_login_at_the_runs_file(self):
-        block = ('location ^~ /2010/a/ {\n'
-                 f'    auth_basic_user_file {KEPT_AUTH};   # the real one\n'
-                 f'    # auth_basic_user_file {KEPT_AUTH};\n'
-                 '}')
+        block = (
+            'location ^~ /2010/a/ {\n'
+            f'    auth_basic_user_file {KEPT_AUTH};   # the real one\n'
+            f'    # auth_basic_user_file {KEPT_AUTH};\n'
+            '}'
+        )
         out = serve.own_logins(block, '/run/htpasswd')
         self.assertIn('    auth_basic_user_file /run/htpasswd;   # the real one', out)
         self.assertIn(f'    # auth_basic_user_file {KEPT_AUTH};', out)
@@ -61,7 +67,9 @@ class Pieces(unittest.TestCase):
         self.assertIn('listen 127.0.0.1:8123;', conf)
         self.assertIn('        location ^~ /2010/ {', conf)
         for directive in ('pid', 'error_log', 'access_log', 'client_body_temp_path'):
-            line = next(l for l in conf.split('\n') if l.strip().startswith(directive + ' '))
+            line = next(
+                l for l in conf.split('\n') if l.strip().startswith(directive + ' ')
+            )
             self.assertIn('"/run/x', line)
         self.assertNotIn('user ', conf)
 
@@ -76,12 +84,25 @@ def write_archive(dest, path='/2010/', protected=('/2010/secret/',)):
         'style.css': 'body {}',
         'x.php': '<?php echo 1;',
         '.archive/report.json': json.dumps({'install': '/var/www/example.org/2010'}),
-        '.archive/routes.json': json.dumps({
-            'schema_version': 1, 'path': path, 'deny': ['dotfiles', 'php'],
-            'plain_permalinks': True, 'query_loop_pagination': False, 'flash_to_mp4': False,
-            'redirects': [{'from': path + 'old/', 'to': 'https://example.org' + path + 'new/',
-                           'code': 301, 'source': 'moved'}],
-            'protected': list(protected)}),
+        '.archive/routes.json': json.dumps(
+            {
+                'schema_version': 1,
+                'path': path,
+                'deny': ['dotfiles', 'php'],
+                'plain_permalinks': True,
+                'query_loop_pagination': False,
+                'flash_to_mp4': False,
+                'redirects': [
+                    {
+                        'from': path + 'old/',
+                        'to': 'https://example.org' + path + 'new/',
+                        'code': 301,
+                        'source': 'moved',
+                    }
+                ],
+                'protected': list(protected),
+            }
+        ),
     }
     for name, text in files.items():
         p = Path(dest) / name
@@ -98,10 +119,18 @@ def get(url, login=None):
     """(status, body, Location) without following redirects."""
     req = urllib.request.Request(url)
     if login:
-        req.add_header('Authorization', 'Basic ' + base64.b64encode(':'.join(login).encode()).decode())
+        req.add_header(
+            'Authorization',
+            'Basic ' + base64.b64encode(':'.join(login).encode()).decode(),
+        )
     try:
         with urllib.request.build_opener(NoRedirects).open(req, timeout=10) as r:
-            return r.status, r.read().decode(), r.headers.get('Location'), r.headers.get('Content-Type')
+            return (
+                r.status,
+                r.read().decode(),
+                r.headers.get('Location'),
+                r.headers.get('Content-Type'),
+            )
     except urllib.error.HTTPError as e:
         with e:
             return e.code, '', e.headers.get('Location'), e.headers.get('Content-Type')
@@ -131,34 +160,47 @@ class Served(unittest.TestCase):
             self.assertEqual(get(base + 'x.php')[0], 404)
             self.assertEqual(get(base + 'missing/')[0], 404)
             self.assertEqual(get(base.replace('/2010/', '/other/'))[0], 404)
-            self.assertEqual(get(base + 'old/')[:3:2], (301, 'https://example.org/2010/new/'))
+            self.assertEqual(
+                get(base + 'old/')[:3:2], (301, 'https://example.org/2010/new/')
+            )
             self.assertEqual(get(base + 'secret/')[0], 401)
             self.assertEqual(get(base + 'secret/', ('check', 'wrong'))[0], 401)
-            self.assertEqual(get(base + 'secret/', (s.user, s.password))[:2], (200, 'protected page'))
+            self.assertEqual(
+                get(base + 'secret/', (s.user, s.password))[:2], (200, 'protected page')
+            )
             work, process = s.work, s.process
         self.assertIsNotNone(process.poll(), 'nginx still running')
         self.assertFalse(os.path.exists(work))
-        self.assertTrue((self.archive / 'index.html').exists(), 'the archive was touched')
+        self.assertTrue(
+            (self.archive / 'index.html').exists(), 'the archive was touched'
+        )
 
     def test_the_kept_block_with_hand_edits_and_the_runs_login(self):
-        kept = ('# BEGIN static-archive /2010/\n'
-                'location ^~ /2010/ {\n'
-                '    root /var/www/example.org/static.builds/20260101-000000;\n'
-                '    index index.html;\n'
-                '    try_files $uri $uri/ =404;\n'
-                '    location ~ /\\.    { deny all; }\n'
-                '    location = /2010/gone/ { return 410; }    # a hand edit\n'
-                '    location ^~ /2010/secret/ {\n'
-                '        auth_basic "Archive";\n'
-                f'        auth_basic_user_file {KEPT_AUTH};\n'
-                '    }\n'
-                '}\n'
-                '# END static-archive /2010/\n')
+        kept = (
+            '# BEGIN static-archive /2010/\n'
+            'location ^~ /2010/ {\n'
+            '    root /var/www/example.org/static.builds/20260101-000000;\n'
+            '    index index.html;\n'
+            '    try_files $uri $uri/ =404;\n'
+            '    location ~ /\\.    { deny all; }\n'
+            '    location = /2010/gone/ { return 410; }    # a hand edit\n'
+            '    location ^~ /2010/secret/ {\n'
+            '        auth_basic "Archive";\n'
+            f'        auth_basic_user_file {KEPT_AUTH};\n'
+            '    }\n'
+            '}\n'
+            '# END static-archive /2010/\n'
+        )
         with serve.serve(self.archive, kept=kept) as s:
             self.assertEqual(get(s.url + 'gone/')[0], 410)
             self.assertEqual(get(s.url + 'secret/')[0], 401)
-            self.assertEqual(get(s.url + 'secret/', (s.user, s.password))[:2], (200, 'protected page'))
-            self.assertEqual(get(s.url + 'old/')[0], 301, 'the rules the kept block lacks are added')
+            self.assertEqual(
+                get(s.url + 'secret/', (s.user, s.password))[:2],
+                (200, 'protected page'),
+            )
+            self.assertEqual(
+                get(s.url + 'old/')[0], 301, 'the rules the kept block lacks are added'
+            )
 
     def test_a_root_archive(self):
         root = self.archive.parent / 'root'
@@ -169,7 +211,9 @@ class Served(unittest.TestCase):
             self.assertEqual(get(s.url + '?page_id=5')[:2], (200, 'page five'))
 
     def test_refusals(self):
-        (self.archive / '.archive' / 'routes.json').write_text('{"schema_version": 2}', encoding='utf-8')
+        (self.archive / '.archive' / 'routes.json').write_text(
+            '{"schema_version": 2}', encoding='utf-8'
+        )
         with self.assertRaisesRegex(serve.Unservable, 'schema_version'):
             with serve.serve(self.archive):
                 pass
@@ -184,21 +228,39 @@ class Served(unittest.TestCase):
 
     def test_a_kept_block_that_exposes_a_protected_page_is_refused(self):
         import routes
-        kept_open = 'location ^~ /2010/ {\n    root /x;\n    location ^~ /2010/secret/ { }\n}\n'
+
+        kept_open = (
+            'location ^~ /2010/ {\n    root /x;\n    location ^~ /2010/secret/ { }\n}\n'
+        )
         with self.assertRaisesRegex(routes.KeptBlock, "without the archive's login"):
             with serve.serve(self.archive, kept=kept_open):
                 pass
 
     def script(self):
         """lib/serve.py run as a person runs it: (process, url, run folder, nginx's pid)."""
-        p = subprocess.Popen([sys.executable, '-I', os.path.join(ROOT, 'lib', 'serve.py'), str(self.archive)],
-                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        p = subprocess.Popen(
+            [
+                sys.executable,
+                '-I',
+                os.path.join(ROOT, 'lib', 'serve.py'),
+                str(self.archive),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
         self.addCleanup(lambda: p.poll() is None and p.kill())
         lines = {}
-        reader = threading.Thread(target=lambda: lines.update(
-            (k, p.stdout.readline().strip()) for k in ('url', 'login', 'logs')), daemon=True)
+        reader = threading.Thread(
+            target=lambda: lines.update(
+                (k, p.stdout.readline().strip()) for k in ('url', 'login', 'logs')
+            ),
+            daemon=True,
+        )
         reader.start()
-        reader.join(serve.STARTUP + 10)       # never wait for ever on a line that doesn't come
+        reader.join(
+            serve.STARTUP + 10
+        )  # never wait for ever on a line that doesn't come
         self.assertEqual(len(lines), 3, f'lib/serve.py printed only {lines}')
         url, work = lines['url'], lines['logs'].split('nginx logs: ', 1)[1]
         pid = int(Path(work, 'nginx.pid').read_text())
@@ -224,14 +286,16 @@ class Served(unittest.TestCase):
         self.assertTrue(self.gone(pid), 'nginx outlived the run')
         self.assertFalse(os.path.exists(work))
 
-    @unittest.skipUnless(sys.platform == 'linux', 'the parent-death signal is Linux only')
+    @unittest.skipUnless(
+        sys.platform == 'linux', 'the parent-death signal is Linux only'
+    )
     def test_nginx_does_not_outlive_a_killed_run(self):
         p, url, work, pid = self.script()
         p.kill()
         p.wait()
         p.stdout.close()
 
-        self.addCleanup(shutil.rmtree, work, True)     # nothing could remove it
+        self.addCleanup(shutil.rmtree, work, True)  # nothing could remove it
         self.assertTrue(self.gone(pid), 'nginx outlived the run')
 
 

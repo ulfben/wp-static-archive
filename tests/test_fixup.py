@@ -1,6 +1,7 @@
 """Offline fixup fixtures. Regenerate expected files after a deliberate change
 with UPDATE_EXPECTED=1 python3 -m unittest tests.test_fixup, then review the diff.
 """
+
 import inspect
 import io
 import json
@@ -25,8 +26,16 @@ class Fixup(ArchiveFixture):
         shutil.copyfile(self.fixture / 'fixes.txt', self.fixes)
 
     def fixup(self, *args, **stubs):
-        return self.run_tool('--wp', self.install, '--idmap', self.fixture / 'idmap.tsv',
-                             '--fixes', self.fixes, *args, **stubs)
+        return self.run_tool(
+            '--wp',
+            self.install,
+            '--idmap',
+            self.fixture / 'idmap.tsv',
+            '--fixes',
+            self.fixes,
+            *args,
+            **stubs,
+        )
 
     def test_link_repairs(self):
         out = self.fixup()
@@ -39,24 +48,37 @@ class Fixup(ArchiveFixture):
         out = self.fixup()
         page = slurp(self.site / 'gallery/page/2/index.html')
         self.assertIn('src="../../../wp-content/themes/t/images/guest.png"', page)
-        self.assertIn('src="../../../wp-content/themes/t/images/host.png"', page)   # from the install
+        self.assertIn(
+            'src="../../../wp-content/themes/t/images/host.png"', page
+        )  # from the install
         self.assertTrue((self.site / 'wp-content/themes/t/images/host.png').is_file())
         self.assertFalse((self.site / 'gallery/page/2/wp-content').exists())
         self.assertEqual('0', out['MISSING'])
 
     def test_skip_rules_counted_from_modernize(self):
         with open(self.fixes, 'a', encoding='utf-8') as fh:
-            fh.write('\nwhy: the gallery still needs jQuery\nskip: jquery\nfiles: gallery/**\n'
-                     '\nwhy: matched nothing in modernize\nskip: fonts\n')
+            fh.write(
+                '\nwhy: the gallery still needs jQuery\nskip: jquery\nfiles: gallery/**\n'
+                '\nwhy: matched nothing in modernize\nskip: fonts\n'
+            )
         lines = self.fixes.read_text(encoding='utf-8').splitlines()
-        jquery, fonts = (lines.index(w) + 1 for w in ('why: the gallery still needs jQuery',
-                                                      'why: matched nothing in modernize'))
-        (self.reports / 'modernize-skips.tsv').write_text(f'{jquery}\t3\n{fonts}\t0\n', encoding='utf-8')
+        jquery, fonts = (
+            lines.index(w) + 1
+            for w in (
+                'why: the gallery still needs jQuery',
+                'why: matched nothing in modernize',
+            )
+        )
+        (self.reports / 'modernize-skips.tsv').write_text(
+            f'{jquery}\t3\n{fonts}\t0\n', encoding='utf-8'
+        )
         out = self.fixup()
         self.assertEqual('1', out['SITE_UNUSED'])
         report = slurp(self.reports / 'sitefixes.txt')
         self.assertIn(f'   3x  line {jquery}: the gallery still needs jQuery', report)
-        self.assertIn(f'   0x  line {fonts}: matched nothing in modernize   <-- NO MATCH', report)
+        self.assertIn(
+            f'   0x  line {fonts}: matched nothing in modernize   <-- NO MATCH', report
+        )
 
     def test_fix_list_rerun(self):
         first = self.fixup()
@@ -79,8 +101,10 @@ class Fixup(ArchiveFixture):
         # its output, and run_tool rejects any subprocess, including ffmpeg.
         self.assertEqual('7', self.fixup()['FLASH'])
         self.assert_expected('flash/index.html', 'archive-video.js', 'video-hook.html')
-        self.assertEqual((self.fixture / 'site/flash/clip.mp4').read_bytes(),
-                         (self.site / 'flash/clip.mp4').read_bytes())
+        self.assertEqual(
+            (self.fixture / 'site/flash/clip.mp4').read_bytes(),
+            (self.site / 'flash/clip.mp4').read_bytes(),
+        )
 
     def test_photo_rotation(self):
         # Photos uploaded before 2020 with an EXIF rotation flag looked upright
@@ -88,31 +112,58 @@ class Fixup(ArchiveFixture):
         def orientation(rel):
             d = (self.site / rel).read_bytes()
             i = d.index(b'' if b'II*' in d else b'')
-            return int.from_bytes(d[i + 8:i + 10], 'little' if b'II*' in d else 'big')
+            return int.from_bytes(d[i + 8 : i + 10], 'little' if b'II*' in d else 'big')
+
         out = self.fixup()
         self.assertEqual('2', out['ROTATED'])
         uploads = 'wp-content/uploads/'
-        self.assertEqual(1, orientation(uploads + '2011/04/portrait.jpg'))   # was 8, little-endian
-        self.assertEqual(1, orientation(uploads + '2011/04/camera.jpeg'))    # was 6, big-endian
-        self.assertEqual(6, orientation(uploads + '2021/05/phone.jpg'))      # browsers obeyed it by 2021
+        self.assertEqual(
+            1, orientation(uploads + '2011/04/portrait.jpg')
+        )  # was 8, little-endian
+        self.assertEqual(
+            1, orientation(uploads + '2011/04/camera.jpeg')
+        )  # was 6, big-endian
+        self.assertEqual(
+            6, orientation(uploads + '2021/05/phone.jpg')
+        )  # browsers obeyed it by 2021
         for rel in ('2011/04/upright.jpg', '2021/05/phone.jpg'):
-            self.assertEqual((self.fixture / 'site' / uploads / rel).read_bytes(),
-                             (self.site / uploads / rel).read_bytes(), rel)
-        changed = [(self.fixture / 'site' / uploads / r).read_bytes() != (self.site / uploads / r).read_bytes()
-                   for r in ('2011/04/portrait.jpg', '2011/04/camera.jpeg')]
+            self.assertEqual(
+                (self.fixture / 'site' / uploads / rel).read_bytes(),
+                (self.site / uploads / rel).read_bytes(),
+                rel,
+            )
+        changed = [
+            (self.fixture / 'site' / uploads / r).read_bytes()
+            != (self.site / uploads / r).read_bytes()
+            for r in ('2011/04/portrait.jpg', '2011/04/camera.jpeg')
+        ]
         self.assertEqual([True, True], changed)
-        self.assertIn('2011/04/portrait.jpg: rotation flag 8 cleared', slurp(self.reports / 'rotation.txt'))
-        self.assertEqual('0', self.fixup()['ROTATED'])                     # a rebuild finds nothing more
+        self.assertIn(
+            '2011/04/portrait.jpg: rotation flag 8 cleared',
+            slurp(self.reports / 'rotation.txt'),
+        )
+        self.assertEqual('0', self.fixup()['ROTATED'])  # a rebuild finds nothing more
 
     def test_archive_text_writes_use_put_and_leave_hard_links_intact(self):
         # The files the run changes. How many times each is written is the
         # code's business; what matters is that every write goes through put()
         # and no original is touched.
         changes = {
-            'rules.html', 'flash/index.html', 'lowsrc.html', 'styles/variable.css', 'variable.html',
-            'archive-video.js', 'video-hook.html', 'links/index.html', 'styles/main.css',
-            'styles/copied.css', 'gallery/page/2/index.html', 'restore/post/index.html', 'restore/category/index.html',
-            'wp-content/uploads/2011/04/portrait.jpg', 'wp-content/uploads/2011/04/camera.jpeg',
+            'rules.html',
+            'flash/index.html',
+            'lowsrc.html',
+            'styles/variable.css',
+            'variable.html',
+            'archive-video.js',
+            'video-hook.html',
+            'links/index.html',
+            'styles/main.css',
+            'styles/copied.css',
+            'gallery/page/2/index.html',
+            'restore/post/index.html',
+            'restore/category/index.html',
+            'wp-content/uploads/2011/04/portrait.jpg',
+            'wp-content/uploads/2011/04/camera.jpeg',
         }
         originals = {}
         original_dir = self.work / 'originals'
@@ -133,24 +184,37 @@ class Fixup(ArchiveFixture):
                 # Copying a missing file from the install creates a new file.
                 if caller.f_globals['__name__'] != 'shutil' or path.exists():
                     self.assertEqual('put', caller.f_code.co_name, name)
-                    self.assertEqual(str(Path(ROOT) / 'lib/fixup.py'), caller.f_code.co_filename)
+                    self.assertEqual(
+                        str(Path(ROOT) / 'lib/fixup.py'), caller.f_code.co_filename
+                    )
                     if path.exists():
                         self.assertEqual(1, path.stat().st_nlink, name)
                     written.add(name)
             return real_open(file, mode, *args, **kwargs)
 
         urls = {
-            f'https://example.org/2010/restore/{page}/': self.fixture / 'raw' / (page + '.html')
+            f'https://example.org/2010/restore/{page}/': self.fixture
+            / 'raw'
+            / (page + '.html')
             for page in ('post', 'category')
         }
-        item = {'url': next(iter(urls)),
-                'without': '<div class="ngg-navigation">Paged gallery</div>',
-                'with': '<div class="gallery">All photos</div>',
-                'what': 'all images in the gallery'}
+        item = {
+            'url': next(iter(urls)),
+            'without': '<div class="ngg-navigation">Paged gallery</div>',
+            'with': '<div class="gallery">All photos</div>',
+            'what': 'all images in the gallery',
+        }
 
         def fake_wp(cmd, *, cwd, capture_output, text):
-            self.assertEqual(['wp', 'eval-file', str(Path(ROOT) / 'lib/wp-helper.php'),
-                              'legacy-shortcodes'], cmd)
+            self.assertEqual(
+                [
+                    'wp',
+                    'eval-file',
+                    str(Path(ROOT) / 'lib/wp-helper.php'),
+                    'legacy-shortcodes',
+                ],
+                cmd,
+            )
             self.assertEqual(self.install, Path(cwd))
             return subprocess.CompletedProcess(cmd, 0, json.dumps(item) + '\n', '')
 
@@ -163,22 +227,31 @@ class Fixup(ArchiveFixture):
             self.fixup()
 
         self.assertEqual(changes, written)
-        self.assert_expected('restore/post/index.html', 'restore/category/index.html',
-                             'lowsrc.html', 'styles/variable.css', 'variable.html')
+        self.assert_expected(
+            'restore/post/index.html',
+            'restore/category/index.html',
+            'lowsrc.html',
+            'styles/variable.css',
+            'variable.html',
+        )
         for name, before in originals.items():
             with self.subTest(path=name):
                 self.assertEqual(before, (original_dir / name).read_bytes())
                 self.assertNotEqual(before, (self.site / name).read_bytes())
-        self.assertEqual((self.fixture / 'install/styles/copied.css').read_bytes(),
-                         (self.install / 'styles/copied.css').read_bytes())
+        self.assertEqual(
+            (self.fixture / 'install/styles/copied.css').read_bytes(),
+            (self.install / 'styles/copied.css').read_bytes(),
+        )
 
     def test_restore_copies_unless_copy_mode_is_hardlink(self):
         source = self.work / 'elsewhere' / 'lost.mp4'
         source.parent.mkdir()
         source.write_bytes(b'video')
         with open(self.fixes, 'a', encoding='utf-8') as fh:
-            fh.write(f'\nwhy: the page links to a video the server lost\n'
-                     f'restore: wp-content/movie/lost.mp4\nfrom: {source}\n')
+            fh.write(
+                f'\nwhy: the page links to a video the server lost\n'
+                f'restore: wp-content/movie/lost.mp4\nfrom: {source}\n'
+            )
         restored = self.site / 'wp-content/movie/lost.mp4'
         no_shortcodes = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, '', '')
         for mode, links in (('copy', 1), ('hardlink', 2)):
