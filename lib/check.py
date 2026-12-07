@@ -415,6 +415,15 @@ def timeout(e):
     return 'Timeout' in type(e).__name__ or 'timeout' in str(e).lower()
 
 
+def media_abort(request):
+    """True for the media request Chromium aborts and retries when it starts
+    a video: the retry finishes, so the file itself is not broken."""
+    return (
+        getattr(request, 'resource_type', None) == 'media'
+        and getattr(request, 'failure', None) == 'net::ERR_ABORTED'
+    )
+
+
 async def check_width(browser, target, page_url, width, shots):
     """One page at one width, in a context of its own; a screenshot into the
     folder SHOTS unless it is None. A dict of what was seen."""
@@ -507,6 +516,8 @@ async def check_width(browser, target, page_url, width, shots):
 
     def failed(req):
         if req.url in blocked or not req.url.startswith(('http://', 'https://')):
+            return
+        if media_abort(req):
             return
         k = 'outside' if target.kind(req.url) == 'outside' else 'own'
         seen['failed'].append(
