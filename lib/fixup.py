@@ -752,7 +752,9 @@ def page_dirs():
     return _page_dirs
 
 
-ATTR = re.compile(r'(\b(?:href|src|poster)\s*=\s*)(["\'])(.*?)\2', re.I | re.S)
+ATTR = re.compile(
+    r'(\b(?:href|src|poster|background)\s*=\s*)(["\'])(.*?)\2', re.I | re.S
+)
 CSSURL = re.compile(r'(url\(\s*)(["\']?)([^"\')]+?)\2(\s*\))', re.I)
 used = set()  # files pages (and stylesheets) actually load
 

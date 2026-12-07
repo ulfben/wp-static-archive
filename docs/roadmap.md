@@ -216,7 +216,7 @@ In this order, so every later step runs against a faithful server:
   and paragraphs whose box moved or resized; 2 px is rounding. A rewritten
   link or image address does not break a pair, and added or removed elements
   are listed before moved ones when a page has more differences than the
-  listing limit. Measured in the replica: an 11-page archive against its live
+  listing limit. Measured: an 11-page archive against its live
   copy had 0 differences among 1,880 elements (1m10); a 69-page site against
   its WordPress had all 24 pairs differ, 1,324 differences among 1,932
   elements (3m29). Most were the archived-link marker, header nav geometry

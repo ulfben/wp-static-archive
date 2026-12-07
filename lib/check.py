@@ -1308,7 +1308,10 @@ def run(
         shutil.rmtree(shots)
     os.mkdir(shots, 0o700)
     started = time.monotonic()
-    total = len(pages) * (2 if against else 1)
+    # Only the sample is compared, so only the sample is loaded from the
+    # second source (and nothing more is asked of a WordPress that answers).
+    paired = [p for p in pages if p in set(full)] if against else []
+    total = len(pages) + len(paired)
     done = 0
 
     def count(_done, _total):
@@ -1337,7 +1340,7 @@ def run(
             'results': asyncio.run(
                 check_all(
                     second_target,
-                    pages,
+                    paired,
                     set(full),
                     shots,
                     jobs,
