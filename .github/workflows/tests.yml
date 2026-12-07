@@ -29,6 +29,16 @@ jobs:
         run: |
           git ls-files -z -- '*.sh' |
             xargs -0 -r "$RUNNER_TEMP/shellcheck-v0.10.0/shellcheck" --norc --format=gcc
+      - name: Check shell formatting with shfmt 3.15.0
+        shell: bash
+        run: |
+          formatter="$RUNNER_TEMP/shfmt"
+          curl --fail --silent --show-error --location --retry 3 -o "$formatter" \
+            https://github.com/mvdan/sh/releases/download/v3.15.0/shfmt_v3.15.0_linux_amd64
+          printf 'f2492d84c0608cccadabf7b1f94f0b669352f17c5d19ecac5f1418b6835f5e41  %s\n' "$formatter" |
+            sha256sum --check
+          chmod +x "$formatter"
+          git ls-files -z -- '*.sh' | xargs -0 -r "$formatter" -d
 
   ruff:
     name: Ruff
