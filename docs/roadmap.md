@@ -199,7 +199,15 @@ In this order, so every later step runs against a faithful server:
   `--page` checks only the pages given. Three at a time (`--jobs`), with
   asyncio; about 2.6 s a page and width with a screenshot. Stopped, it
   cleans up and writes no report.
-- [ ] The stable sample for screenshots.
+- [x] The stable sample for screenshots: the front page, one page of each
+  template the saved `<body>` classes name (post, page, category, tag,
+  archive, a custom post type, a page template), the pages `fixes.txt`,
+  `modernize.txt` and `protected.txt` name, then pages by SHA-256 of their
+  URL; `--pages N|all` sets its size (default 12) and the cheap checks still
+  cover every page. A theme that prints no body classes falls back to the
+  permalink shape. Run twice on three of the live archives, the sample was
+  identical each time: 11 pages (all in the sample), 39 s a run; 32 pages
+  (12 in the sample), 85–89 s; 38 pages (12), 76–78 s.
 - [ ] `--against`: the second source, and the layout comparison.
 - [ ] Behaviour tests for what modernize adds (lightbox, slideshow, video).
 - [ ] `check` in the CLI and `help`; docs/workflow.md's "Look at the pages"
