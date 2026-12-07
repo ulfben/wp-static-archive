@@ -109,6 +109,29 @@ class List(unittest.TestCase):
             sites.load(self.config)
         self.assertIn('sites:4', str(e.exception.code))
 
+    def test_a_bad_site_url_is_refused_at_the_row(self):
+        path = os.path.join(self.config, 'sites')
+        for url in ('conf.example/2015/', 'https:///2015/', 'ftp://conf.example/2015/'):
+            with self.subTest(url=url):
+                with open(path, 'w', encoding='utf-8') as fh:
+                    fh.write(f'# mine\n\n{url}\t/srv/wp\t/srv/static\tlive\n')
+                with self.assertRaises(SystemExit) as exc:
+                    sites.load(self.config)
+                self.assertIn(f'{path}:3: not a site URL', str(exc.exception.code))
+
+    def test_a_hand_edited_url_without_a_trailing_slash_is_normalized(self):
+        path = os.path.join(self.config, 'sites')
+        with open(path, 'w', encoding='utf-8') as fh:
+            fh.write('http://conf.example:8080\t/srv/wp\t/srv/static\tlive\n')
+            fh.write(
+                'https://conf.example/2015\t/srv/wp/2015\t/srv/static/2015\tlive\n'
+            )
+        root, subsite = sites.load(self.config)
+        self.assertEqual(root.url, 'http://conf.example:8080/')
+        self.assertEqual((root.host, root.path), ('conf.example:8080', '/'))
+        self.assertEqual(subsite.url, 'https://conf.example/2015/')
+        self.assertEqual(subsite.name, 'conf.example/2015')
+
     def test_import_from_the_blocks_this_tool_wrote(self):
         nginx = os.path.join(self.config, 'nginx')
         os.makedirs(os.path.join(nginx, 'snippets'))
@@ -123,6 +146,12 @@ class List(unittest.TestCase):
                     f'# Static archive made by wp-static-archive on 2026-12-04 from /srv/wp/{year}.\n'
                     f'location ^~ /{year}/ {{\n    root /srv/static;\n}}\n# END static-archive /{year}/\n'
                 )
+        with open(
+            os.path.join(nginx, 'snippets', 'static-archive-.conf'),
+            'w',
+            encoding='utf-8',
+        ):
+            pass
         found = sites.from_nginx(nginx)
         self.assertEqual(
             found[0],

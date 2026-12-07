@@ -24,9 +24,11 @@ host when that matches exactly one site.
 """
 
 import argparse, difflib, glob, os, re, sys, tempfile
-from collections import namedtuple
+from collections.abc import Callable, Iterable, Sequence
+from typing import Literal, NamedTuple, TypeGuard
 
-STATUSES = ('built', 'live')
+Status = Literal['built', 'live']
+STATUSES: tuple[Status, ...] = ('built', 'live')
 HEADER = (
     '# Sites archived by wp-static-archive: URL, WordPress install, archive folder,\n'
     "# status (built: a copy only; live: served in WordPress's place). Written by\n"
@@ -34,26 +36,31 @@ HEADER = (
 )
 
 
-class Site(namedtuple('Site', 'url install archive status')):
-    @property
-    def host(self):
-        return re.match(r'https?://([^/]+)', self.url).group(1)
+class Site(NamedTuple):
+    url: str
+    install: str
+    archive: str
+    status: Status
 
     @property
-    def path(self):
+    def host(self) -> str:
+        return _url_parts(self.url)[0]
+
+    @property
+    def path(self) -> str:
         """The URL path, /2015/ (or / at the root)."""
-        return '/' + self.url.split('://', 1)[1].split('/', 1)[1]
+        return _url_parts(self.url)[1]
 
     @property
-    def name(self):
+    def name(self) -> str:
         return self.host + self.path.rstrip('/')
 
     @property
-    def sub(self):
+    def sub(self) -> str:
         return self.path.strip('/')
 
     @property
-    def base(self):
+    def base(self) -> str:
         """The archive's name: its folder without the .builds/<time> part a
         published build is in. Candidates go next to it."""
         return base_of(self.archive)
@@ -64,50 +71,70 @@ BUILDS = re.compile(
 )  # either separator: tests run on Windows too
 
 
-def base_of(archive):
+def base_of(archive: str) -> str:
     """An archive folder's name: <name> for <name>.builds/<time>/<path>, where
     <name> ends in <path>; any other folder is its own name."""
     m = BUILDS.fullmatch(archive or '')
-    same = m and m.group(1).replace('\\', '/').endswith(m.group(2).replace('\\', '/'))
-    return m.group(1) if same else archive
+    if m and m[1].replace('\\', '/').endswith(m[2].replace('\\', '/')):
+        return m[1]
+    return archive
 
 
-def config_dir():
+def config_dir() -> str:
     return os.environ.get('WP_STATIC_ARCHIVE_CONFIG') or os.path.join(
         os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'),
         'wp-static-archive',
     )
 
 
-def list_file(config=None):
+def list_file(config: str | os.PathLike[str] | None = None) -> str:
     return os.path.join(config or config_dir(), 'sites')
 
 
-def normal_url(url):
-    if not re.match(r'https?://[^/]+', url):
-        raise ValueError(f'not a site URL: {url}')
+def _url_parts(url: str) -> tuple[str, str]:
+    host = re.match(r'https?://([^/]+)', url)
+    if host is None:
+        raise ValueError(
+            'not a site URL: expected http:// or https:// followed by a host'
+        )
+    return host[1], url[host.end() :] or '/'
+
+
+def normal_url(url: str) -> str:
+    _url_parts(url)
     return url if url.endswith('/') else url + '/'
 
 
-def load(config=None):
+def _is_status(status: str) -> TypeGuard[Status]:
+    return status in STATUSES
+
+
+def load(config: str | os.PathLike[str] | None = None) -> list[Site]:
     path = list_file(config)
     if not os.path.isfile(path):
         return []
     sites = []
-    for n, line in enumerate(open(path, encoding='utf-8'), 1):
-        line = line.rstrip('\n')
-        if not line.strip() or line.lstrip().startswith('#'):
-            continue
-        parts = line.split('\t')
-        if len(parts) != 4 or parts[3] not in STATUSES:
-            sys.exit(
-                f'{path}:{n}: expected URL, install, archive folder and built|live, separated by tabs'
-            )
-        sites.append(Site(*parts))
+    with open(path, encoding='utf-8') as fh:
+        for n, line in enumerate(fh, 1):
+            line = line.rstrip('\n')
+            if not line.strip() or line.lstrip().startswith('#'):
+                continue
+            parts = line.split('\t')
+            status = parts[-1]
+            if len(parts) != 4 or not _is_status(status):
+                sys.exit(
+                    f'{path}:{n}: expected URL, install, archive folder and built|live, separated by tabs'
+                )
+            url, install, archive, _ = parts
+            try:
+                url = normal_url(url)
+            except ValueError as exc:
+                sys.exit(f'{path}:{n}: {exc}')
+            sites.append(Site(url, install, archive, status))
     return sites
 
 
-def save(sites, config=None):
+def save(sites: Iterable[Site], config: str | os.PathLike[str] | None = None) -> None:
     path = list_file(config)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.sites.')
@@ -118,23 +145,31 @@ def save(sites, config=None):
     os.replace(tmp, path)
 
 
-def record(url, install, archive, status, config=None):
+def record(
+    url: str,
+    install: str,
+    archive: str,
+    status: str,
+    config: str | os.PathLike[str] | None = None,
+) -> None:
     """Add the site, or update its line."""
     url = normal_url(url)
-    if status not in STATUSES:
+    if not _is_status(status):
         raise ValueError(f'status must be built or live, not {status}')
     sites = [s for s in load(config) if s.url != url]
     sites.append(Site(url, install, archive, status))
     save(sites, config)
 
 
-def overlapping(sites, url, folder):
+def overlapping(
+    sites: Iterable[Site], url: str, folder: str | os.PathLike[str]
+) -> list[Site]:
     """Other sites whose archive folder is the folder, holds it or is inside it:
     a build into it would replace or mix with their archive."""
     url = normal_url(url)
     real = os.path.realpath(folder)
 
-    def within(a, b):
+    def within(a: str, b: str) -> bool:
         return a == b or a.startswith(b.rstrip(os.sep) + os.sep)
 
     return [
@@ -149,17 +184,18 @@ def overlapping(sites, url, folder):
     ]
 
 
-def matches(sites, word):
+def matches(sites: Sequence[Site], word: str) -> list[Site]:
     """The sites a word names: its URL, its name, its path or its host."""
     if '://' in word:
         url = normal_url(word)
         return [s for s in sites if s.url == url]
     w = word.strip('/')
-    for test in (
+    checks: tuple[Callable[[Site], bool], ...] = (
         lambda s: s.name == w,
-        lambda s: s.sub == w and s.sub,
+        lambda s: s.sub == w and bool(w),
         lambda s: s.host == w,
-    ):
+    )
+    for test in checks:
         found = [s for s in sites if test(s)]
         if found:
             return found
@@ -170,7 +206,7 @@ class Unknown(Exception):
     pass
 
 
-def find(sites, word):
+def find(sites: Sequence[Site], word: str) -> Site:
     """The one site a word names, or Unknown with a message that helps."""
     found = matches(sites, word)
     if len(found) == 1:
@@ -190,15 +226,18 @@ def find(sites, word):
 # ------------------------------------------------------------------ nginx, once
 
 
-def from_nginx(nginx_dir, scheme='https'):
+def from_nginx(nginx_dir: str | os.PathLike[str], scheme: str = 'https') -> list[Site]:
     """The archives nginx serves, from the blocks this tool wrote: for a list of
     sites made after the archives were (import-nginx)."""
     found = []
     for conf in sorted(
         glob.glob(os.path.join(nginx_dir, 'snippets', 'static-archive-*.conf'))
     ):
-        host = re.search(r'static-archive-(.+)\.conf$', conf).group(1)
-        text = open(conf, encoding='utf-8').read()
+        host = re.fullmatch(r'static-archive-(.+)\.conf', os.path.basename(conf))
+        if host is None:
+            continue
+        with open(conf, encoding='utf-8') as fh:
+            text = fh.read()
         for m in re.finditer(
             r'# BEGIN static-archive (\S+)\n(.*?)# END static-archive', text, re.S
         ):
@@ -208,7 +247,7 @@ def from_nginx(nginx_dir, scheme='https'):
             if wp and root:
                 found.append(
                     Site(
-                        f'{scheme}://{host}{path}',
+                        f'{scheme}://{host[1]}{path}',
                         wp.group(1),
                         os.path.join(root.group(1), path.strip('/')).rstrip('/'),
                         'live',
@@ -217,7 +256,7 @@ def from_nginx(nginx_dir, scheme='https'):
     return found
 
 
-def main():
+def main() -> None:
     p = argparse.ArgumentParser(
         description='Add or update a site in the list (used by lib/build.sh).'
     )
