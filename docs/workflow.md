@@ -85,8 +85,8 @@ live site is the previous archive; compare with that.)
 the CLI, run `lib/check.py`):
 
 ```sh
-python3 lib/check.py /path/to/2015 --against wordpress              # a first build, before it goes live
-python3 lib/check.py /path/to/2015.candidate --tag .candidate --against live  # a rebuild of a live site
+python3 lib/check.py /srv/archives/example.org/2010 --against wordpress  # a first build, before it goes live
+python3 lib/check.py /srv/archives/example.org/2010.candidate --tag .candidate --against live  # a rebuild of a live site
 ```
 
 `--against wordpress` reads the WordPress install while it still answers

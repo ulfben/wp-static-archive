@@ -448,7 +448,7 @@ def share_buttons(t, done):
         done.add('"share this" buttons removed')
         text = tags_text(m.group(2))
         tag = re.fullmatch(r'(?:tweet|share|post)\s+(#\w+)', text, re.I)
-        if tag:  # "Tweet #GGConf13": the hashtag is the content
+        if tag:  # "Tweet #ExampleConf13": the hashtag is the content
             return tag.group(1)
         return html.escape(text, quote=False) if text else GONE
 
