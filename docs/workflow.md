@@ -85,8 +85,8 @@ live site is the previous archive; compare with that.)
 the CLI, run `lib/check.py`):
 
 ```sh
-python3 lib/check.py /path/to/2015.candidate --tag .candidate --against live
-python3 lib/check.py /path/to/2015.candidate --tag .candidate --against wordpress
+python3 lib/check.py /srv/archives/example.org/2015.candidate --tag .candidate --against live
+python3 lib/check.py /srv/archives/example.org/2015.candidate --tag .candidate --against wordpress
 ```
 
 `--against live` serves the site's live archive privately, from the sites
