@@ -2060,6 +2060,11 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.jobs < 1:
         ap.error('--jobs must be at least 1')
+    if a.public and a.against:
+        ap.error(
+            '--against serves the archive privately to compare the two; '
+            'it cannot be used with --public'
+        )
     kept = (
         open(a.kept, encoding='utf-8', errors='surrogateescape').read()
         if a.kept

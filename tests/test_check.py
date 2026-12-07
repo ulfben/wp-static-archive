@@ -1105,6 +1105,13 @@ class CliBrowser(unittest.TestCase):
         (self.archive / '.archive' / 'report.json').write_text(
             json.dumps(report), encoding='utf-8'
         )
+        # A missing image is a defect check reports, so the front page gives
+        # the CLI a page that must fail; sub/ stays clean.
+        (self.archive / 'index.html').write_text(
+            '<!DOCTYPE html><title>front</title><p>front page</p>'
+            '<img src="missing.jpg" alt="">',
+            encoding='utf-8',
+        )
         config = work / 'config'
         old = os.environ.get('WP_STATIC_ARCHIVE_CONFIG')
         os.environ['WP_STATIC_ARCHIVE_CONFIG'] = str(config)
