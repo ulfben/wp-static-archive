@@ -467,7 +467,9 @@ def file_for(local, query):
             if local.endswith('/') or os.path.isdir(local)
             else local
         )
-        cands += [base + '@' + query + '.html', base + '@' + query]
+        # wget -E adds .html to a page and .css to a stylesheet
+        # (style.php?ver=1 saved as style.php@ver=1.css)
+        cands += [base + '@' + query + ext for ext in ('.html', '.css', '')]
     if os.path.isdir(local):
         cands.append(os.path.join(local, 'index.html'))
     cands += [local, local + '.html']
