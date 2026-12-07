@@ -491,12 +491,17 @@ LAYOUT_JS = (
   const kinds = ['img', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'a', 'p'];
   const cap = %d;
   const clean = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 100);
-  const route = (u) => {
+  const filename = (u) => {
     try {
       const x = new URL(u, document.baseURI);
-      return x.pathname + x.search;
+      const name = x.pathname.split('/').filter(Boolean).pop() || x.pathname;
+      try {
+        return decodeURIComponent(name);
+      } catch (e) {
+        return name;
+      }
     } catch (e) {
-      return String(u || '');
+      return String(u || '').split(/[/?#]/).pop().slice(0, 60);
     }
   };
   const out = [];
@@ -509,19 +514,17 @@ LAYOUT_JS = (
     if (style.visibility === 'hidden' || style.display === 'none') continue;
     const kind = el.tagName.toLowerCase();
     let label = '';
-    let extra = '';
     if (kind === 'img') {
-      extra = route(el.getAttribute('src') || el.currentSrc || '');
-      label = clean(el.getAttribute('alt') || el.getAttribute('title') || extra);
+      const src = el.getAttribute('src') || el.currentSrc || '';
+      label = clean(el.getAttribute('alt') || el.getAttribute('title') || filename(src));
     } else if (kind === 'a') {
-      extra = route(el.getAttribute('href') || '');
       const img = el.querySelector('img');
-      label = clean(el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || (img && img.alt) || extra);
+      label = clean(el.innerText || el.getAttribute('aria-label') || el.getAttribute('title') || (img && img.alt) || filename(el.getAttribute('href') || ''));
     } else {
       label = clean(el.innerText || el.textContent || '');
     }
     if (!label) label = '(no text)';
-    const key = kind + '|' + label + '|' + extra;
+    const key = kind + '|' + label;
     seen[key] = (seen[key] || 0) + 1;
     per[kind] = (per[kind] || 0) + 1;
     if (per[kind] > cap) continue;
@@ -545,13 +548,22 @@ LAYOUT_JS = (
 def layout_differences(first, second, tolerance=LAYOUT_TOLERANCE, limit=LAYOUT_LIMIT):
     """What differs between two pages' measured elements, for a person to
     judge: [{'kind', 'label', 'x', 'y', 'width', 'height'}] from each. Elements
-    are paired by kind, text (or image address) and their occurrence; a box
-    off by TOLERANCE pixels or less is rounding. A list of differences, each
-    with 'change', 'kind', 'label' and either 'from'/'to' or only 'from'/'to',
-    plus a count not cut by LIMIT."""
+    are paired by kind, text (or an image's alt text or file name) and their
+    occurrence, so a rewritten link or image address does not break the pair;
+    a box off by TOLERANCE pixels or less is rounding. A list of differences,
+    each with 'change', 'kind', 'label' and either 'from'/'to' or only
+    'from'/'to', plus a count not cut by LIMIT. 'compared' is every element of
+    either page, and each of those is counted once."""
     other = {item['key']: item for item in second}
     items = []
-    counted = {'added': 0, 'removed': 0, 'moved': 0, 'resized': 0}
+    counted = {
+        'added': 0,
+        'removed': 0,
+        'moved': 0,
+        'resized': 0,
+        'moved and resized': 0,
+    }
+    matched = 0
 
     def box(item):
         return [item[key] for key in ('x', 'y', 'width', 'height')]
@@ -569,17 +581,18 @@ def layout_differences(first, second, tolerance=LAYOUT_TOLERANCE, limit=LAYOUT_L
                 }
             )
             continue
+        matched += 1
         delta = [round(b - a, 1) for a, b in zip(box(item), box(match))]
         moved = abs(delta[0]) > tolerance or abs(delta[1]) > tolerance
         resized = abs(delta[2]) > tolerance or abs(delta[3]) > tolerance
         if not moved and not resized:
             continue
-        change = ' and '.join(
-            part for part, yes in (('moved', moved), ('resized', resized)) if yes
+        change = (
+            'moved and resized'
+            if moved and resized
+            else ('moved' if moved else 'resized')
         )
-        counted['moved' if moved else 'resized'] += 1
-        if moved and resized:
-            counted['resized'] += 1
+        counted[change] += 1
         items.append(
             {
                 'change': change,
@@ -599,11 +612,19 @@ def layout_differences(first, second, tolerance=LAYOUT_TOLERANCE, limit=LAYOUT_L
                 'to': box(item),
             }
         )
+    priority = {'removed': 0, 'added': 1, 'moved': 2, 'resized': 3}
+    ordered = [
+        item
+        for _, item in sorted(
+            enumerate(items),
+            key=lambda pair: (priority.get(pair[1]['change'], 4), pair[0]),
+        )
+    ]
     return {
-        'compared': len(first),
+        'compared': matched + counted['removed'] + counted['added'],
         'different': len(items),
         'counted': counted,
-        'items': items[:limit],
+        'items': ordered[:limit],
         'more': max(0, len(items) - limit),
     }
 

@@ -66,7 +66,7 @@ def layout_item(
 ):
     return {
         'kind': kind,
-        'key': key or f'{kind}|{label}|#1',
+        'key': key or f'{kind}|{label}#1',
         'label': label,
         'x': x,
         'y': y,
@@ -164,12 +164,29 @@ class Pieces(unittest.TestCase):
         self.assertEqual(diff['different'], 1)
         self.assertEqual(diff['items'][0]['change'], 'moved')
         self.assertEqual(
-            diff['counted'], {'added': 0, 'removed': 0, 'moved': 1, 'resized': 0}
+            diff['counted'],
+            {
+                'added': 0,
+                'removed': 0,
+                'moved': 1,
+                'resized': 0,
+                'moved and resized': 0,
+            },
         )
         diff = check.layout_differences(same, [layout_item(width=12.5)])
         self.assertEqual(diff['items'][0]['change'], 'resized')
         diff = check.layout_differences(same, [layout_item(x=3.0, width=12.5)])
         self.assertEqual(diff['items'][0]['change'], 'moved and resized')
+        self.assertEqual(
+            diff['counted'],
+            {
+                'added': 0,
+                'removed': 0,
+                'moved': 0,
+                'resized': 0,
+                'moved and resized': 1,
+            },
+        )
 
     def test_layout_differences_find_added_and_removed_elements(self):
         first = [layout_item(label='kept'), layout_item(label='gone')]
@@ -180,8 +197,24 @@ class Pieces(unittest.TestCase):
             {('removed', 'gone'), ('added', 'new')},
         )
         self.assertEqual(
-            diff['counted'], {'added': 1, 'removed': 1, 'moved': 0, 'resized': 0}
+            diff['counted'],
+            {
+                'added': 1,
+                'removed': 1,
+                'moved': 0,
+                'resized': 0,
+                'moved and resized': 0,
+            },
         )
+        self.assertEqual(diff['compared'], 3, 'kept, gone and new, each once')
+
+    def test_layout_differences_pair_elements_whose_key_is_the_same(self):
+        first = [layout_item(kind='a', label='News', key='a|News#1', x=10)]
+        second = [layout_item(kind='a', label='News', key='a|News#1', x=20)]
+        diff = check.layout_differences(first, second)
+        self.assertEqual(diff['different'], 1)
+        self.assertEqual(diff['items'][0]['change'], 'moved')
+        self.assertEqual(diff['compared'], 1)
 
     def test_layout_differences_are_listed_up_to_a_limit_but_all_counted(self):
         first = [layout_item(label=f'x{i}') for i in range(20)]
@@ -190,6 +223,13 @@ class Pieces(unittest.TestCase):
         self.assertEqual(len(diff['items']), 3)
         self.assertEqual(diff['different'], 20)
         self.assertEqual(diff['more'], 17)
+        first += [layout_item(label='gone')]
+        second += [layout_item(label='new')]
+        diff = check.layout_differences(first, second, limit=3)
+        self.assertEqual(
+            [x['change'] for x in diff['items']], ['removed', 'added', 'moved']
+        )
+        self.assertEqual(diff['more'], 19)
 
     def test_a_layout_difference_reads_as_a_line(self):
         self.assertEqual(
@@ -226,13 +266,43 @@ class Pieces(unittest.TestCase):
         )
         self.assertEqual(
             check.layout_summary(
-                {'counted': {'added': 0, 'removed': 0, 'moved': 2, 'resized': 0}}
+                {
+                    'counted': {
+                        'added': 0,
+                        'removed': 0,
+                        'moved': 2,
+                        'resized': 0,
+                        'moved and resized': 0,
+                    }
+                }
             ),
             '2 moved',
         )
         self.assertEqual(
             check.layout_summary(
-                {'counted': {'added': 0, 'removed': 0, 'moved': 0, 'resized': 0}}
+                {
+                    'counted': {
+                        'added': 1,
+                        'removed': 0,
+                        'moved': 0,
+                        'resized': 1,
+                        'moved and resized': 2,
+                    }
+                }
+            ),
+            '1 added, 1 resized, 2 moved and resized',
+        )
+        self.assertEqual(
+            check.layout_summary(
+                {
+                    'counted': {
+                        'added': 0,
+                        'removed': 0,
+                        'moved': 0,
+                        'resized': 0,
+                        'moved and resized': 0,
+                    }
+                }
             ),
             'no changes',
         )
