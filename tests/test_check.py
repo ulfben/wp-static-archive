@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -146,6 +147,25 @@ class Pieces(unittest.TestCase):
         self.assertEqual(len(errors), 3)
         self.assertIn('jQuery', errors[0])
         self.assertEqual(len(warnings), 3)  # outside failure, timeout, mixed content
+
+    def test_a_media_request_the_browser_aborts_and_retries_is_not_a_failure(self):
+        self.assertTrue(
+            check.media_abort(
+                SimpleNamespace(resource_type='media', failure='net::ERR_ABORTED')
+            )
+        )
+        self.assertFalse(
+            check.media_abort(
+                SimpleNamespace(resource_type='script', failure='net::ERR_ABORTED')
+            ),
+            'an aborted script is still broken',
+        )
+        self.assertFalse(
+            check.media_abort(
+                SimpleNamespace(resource_type='media', failure='HTTP 404')
+            ),
+            'a video that is missing is still broken',
+        )
 
     def test_outside_hosts_embeds_are_information_the_rest_for_review(self):
         def o(url, t):
