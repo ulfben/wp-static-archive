@@ -85,14 +85,15 @@ live site is the previous archive; compare with that.)
 the CLI, run `lib/check.py`):
 
 ```sh
-python3 lib/check.py /srv/archives/example.org/2015.candidate --tag .candidate --against live
-python3 lib/check.py /srv/archives/example.org/2015.candidate --tag .candidate --against wordpress
+python3 lib/check.py /srv/archives/example.org/2010 --against wordpress  # a first build, before it goes live
+python3 lib/check.py /srv/archives/example.org/2010.candidate --tag .candidate --against live  # a rebuild of a live site
 ```
 
-`--against live` serves the site's live archive privately, from the sites
-list; `--against wordpress` reads the WordPress install while it still
-answers. Both write a text and JSON report, screenshots at a desktop and a
-phone width, and `<report>.pairs.html`: the two sources side by side, with
+`--against wordpress` reads the WordPress install while it still answers
+the public, so only before the first deploy; `--against live` serves the
+site's live archive privately, from the sites list. Only the sample is
+loaded from the second source. Both write a text and JSON report,
+screenshots at a desktop and a phone width, and `<report>.pairs.html`: the two sources side by side, with
 the elements whose position or size differs (images, headings, links,
 paragraphs) under each pair. Layout differences are for you to judge; the
 check does not pass or fail on how a page looks.

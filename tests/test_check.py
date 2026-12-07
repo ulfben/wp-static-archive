@@ -152,6 +152,23 @@ class Pieces(unittest.TestCase):
         self.assertTrue(check.Target(SITE, SITE, True).block_outside)
         self.assertFalse(check.Target(SITE, SITE, False).block_outside)
 
+    def test_the_second_source_loads_only_the_sample(self):
+        pages = ['', 'a/', 'b/', 'c/']
+        calls = []
+
+        async def fake_check_all(target, pages, full, *args, **kwargs):
+            calls.append((target.source, list(pages)))
+            return [{'url': SITE + p, 'widths': []} for p in pages]
+
+        first = check.Target(SITE, 'http://127.0.0.1:9/2010/', True, source='archive')
+        second = check.Target(SITE, SITE, False, source='wordpress')
+        with (
+            tempfile.TemporaryDirectory() as d,
+            patch.object(check, 'check_all', fake_check_all),
+        ):
+            check.run(first, pages, ['b/', ''], d, 'x', against=('wordpress', second))
+        self.assertEqual(calls, [('archive', pages), ('wordpress', ['', 'b/'])])
+
     def test_layout_differences_ignore_rounding_and_report_the_rest(self):
         same = [layout_item()]
         self.assertEqual(check.layout_differences(same, same)['different'], 0)
