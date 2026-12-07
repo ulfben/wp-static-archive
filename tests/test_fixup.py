@@ -169,6 +169,7 @@ class Fixup(ArchiveFixture):
             'styles/main.css',
             'styles/copied.css',
             'gallery/page/2/index.html',
+            'protected-page/index.html',
             'restore/post/index.html',
             'restore/category/index.html',
             'wp-content/uploads/2011/04/portrait.jpg',
