@@ -205,10 +205,9 @@ In this order, so every later step runs against a faithful server:
   `modernize.txt` and `protected.txt` name, then pages by SHA-256 of their
   URL; `--pages N|all` sets its size (default 12) and the cheap checks still
   cover every page. A theme that prints no body classes falls back to the
-  permalink shape. Run twice on three archives in the replica, the sample
-  was identical each time: 2015 had 11 pages (all in the sample) and took
-  39 s a run, gga09 32 pages (12 in the sample) and 85–89 s, 2012 38 pages
-  (12) and 76–78 s.
+  permalink shape. Run twice on three of the live archives, the sample was
+  identical each time: 11 pages (all in the sample), 39 s a run; 32 pages
+  (12 in the sample), 85–89 s; 38 pages (12), 76–78 s.
 - [ ] `--against`: the second source, and the layout comparison.
 - [ ] Behaviour tests for what modernize adds (lightbox, slideshow, video).
 - [ ] `check` in the CLI and `help`; docs/workflow.md's "Look at the pages"
