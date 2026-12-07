@@ -138,6 +138,17 @@ class Submit(Home):
         # review, so nothing is submitted (a capture can't be taken back).
         for name, report in (
             ('none', None),
+            (
+                'malformed',
+                json.dumps(
+                    {
+                        'tool': 'wp-static-archive',
+                        'schema_version': 1,
+                        'counts': {},
+                        'deploy': {'review': [42]},
+                    }
+                ),
+            ),
             ('newer', '{"tool": "wp-static-archive", "schema_version": 99}'),
         ):
             with self.subTest(name):

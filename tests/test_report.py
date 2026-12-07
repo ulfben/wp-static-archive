@@ -152,6 +152,42 @@ class Archive(unittest.TestCase):
                     report.load(self.dir)
                 self.assertEqual(self.check('--url', URL).returncode, 2)
 
+    def test_bad_publish_fields_make_the_report_unusable(self):
+        self.write(pages=3)
+        original = report.load(self.dir)
+        cases = (
+            ('deploy.review', {'deploy': {'review': [42]}}),
+            ('deploy.review', {'deploy': {'review': 'attendees.csv'}}),
+            ('deploy.review', {'deploy': {'ready': True}}),
+            ('counts', {'counts': {'pages': 'three'}}),
+            ('counts', {'counts': {'pages': -1}}),
+            ('counts', {'counts': {'pages': True}}),
+            ('unused_fix_rules', {'unused_fix_rules': [42]}),
+            ('url', {'url': 42}),
+            ('install', {'install': []}),
+        )
+        for field, update in cases:
+            with self.subTest(update=update):
+                self.put('report.json', json.dumps(original | update))
+                p = self.check('--url', URL)
+                self.assertEqual(p.returncode, 2, p.stderr)
+                self.assertIn(field, p.stderr)
+                with self.assertRaises(report.Unusable):
+                    report.load(self.dir)
+
+    def test_optional_and_extra_fields_in_a_schema_1_report(self):
+        self.write(pages=3)
+        path = os.path.join(self.dir, '.archive', 'report.json')
+        with open(path, encoding='utf-8') as fh:
+            data = json.load(fh)
+        del data['unused_fix_rules']
+        data['extra'] = {'kept': True}
+        self.put('report.json', json.dumps(data))
+        self.assertEqual(self.check('--url', URL).returncode, 0)
+        report.set_status(self.dir, 'live')
+        with open(path, encoding='utf-8') as fh:
+            self.assertEqual(json.load(fh), data | {'status': 'live'})
+
     def test_owner_is_the_reports_site(self):
         self.write(pages=3)
         owner = lambda url: subprocess.run(
