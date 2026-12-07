@@ -137,6 +137,20 @@ def report_name(site_url, tag=''):
     return re.sub(r'[^\w.@-]', '_', u.netloc + ('_' + path if path else '')) + tag
 
 
+def install_of(archive):
+    """The WordPress install an archive's report names, or report.Unusable."""
+    path = os.path.join(archive, '.archive', 'report.json')
+    try:
+        with open(path, encoding='utf-8') as fh:
+            r = json.load(fh)
+    except (OSError, ValueError) as e:
+        raise report.Unusable(f'{path} cannot be read ({e})') from None
+    install = r.get('install') if isinstance(r, dict) else None
+    if not isinstance(install, str) or not install:
+        raise report.Unusable(f'{path} does not name the WordPress install')
+    return install
+
+
 def page_slug(url, site):
     """A file name for a page (its address below the site's, query included),
     'front' for the site's own."""
@@ -1402,35 +1416,51 @@ def main(argv=None):
         chosen = sample(a.archive, site, a.pages, pages)
         full = [item['page'] for item in chosen]
     out, name = a.out or state_dir(), report_name(site, a.tag)
-    listed = None
-    if a.against:
+    listed = install = None
+    if a.against == 'live':
         try:
             listed = sites.find(sites.load(), site)
         except sites.Unknown as e:
             print(
-                f'--against {a.against} needs the site in the list: {e}',
+                f'--against live needs the site in the list: {e}',
                 file=sys.stderr,
             )
             return 2
-        if a.against == 'live':
-            if not listed.archive or not os.path.isdir(listed.archive):
-                print(
-                    '--against live: there is no archive to compare with at '
-                    + (listed.archive or '(none)'),
-                    file=sys.stderr,
-                )
-                return 2
-            if os.path.realpath(listed.archive) == os.path.realpath(a.archive):
-                print(
-                    '--against live: this is the live archive itself; '
-                    'check the candidate next to it',
-                    file=sys.stderr,
-                )
-                return 2
-        elif not listed.install or not os.path.isdir(listed.install):
+        if not listed.archive or not os.path.isdir(listed.archive):
+            print(
+                '--against live: there is no archive to compare with at '
+                + (listed.archive or '(none)'),
+                file=sys.stderr,
+            )
+            return 2
+        if os.path.realpath(listed.archive) == os.path.realpath(a.archive):
+            print(
+                '--against live: this is the live archive itself; '
+                'check the candidate next to it',
+                file=sys.stderr,
+            )
+            return 2
+    elif a.against == 'wordpress':
+        try:
+            install = install_of(a.archive)
+        except report.Unusable as e:
+            print(f'--against wordpress: {e}', file=sys.stderr)
+            return 2
+        if not os.path.isdir(install):
             print(
                 '--against wordpress: there is no WordPress install to compare '
-                'with at ' + (listed.install or '(none)'),
+                f'with at {install}',
+                file=sys.stderr,
+            )
+            return 2
+        try:
+            served = sites.find(sites.load(), site)
+        except sites.Unknown:
+            served = None
+        if served is not None and served.status == 'live':
+            print(
+                f'--against wordpress: {site} is served by its archive now, so '
+                'WordPress no longer answers it there; use --against live',
                 file=sys.stderr,
             )
             return 2
@@ -1503,10 +1533,10 @@ def main(argv=None):
                     second = None
                     if a.against == 'wordpress':
                         second = Target(
-                            listed.url,
-                            listed.url,
+                            site,
+                            site,
                             False,
-                            source=f'{os.path.abspath(listed.install)}, WordPress',
+                            source=f'{os.path.abspath(install)}, WordPress',
                             block_outside=True,
                             whole_host=True,
                         )

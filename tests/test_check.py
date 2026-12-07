@@ -750,12 +750,22 @@ class Browser(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn('this is the live archive itself', err)
         self.assertIn('the candidate next to it', err)
-        nowhere = check.sites.Site(
-            SITE, str(self.work / 'no-wordpress'), str(self.work / '2010'), 'built'
+        report = json.loads(
+            (self.archive / '.archive' / 'report.json').read_text(encoding='utf-8')
         )
-        code, err = failed([nowhere], ['--against', 'wordpress'])
+        report['install'] = str(self.work / 'no-wordpress')
+        self.put('.archive/report.json', json.dumps(report))
+        code, err = failed([], ['--against', 'wordpress'])
         self.assertEqual(code, 2)
         self.assertIn('no WordPress install', err)
+        install = self.work / 'wordpress'
+        install.mkdir()
+        report['install'] = str(install)
+        self.put('.archive/report.json', json.dumps(report))
+        live = check.sites.Site(SITE, str(install), str(self.work / '2010'), 'live')
+        code, err = failed([live], ['--against', 'wordpress'])
+        self.assertEqual(code, 2)
+        self.assertIn('WordPress no longer answers', err)
         with contextlib.redirect_stderr(err := io.StringIO()):
             with self.assertRaises(SystemExit) as exited:
                 check.main([str(self.archive), '--public', '--against', 'live'])
