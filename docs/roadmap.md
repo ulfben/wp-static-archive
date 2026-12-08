@@ -210,7 +210,10 @@ In this order, so every later step runs against a faithful server:
   (12 in the sample), 85–89 s; 38 pages (12), 76–78 s.
 - [x] `--against`: the second source, and the layout comparison. `live`
   serves the registered live archive privately; `wordpress` reads the install
-  the build's report names, and sends only the site's own host. Each sample
+  the build's report names, and loads it as a visitor does, outside requests
+  included (blocked, WordPress lost its outside fonts, which made 908 of a
+  69-page site's 1,324 differences; sent, 416 were left, the archived-link
+  markers and what moves with them). Each sample
   page is shown next to the same page from the second source (screenshots,
   both sides' errors) in `NAME.pairs.html`, with the images, headings, links
   and paragraphs whose box moved or resized; 2 px is rounding. A rewritten

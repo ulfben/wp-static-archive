@@ -25,8 +25,10 @@ the site) checks only the pages given, each at both widths with screenshots.
 
 --against names a second source for the sample: live, the site's live archive
 from the sites list, served by a private nginx of its own; or wordpress, the
-WordPress install while it still answers, read-only (requests on its own host
-are sent, since core and uploads live there, but no other host is called).
+WordPress install while it still answers, read-only, loaded as a visitor
+loads it (its pages are public, so outside requests are sent: blocking its
+fonts and scripts would make it look different for reasons of the check's
+own).
 Each page is shown next to the same page from the second source, with the
 errors on both sides and the elements whose position or size differs
 (images, headings, links and paragraphs; 2 px is rounding). The differences
@@ -400,8 +402,8 @@ class Target:
     base: where the browser gets them (the same, or the private server's).
     private: content that isn't public: outside requests are not sent.
     block_outside: record requests to other hosts but never send them (the
-    default for a private target, and true for WordPress: the same site may
-    need its own assets, but a check of a test copy must not call out).
+    default for a private target: content that isn't public must not reach
+    anyone else).
     whole_host: another path on the site's host is still the site (WordPress
     core and uploads, not another install)."""
 
@@ -2070,7 +2072,6 @@ def check_archive(
                             site,
                             False,
                             source=f'{os.path.abspath(install)}, WordPress',
-                            block_outside=True,
                             whole_host=True,
                         )
                     data, text = run(
