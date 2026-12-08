@@ -37,9 +37,14 @@ The tool has two halves:
 
 - **Copies the whole site**: every published page, post, category and tag,
   and the uploads. With `COPY_MODE=hardlink` the uploads cost no extra disk.
-- **Keeps secrets out**: database dumps, keys and credentials are never
-  copied; archives, documents and "backup" files wait for your decision
-  before anything is published.
+- **Sorts out what doesn't belong**: over the years, files that aren't part
+  of the site end up in a WordPress folder: an old database dump, a zip of
+  the uploads, a `backup` folder, a spreadsheet of attendees. Dumps, keys and
+  `.env` files are left out of the archive. Archives, documents,
+  spreadsheets and names like "backup" or "private" are listed for you, and
+  nothing is published until you've said keep or leave for each one. It goes
+  by file name and place, not by what is inside: a password in `notes.txt`
+  or a dump renamed `photos.dat` gets through.
 - **Repairs links**: absolute self links, `?p=N` short links, wrong letter
   case, missing `http://`, files that exist but were not copied.
 - **Replaces what needs WordPress or outside services**: Flash video becomes
