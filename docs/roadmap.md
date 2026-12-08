@@ -86,7 +86,7 @@ What the tool does now, phase by phase.
 
 **Why.** `verify` checks that the content survived: pages, text, comments, files.
 It can't see what a browser sees. The defects that took the most time on the
-first 18 sites were all visual or behavioural: a sidebar that rendered blank,
+sites archived so far were all visual or behavioural: a sidebar that rendered blank,
 a gallery that lost its centring, a slider that stopped advancing, a map that
 was a blank box because the browser blocked an http frame, a script error
 after jQuery was dropped. Today they are found by a person (or an agent)
@@ -161,8 +161,8 @@ Decisions:
   (scripts, styles, fonts, images, data) is for review, since the page may
   need it; an outside service that doesn't answer is a warning. (The
   external-links decisions are about links people follow, not about what a
-  page loads, so there is nothing there to sort by.) Errors are what is broken in the archive itself: a
-  missing local file, a script exception (exit 1, like `verify`).
+  page loads, so there is nothing there to sort by.) Errors are what is
+  broken in the archive itself: a missing local file, a script exception (exit 1, like `verify`).
 - **No pass/fail on looks.** Layout differences are listed for a person to
   judge, since some are the point (a dead countdown removed, a widget
   turned into a link). Layout metrics only stay if they find things worth
@@ -178,8 +178,8 @@ In this order, so every later step runs against a faithful server:
   it writes in a `0700` temporary folder that goes with the run; the block a
   deploy would publish (the kept, hand-edited one merged when given), with
   protected pages behind a login made for the run. On Linux nginx dies with
-  the run however it ends. Checked on the 18 live archives with their kept
-  blocks: the same status codes and front pages as production.
+  the run however it ends. Checked on every published archive with its kept
+  block: the same status codes and front pages as production.
 - [x] `lib/check.py`: one site, one page, both widths, in an isolated
   context: console, requests, images, screenshot; the JSON and text report.
   Pages given with `--page` (the front page by default); an archive is
@@ -188,9 +188,9 @@ In this order, so every later step runs against a faithful server:
   private server, so a check never leaves the archive. An outside image
   that wasn't sent isn't a broken image. Script calls into the page are
   bounded too (a page that never yields times out). A test checks that no
-  other script mentions Playwright. On the 18 live front pages, served
-  privately: no errors once that last fix was in, the outside embeds and
-  images listed as notes, 5–10 s a site.
+  other script mentions Playwright. On the published archives' front pages,
+  served privately: no errors once that last fix was in, the outside embeds
+  and images listed as notes, 5–10 s a site.
 - [x] Every page for the cheap checks, with timeouts, a time budget per page
   and a few pages at a time; outside requests sorted (see "Not every
   outside request" above). Every `.html` file outside `.archive/`, by the
@@ -205,25 +205,25 @@ In this order, so every later step runs against a faithful server:
   `modernize.txt` and `protected.txt` name, then pages by SHA-256 of their
   URL; `--pages N|all` sets its size (default 12) and the cheap checks still
   cover every page. A theme that prints no body classes falls back to the
-  permalink shape. Run twice on three of the live archives, the sample was
-  identical each time: 11 pages (all in the sample), 39 s a run; 32 pages
-  (12 in the sample), 85–89 s; 38 pages (12), 76–78 s.
+  permalink shape. Run twice on archives of different sizes, the sample was
+  identical each time; an archive smaller than the sample is checked whole,
+  and one of a few dozen pages takes a minute or two.
 - [x] `--against`: the second source, and the layout comparison. `live`
   serves the registered live archive privately; `wordpress` reads the install
   the build's report names, and loads it as a visitor does, outside requests
-  included (blocked, WordPress lost its outside fonts, which made 908 of a
-  69-page site's 1,324 differences; sent, 416 were left, the archived-link
+  included (blocked, WordPress loses its outside fonts, which on one site made two
+  thirds of the differences; sent, what was left were the archived-link
   markers and what moves with them). Each sample
   page is shown next to the same page from the second source (screenshots,
   both sides' errors) in `NAME.pairs.html`, with the images, headings, links
   and paragraphs whose box moved or resized; 2 px is rounding. A rewritten
   link or image address does not break a pair, and added or removed elements
   are listed before moved ones when a page has more differences than the
-  listing limit. Measured: an 11-page archive against its live
-  copy had 0 differences among 1,880 elements (1m10); a 69-page site against
-  its WordPress had all 24 pairs differ, 1,324 differences among 1,932
-  elements (3m29). Most were the archived-link marker, header nav geometry
-  and cumulative row-height shifts; the pairs showed no page broken. Layout
+  listing limit. Measured: an archive against an unchanged live copy shows no
+  differences; a site against its WordPress differs on every pair, mostly
+  the archived-link marker, header navigation geometry and rows pushed down
+  by what sits above them, and the pairs showed no page broken. A run takes
+  one to a few minutes. Layout
   is information for a person to judge, and the second source's errors never
   change the exit status.
 - [x] Behaviour tests for what modernize adds (lightbox, slideshow, video).
