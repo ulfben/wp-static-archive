@@ -167,6 +167,10 @@ DROP_SRC = [
         r'zeebizzcard/includes/js/(doubletaptogo|jquery\.cycle\.all|jquery\.slidemenu|jquery\.easing|jquery-ui-[\d.]+\.custom)',
         'theme menu/slideshow scripts (CSS now)',
     ),
+    (
+        r'internet-archive-wayback-machine-link-fixer/',
+        'Internet Archive link fixer (needs WordPress and its REST API)',
+    ),
     (r'video-background/js/vidbg', 'jQuery video background (native <video> now)'),
     (
         r'eventum/js/queryloader2',
@@ -206,6 +210,7 @@ DROP_INLINE = [
     (r'twitter-wjs', 'Twitter widget loader'),
     (r'facebook-jssdk', 'Facebook SDK loader'),
     (r'\biFrameResize\(', 'iframe resizer call'),
+    (r'\biawmlfArchivedLinks\b', 'Internet Archive link fixer settings'),
     (r'themeisleGoogleMaps', 'Google map set-up (map replaced)'),
     (r'\.vidbg\(', 'video background set-up (native <video> now)'),
     (
@@ -1189,6 +1194,12 @@ def lightbox(page, t, done):
 # random slideshow ids (ngg-slideshow-<hash>-9085678650) become -1, -2, ... in
 # the order they appear on the page, and caching plugins' timestamps go.
 NGG_ID = re.compile(r'\b(ngg-slideshow-[0-9a-f]{32})-(\d{6,})\b')
+# The link fixer leaves a hidden span of every link's last check behind; the
+# dates in it change whenever the plugin's own cron runs.
+IAWMLF_DATA = re.compile(
+    r'<span\b[^>]*\bclass=["\'][^"\']*\b__iawmlf-post-loop-links\b[^"\']*["\'][^>]*>.*?</span>[ \t]*\n?',
+    re.S,
+)
 STAMPS = [
     (
         re.compile(
@@ -1215,6 +1226,9 @@ def render_noise(page, t, done):
     t2 = NGG_ID.sub(renumber, t)
     if t2 != t:
         done.add('NextGEN slideshow ids numbered instead of random')
+    t2, n = IAWMLF_DATA.subn('', t2)
+    if n:
+        done.add("the Internet Archive link fixer's per-page link data removed")
     for rx, what in STAMPS:
         t2, n = rx.subn('', t2)
         if n:
