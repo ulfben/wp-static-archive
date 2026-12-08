@@ -82,7 +82,7 @@ The tool checks for what it needs when it starts and names anything missing.
 
 ## Install
 
-The install steps, Playwright for `check` included, are the first section of
+The install steps are the first section of
 [docs/workflow.md](docs/workflow.md#0-install).
 
 ## Usage
