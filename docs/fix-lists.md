@@ -62,12 +62,12 @@ shows which step changed what on each page.
 | `video-background` | A jQuery video background becomes a native `<video>` |
 | `widgets` | Social widgets, share buttons, dead embeds and Google Maps become plain links, quotes or an OpenStreetMap embed |
 | `https-embeds` | An `http://` YouTube frame, which an https page blocks as mixed content, loads over `https://` |
-| `scripts` | Removes scripts that cannot work without WordPress (comment-reply, media editor, Flash players, preloaders, NextGEN helpers), and stylesheets nothing on the page uses: Dashicons, admin buttons, and the Font Awesome, slider, trigger button, video overlay and Shadowbox styles NextGEN and Flash video plugins loaded everywhere |
+| `scripts` | Removes scripts that cannot work without WordPress (comment-reply, media editor, Flash players, preloaders, NextGEN helpers, the Internet Archive link fixer), and stylesheets nothing on the page uses: Dashicons, admin buttons, and the Font Awesome, slider, trigger button, video overlay and Shadowbox styles NextGEN and Flash video plugins loaded everywhere |
 | `fonts` | Copies Google Fonts into the archive (pages and stylesheets), and merges the per-weight rules of a variable font into one rule with a weight range |
 | `jquery` | Drops jQuery from pages where nothing left uses it |
 | `lightbox` | Photo links open in the archive's own `<dialog>` viewer |
 | `styles` | Adds the theme's CSS fixes from `themes/<slug>.css` |
-| `render-noise` | Removes what changes on every page view without the content changing: NextGEN's random slideshow ids become `-1`, `-2`, …; caching plugins' `Cached:` timestamps and TablePress's `from cache` notes go |
+| `render-noise` | Removes what changes on every page view without the content changing: NextGEN's random slideshow ids become `-1`, `-2`, …; caching plugins' `Cached:` timestamps, TablePress's `from cache` notes and the Internet Archive link fixer's hidden per-page link data go |
 
 ## Reports
 
