@@ -384,6 +384,22 @@ class Pieces(unittest.TestCase):
             check.media_failures([v, w, w], {v}), [w], 'never answered: once'
         )
 
+    def test_a_404_the_browser_then_cancels_is_one_failure(self):
+        css, js = 'https://example.org/2010/gone.css', 'https://example.org/2010/a.js'
+
+        def f(url, why):
+            return {'url': url, 'kind': 'own', 'why': why}
+
+        failed = [
+            f(css, 'net::ERR_ABORTED'),  # either order
+            f(css, 'HTTP 404'),
+            f(js, 'net::ERR_CONNECTION_RESET'),  # no answer: still a failure
+        ]
+        self.assertEqual(
+            check.one_failure_per_url(failed),
+            [f(css, 'HTTP 404'), f(js, 'net::ERR_CONNECTION_RESET')],
+        )
+
     def test_outside_hosts_embeds_are_information_the_rest_for_review(self):
         def o(url, t):
             return {'url': url, 'host': url.split('/')[2], 'type': t, 'sent': False}
