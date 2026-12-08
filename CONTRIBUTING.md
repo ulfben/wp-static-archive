@@ -28,6 +28,9 @@ behind it. In particular:
   concrete PR description beats a long, generic one.
 - **Keep it small.** One fix or one feature per PR. Say if an agent wrote most
   of it; that is fine, and it helps the review.
+- **Link the issue.** A PR that fixes an issue says `Closes #N` in its
+  description, so the issue closes when it merges; `Part of #N` when it fixes
+  only part of it.
 - **No private data.** Never include real site names, server names, paths,
   passwords or reports from someone's site in code, comments, examples or
   commits. Use example.org.
