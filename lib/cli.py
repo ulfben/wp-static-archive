@@ -593,6 +593,13 @@ def do_check(a, known):
     if a.dir and not a.candidate:
         print('error: --dir goes with --candidate', file=sys.stderr)
         return 2
+    if a.public and a.candidate:
+        print(
+            "error: --public loads the site's public address, which serves the "
+            'live archive, not the candidate',
+            file=sys.stderr,
+        )
+        return 2
     if a.public and a.against in ('live', 'wordpress'):
         print(
             'error: --public loads the site as visitors get it; it cannot be '

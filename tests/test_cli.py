@@ -355,6 +355,9 @@ class Check(unittest.TestCase):
         code, _, err = self.run_cli('check', '2015', '--public', '--against', 'live')
         self.assertEqual(code, 2)
         self.assertIn('cannot be combined with --against', err)
+        code, _, err = self.run_cli('check', '2015', '--candidate', '--public')
+        self.assertEqual(code, 2)  # the public address serves the live archive
+        self.assertIn('not the candidate', err)
         code, _, _ = self.run_cli('check', '2015', '--pages', '0')
         self.assertEqual(code, 2)  # argparse on check exits 2
         code, _, err = self.run_cli('check', '2015', '--candidate')
