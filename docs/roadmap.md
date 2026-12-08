@@ -235,14 +235,22 @@ In this order, so every later step runs against a faithful server:
   components. A failure is one error with the page and the component, not a
   second one for a request already reported. About 0.5–2 s added per sample
   page and width.
-- [ ] `check` in the CLI and `help`; docs/workflow.md's "Look at the pages"
+- [x] `check` in the CLI and `help`; docs/workflow.md's "Look at the pages"
   uses it; a test on a fixture archive, skipped where Playwright isn't
   installed, and a GitHub Actions job of its own that installs Playwright
-  and runs it, so it is skipped nowhere that matters.
+  and runs it, so it is skipped nowhere that matters. The CLI picks the
+  archive as `verify` does (SITE's, `--candidate`, `--dir`), reads the
+  site's kept nginx block and merges it into both private servers,
+  defaults `--candidate` to `--against live` (`--against none` skips it),
+  and exits 0 clean, 1 for errors, 2 for usage or an archive it cannot
+  serve; `--public` remains for a machine without nginx. The browser job
+  installs nginx, Playwright and Chromium, caches the browser, and makes
+  a skipped browser test a failure (`WP_STATIC_ARCHIVE_REQUIRE_BROWSER=1`),
+  so it is skipped nowhere that matters.
 
-Done when: `check` on a freshly built site finds, without a person opening
-a page, the kinds of defects listed under "Why", and nothing else in the tool
-depends on a browser.
+Done when, met: `check` on a freshly built site finds, without a person
+opening a page, the kinds of defects listed under "Why", and nothing else in
+the tool depends on a browser.
 
 ### Then: a first stable release
 

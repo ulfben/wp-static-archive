@@ -81,22 +81,39 @@ Until you go live, the real site is still served by WordPress, so you can
 compare each archived page with the original side by side. (On a rebuild, the
 live site is the previous archive; compare with that.)
 
-`check` does that pass over a sample for you (until the next step puts it in
-the CLI, run `lib/check.py`):
+`check` does the dull part of that pass for you: every page for console
+errors, failed requests, outside hosts, broken images and mixed content, and
+a stable sample at desktop and phone width with screenshots. It is the one
+command that needs Playwright with its Chromium; no other command does, and
+if they are missing it prints the commands that install both.
 
 ```sh
-python3 lib/check.py /srv/archives/example.org/2010 --against wordpress  # a first build, before it goes live
-python3 lib/check.py /srv/archives/example.org/2010.candidate --tag .candidate --against live  # a rebuild of a live site
+wp-static-archive check 2015 --against wordpress  # a first build, before it goes live
+wp-static-archive check 2015 --candidate          # a rebuild: the candidate, against the live archive
+wp-static-archive check 2015 --candidate --against none  # the candidate alone
 ```
 
-`--against wordpress` reads the WordPress install while it still answers
-the public, so only before the first deploy; `--against live` serves the
-site's live archive privately, from the sites list. Only the sample is
-loaded from the second source. Both write a text and JSON report,
-screenshots at a desktop and a phone width, and `<report>.pairs.html`: the two sources side by side, with
-the elements whose position or size differs (images, headings, links,
-paragraphs) under each pair. Layout differences are for you to judge; the
-check does not pass or fail on how a page looks.
+`--against wordpress` reads the WordPress install while it still answers the
+public, so only before the first deploy; `--against live` (the default for
+`--candidate`) serves the site's live archive privately, from the sites list.
+Only the sample is loaded from the second source. Both write a text and JSON
+report, screenshots at a desktop and a phone width, and
+`<report>.pairs.html`: the two sources side by side, with the elements whose
+position or size differs (images, headings, links, paragraphs) under each
+pair. Layout differences are for you to judge; the check does not pass or
+fail on how a page looks. `--pages N|all` sets the sample's size, and
+`--page PATH` checks only the pages you name.
+
+The archive is served by a private nginx as you, with the block a deploy
+would publish (hand edits included), so it needs no sudo and shows the pages
+as production will. On a machine that cannot do that, `wp-static-archive
+check 2015 --public` loads the site's public address instead, outside
+requests included; it cannot be combined with `--against`. Exit status is 0
+when clean, 1 for errors in any archive checked, and 2 for a usage error or
+an archive that cannot be served.
+
+It cannot judge how a page looks: still open the sample, the screenshot pairs
+and every page it flagged, and read "What to check" below against them.
 
 To rebuild a site that is already live, build a candidate:
 

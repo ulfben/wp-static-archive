@@ -1,6 +1,7 @@
 """lib/check.py: what a browser sees on an archive's pages. The tests that run
 a browser need Playwright with its Chromium, and nginx; they are skipped
-without them, except where WP_STATIC_ARCHIVE_TEST_BROWSER=1 says they must run.
+without them, except where WP_STATIC_ARCHIVE_TEST_BROWSER=1 (or the CI job's
+WP_STATIC_ARCHIVE_REQUIRE_BROWSER=1) says they must run, and fail if they cannot.
 """
 
 import base64
@@ -23,7 +24,10 @@ from tests.test_links import ROOT
 from tests.test_serve import nginx_here, write_archive
 
 sys.path.insert(0, os.path.join(ROOT, 'lib'))
+import archives  # noqa: E402
 import check  # noqa: E402
+import cli  # noqa: E402
+import sites  # noqa: E402
 
 SITE = 'https://example.org/2010/'
 PNG = base64.b64decode(
@@ -39,7 +43,10 @@ def browser_here():
     return nginx_here()
 
 
-NEED_BROWSER = os.environ.get('WP_STATIC_ARCHIVE_TEST_BROWSER') == '1'
+REQUIRE_BROWSER = os.environ.get('WP_STATIC_ARCHIVE_REQUIRE_BROWSER') == '1'
+NEED_BROWSER = (
+    REQUIRE_BROWSER or os.environ.get('WP_STATIC_ARCHIVE_TEST_BROWSER') == '1'
+)
 
 
 def seen(**kw):
@@ -1078,6 +1085,76 @@ class Browser(unittest.TestCase):
         after = {x for x in os.listdir(tmp) if x.startswith('wp-static-archive-serve-')}
         self.assertEqual(
             after - before, set(), "the private server's folder was left behind"
+        )
+
+
+@unittest.skipUnless(
+    browser_here() or NEED_BROWSER, 'needs Playwright with Chromium, and nginx (POSIX)'
+)
+class CliBrowser(unittest.TestCase):
+    """wp-static-archive check on a fixture archive: the CLI's way in, one
+    report per site, and the exit status a person sees."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        work = Path(temporary.name)
+        self.archive = work / '2010'
+        self.out = work / 'check'
+        write_archive(self.archive)
+        report = json.loads(
+            (self.archive / '.archive' / 'report.json').read_text(encoding='utf-8')
+        )
+        report.update(tool='wp-static-archive', url=SITE)
+        (self.archive / '.archive' / 'report.json').write_text(
+            json.dumps(report), encoding='utf-8'
+        )
+        # A missing image is a defect check reports, so the front page gives
+        # the CLI a page that must fail; sub/ stays clean.
+        (self.archive / 'index.html').write_text(
+            '<!DOCTYPE html><title>front</title><p>front page</p>'
+            '<img src="missing.jpg" alt="">',
+            encoding='utf-8',
+        )
+        config = work / 'config'
+        old = os.environ.get('WP_STATIC_ARCHIVE_CONFIG')
+        os.environ['WP_STATIC_ARCHIVE_CONFIG'] = str(config)
+        self.addCleanup(
+            lambda: (
+                os.environ.pop('WP_STATIC_ARCHIVE_CONFIG')
+                if old is None
+                else os.environ.__setitem__('WP_STATIC_ARCHIVE_CONFIG', old)
+            )
+        )
+        sites.record(SITE, '/var/www/example.org/2010', str(self.archive), 'built')
+        nginx = patch.object(archives, 'NGINX_DIR', str(work / 'nginx'))
+        nginx.start()
+        self.addCleanup(nginx.stop)
+
+    def run_cli(self, *argv):
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            return cli.main(['check', 'example.org/2010', *argv])
+
+    def test_one_report_per_site_and_the_exit_status_follows_its_errors(self):
+        self.assertEqual(
+            self.run_cli('--page', 'sub/', '--out', str(self.out), '--jobs', '1'), 0
+        )
+        text = (self.out / 'example.org_2010.txt').read_text(encoding='utf-8')
+        self.assertIn('0 errors', text)
+        self.assertEqual(
+            self.run_cli('--page', '', '--out', str(self.out), '--jobs', '1'), 1
+        )
+        data = json.loads(
+            (self.out / 'example.org_2010.json').read_text(encoding='utf-8')
+        )
+        self.assertGreater(data['errors'], 0)
+        self.assertEqual(
+            {p.name for p in self.out.iterdir() if p.suffix in ('.json', '.txt')},
+            {'example.org_2010.json', 'example.org_2010.txt'},
+            'one report per site, replaced by the next run',
         )
 
 

@@ -344,6 +344,18 @@ def saved_block(text, path):
     return m.group(0) if m else None
 
 
+def kept_block(site):
+    """The hand-edited block nginx has now for SITE's path (build.sh's
+    extract_block), or None if there is none. The CLI's check merges it the
+    way a deploy does, so the private server serves the site's own rules."""
+    snippet = os.path.join(NGINX_DIR, 'snippets', f'static-archive-{site.host}.conf')
+    try:
+        with open(snippet, encoding='utf-8', errors='surrogateescape') as fh:
+            return saved_block(fh.read(), site.path)
+    except FileNotFoundError:
+        return None
+
+
 def nginx_commands():
     """How restore writes, tests and reloads nginx: the same settings as
     lib/build.sh (SUDO, NGINX_TEST, NGINX_RELOAD), read when called."""
