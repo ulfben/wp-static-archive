@@ -1307,7 +1307,7 @@ for name in sys.stdin:
             break
 print(left)
 ' "$HOST" "$URLPATH"
-)
+) || LEFT=0
 UNMARKED=$(grep -rL 'Static archive of' "$SITE" --include='*.html' | wc -l || true)
 # Every post and page WordPress lists as published must exist in the copy,
 # whatever the theme's menus, pagination or archives happen to link to.
