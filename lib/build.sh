@@ -1265,8 +1265,49 @@ find "$SITE" -type f -name '*.html' -print0 | xargs -0 -r perl -0pi -e '
 # 3g. Verify: leftover WordPress endpoints, unmarked pages, broken local links.
 log "verifying"
 HTML=$(find "$SITE" -name '*.html' | wc -l)
-# Only links and sources count; inline JSON settings that mention rest_url are inert.
-LEFT=$(grep -rlE '(href|src|action)=["'"'"'][^"'"'"']*(wp-json|xmlrpc\.php|/feed/)' "$SITE" --include='*.html' | wc -l || true)
+# Only links and sources count; inline JSON settings that mention rest_url is
+# inert. And only a link into this site's own endpoints is a leftover: a link
+# to another site whose address happens to contain /feed/ is just an outside
+# link, and so is a Wayback snapshot of one.
+LEFT=$(
+  grep -rlE '(href|src|action)=["'"'"'][^"'"'"']*(wp-json|xmlrpc\.php|/feed/|wp-login\.php|wp-admin/)' "$SITE" --include='*.html' |
+    python3 -I -c '
+import re, sys
+from urllib.parse import urlsplit
+
+def norm(h):
+    h = h.lower().rstrip(".")
+    name, sep, port = h.partition(":")
+    if sep and port in ("", "80", "443"):
+        h = name
+    return h[4:] if h.startswith("www.") else h
+
+host, base = norm(sys.argv[1]), sys.argv[2]
+attr = re.compile(r"""(?:href|src|action)\s*=\s*["\x27]([^"\x27]*)["\x27]""", re.I)
+endpoint = re.compile(r"(?:^|/)(?:feed|wp-json|wp-login\.php|wp-admin|xmlrpc\.php)(?:/|$)", re.I)
+left = 0
+for name in sys.stdin:
+    name = name.rstrip("\n")
+    try:
+        text = open(name, encoding="utf-8", errors="surrogateescape").read()
+    except OSError:
+        continue
+    for url in attr.findall(text):
+        u = url.strip()
+        if u.startswith("#"):
+            continue
+        parts = urlsplit("http:" + u if u.startswith("//") else u)
+        if parts.scheme and parts.scheme.lower() not in ("http", "https"):
+            continue
+        if parts.netloc and norm(parts.netloc) != host:
+            continue
+        path = parts.path if parts.path.startswith("/") else "/" + parts.path
+        if path.startswith(base) and endpoint.search(path[len(base):]):
+            left += 1
+            break
+print(left)
+' "$HOST" "$URLPATH"
+) || LEFT=0
 UNMARKED=$(grep -rL 'Static archive of' "$SITE" --include='*.html' | wc -l || true)
 # Every post and page WordPress lists as published must exist in the copy,
 # whatever the theme's menus, pagination or archives happen to link to.
