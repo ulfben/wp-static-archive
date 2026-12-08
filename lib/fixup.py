@@ -624,6 +624,15 @@ def fix_ref(raw, refdir, src, outdir=None):
             if t:
                 fixes_log.append(f'{src}: {raw} -> {rel_to_site(t)} (short link)')
                 return make_ref(t, outdir, frag)
+    # wget saved the server's "not found" page for a missing image as
+    # image.png.html, and the build left those pages out (soft404.txt): look
+    # for the image itself.
+    if (
+        path.lower().endswith('.html')
+        and path[:-5].lower().endswith(IMG_EXT)
+        and not os.path.isfile(os.path.normpath(os.path.join(base_dir, path)))
+    ):
+        path, changed = path[:-5], True
     local = os.path.normpath(os.path.join(base_dir, path))
     if rel_to_site(local).startswith('..'):
         return None  # points above the archive
@@ -703,14 +712,17 @@ def fix_ref(raw, refdir, src, outdir=None):
     # A relative link written as if every page sat at the site root
     # (src="wp-content/themes/x/images/a.png" in a sidebar): right on the front
     # page, broken on deeper ones such as a paged gallery. That was broken on the
-    # live site too; point it where the front page found it.
+    # live site too; point it where the front page found it. The same for
+    # ../wp-content/... written for a page one level up (a gallery's first page,
+    # copied onto its paginated ones).
+    from_root = re.sub(r'^(?:\.\.?/)+', '', path)
     if (
         base_dir == refdir
         and refdir != SITE
-        and path
-        and not path.startswith(('.', '/'))
+        and from_root
+        and not from_root.startswith('/')
     ):
-        root = os.path.normpath(os.path.join(SITE, path))
+        root = os.path.normpath(os.path.join(SITE, from_root))
         t = file_for(root, query) or (
             case_or_install(root) if not query or static else None
         )
@@ -756,6 +768,9 @@ ATTR = re.compile(
     r'(\b(?:href|src|poster|background)\s*=\s*)(["\'])(.*?)\2', re.I | re.S
 )
 CSSURL = re.compile(r'(url\(\s*)(["\']?)([^"\')]+?)\2(\s*\))', re.I)
+STYLE_BLOCK = re.compile(r'(<style\b[^>]*>)(.*?)(</style>)', re.I | re.S)
+STYLE_ATTR = re.compile(r'(\bstyle\s*=\s*)(["\'])(.*?)\2', re.I | re.S)
+CSSVAR_BEFORE = re.compile(r'--[\w-]+\s*:\s*$')
 used = set()  # files pages (and stylesheets) actually load
 
 
@@ -772,6 +787,25 @@ def process(f):
     outdir, src = os.path.dirname(f), rel_to_site(f)
     refdir = os.path.dirname(moved_from.get(f, f))  # where wget wrote its links for
     text = open(f, encoding='utf-8', errors='surrogateescape').read()
+
+    def sub_css(mo):
+        if CSSVAR_BEFORE.search(mo.string, max(0, mo.start() - 200), mo.start()):
+            return mo.group(0)  # a CSS variable's url(): see CSSVAR_URL below
+        new = fix_ref(mo.group(3), refdir, src, outdir)
+        note_use(new, outdir) if new is not None else note_use(mo.group(3), refdir)
+        return (
+            mo.group(0)
+            if new is None
+            else mo.group(1) + mo.group(2) + new + mo.group(2) + mo.group(4)
+        )
+
+    def css(t):
+        # url() inside /* comments */ loads nothing, so leave comments alone
+        parts = re.split(r'(/\*.*?\*/)', t, flags=re.S)
+        return ''.join(
+            p if p.startswith('/*') else CSSURL.sub(sub_css, p) for p in parts
+        )
+
     if f.lower().endswith('.html'):
 
         def sub_attr(mo):
@@ -784,22 +818,21 @@ def process(f):
             )
 
         new_text = ATTR.sub(sub_attr, text)
-    else:
-
-        def sub_css(mo):
-            new = fix_ref(mo.group(3), refdir, src, outdir)
-            note_use(new, outdir) if new is not None else note_use(mo.group(3), refdir)
-            return (
-                mo.group(0)
-                if new is None
-                else mo.group(1) + mo.group(2) + new + mo.group(2) + mo.group(4)
-            )
-
-        # url() inside /* comments */ loads nothing, so leave comments alone
-        parts = re.split(r'(/\*.*?\*/)', text, flags=re.S)
-        new_text = ''.join(
-            p if p.startswith('/*') else CSSURL.sub(sub_css, p) for p in parts
+        # url() in the page's own CSS: <style> blocks and style= attributes
+        new_text = STYLE_BLOCK.sub(
+            lambda m: m.group(1) + css(m.group(2)) + m.group(3), new_text
         )
+        # (an attribute with entities, url(&quot;...&quot;), is left as it is)
+        new_text = STYLE_ATTR.sub(
+            lambda m: (
+                m.group(0)
+                if '&' in m.group(3)
+                else m.group(1) + m.group(2) + css(m.group(3)) + m.group(2)
+            ),
+            new_text,
+        )
+    else:
+        new_text = css(text)
     if new_text != text:
         put(f, new_text)
 
