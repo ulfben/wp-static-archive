@@ -684,6 +684,83 @@ class Browser(unittest.TestCase):
         self.assertIn('behaviour  slideshow ok', text)
         self.assertIn('behaviour  video ok', text)
 
+    def test_behaviour_on_the_shapes_real_archives_have(self):
+        # Three cases the first runs on real archives found: a theme that
+        # scrolls smoothly, a photo link only in a slide the crossfade has
+        # hidden, and a Flash player fixup made native (no class to name it).
+        self.put(
+            'smooth/index.html',
+            '<!doctype html><title>smooth</title>'
+            '<style>html{scroll-behavior:smooth}</style>'
+            '<script src="../archive-lightbox.js" defer></script>'
+            '<body><div style="height:3000px">tall</div>'
+            '<a href="../one.jpg" rel="lightbox[g]">'
+            '<img src="../ok.png" width="100" height="100" alt="one" '
+            'style="display:block"></a>',
+        )
+        self.put(
+            'hidden-slide/index.html',
+            '<!doctype html><title>hidden slide</title>'
+            '<script src="../archive-lightbox.js" defer></script>'
+            '<style id="archive-modernize">'
+            '.archive-fade{position:relative;overflow:hidden}'
+            '.archive-fade>*{display:block!important;opacity:0}'
+            '.archive-fade>*+*{position:absolute;top:0;left:0}'
+            '@keyframes archive-fade-2{0%{opacity:0}10%{opacity:1}'
+            '50%{opacity:1}60%{opacity:0}100%{opacity:0}}'
+            '.archive-fade-2>*{animation:archive-fade-2 10s linear infinite}'
+            '.archive-fade-2>:nth-child(1){animation-delay:-1s}'
+            '.archive-fade-2>:nth-child(2){animation-delay:4s}'
+            '</style><body><div class="archive-fade archive-fade-2">'
+            '<img src="../ok.png" width="100" height="100" alt="first">'
+            '<a href="../one.jpg" rel="lightbox[g]">'
+            '<img src="../ok.png" width="100" height="100" alt="second"></a>'
+            '</div>',
+        )
+        self.put(
+            'flash/index.html',
+            '<!doctype html><title>flash</title>'
+            '<body><video controls preload="none" width="320" height="240" '
+            'src="../clip.mp4"></video>',
+        )
+        code, data, text = self.run_check('smooth/', 'hidden-slide/', 'flash/')
+        self.assertEqual(code, 0, json.dumps(data, indent=1))
+        by_page = {
+            page['url'].removeprefix(SITE): [
+                test for width in page['widths'] for test in width['behaviour']['tests']
+            ]
+            for page in data['pages']
+        }
+        for page, tests in by_page.items():
+            with self.subTest(page=page):
+                self.assertTrue(tests, page)
+                self.assertTrue(all(test['ok'] for test in tests), tests)
+        self.assertEqual(
+            {test['component'] for test in by_page['smooth/']}, {'lightbox'}
+        )
+        self.assertEqual(
+            {test['component'] for test in by_page['hidden-slide/']},
+            {'lightbox', 'slideshow'},
+        )
+        self.assertEqual({test['component'] for test in by_page['flash/']}, {'video'})
+
+    def test_a_converted_flash_player_that_cannot_play_is_an_error(self):
+        self.put(
+            'flash-broken/index.html',
+            '<!doctype html><title>flash</title>'
+            '<body><video controls preload="none" src="../bad.mp4"></video>',
+        )
+        code, data, text = self.run_check('flash-broken/')
+        self.assertEqual(code, 1)
+        [page] = data['pages']
+        for width in page['widths']:
+            [test] = width['behaviour']['tests']
+            self.assertEqual(test['component'], 'video')
+            self.assertFalse(test['ok'])
+            self.assertIn('media error', test['why'])
+        lines = [line for line in text.splitlines() if 'bad.mp4' in line]
+        self.assertEqual(len(lines), len(page['widths']), text)  # once a width
+
     def test_a_broken_component_is_an_error_with_the_page(self):
         self.put(
             'lightbox-broken/index.html',
