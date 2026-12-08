@@ -320,6 +320,7 @@ class Check(unittest.TestCase):
         [(_, options)] = self.calls
         self.assertIsNone(options['kept'])
         self.assertIsNone(options['against'])
+        self.assertEqual(options['pages'], 12)  # the default sample, not every page
 
     def test_against_none_skips_the_default_comparison(self):
         live = self.archive('https://example.org/2015/', '2015')

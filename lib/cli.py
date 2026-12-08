@@ -297,7 +297,7 @@ def parser():
     c.add_argument(
         '--pages',
         type=pages_value,
-        default=None,
+        default=12,
         metavar='N|all',
         help='pages at both widths with screenshots (default 12); all: every page',
     )
