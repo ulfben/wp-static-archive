@@ -2,7 +2,7 @@
 and a made-up nginx dir (for restore's block)."""
 
 import contextlib, io, json, os, re, shutil, sys, tempfile, time, unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'lib'))
@@ -92,6 +92,25 @@ class Regress(unittest.TestCase):
                 candidates=self.base if candidates else None,
                 strict=strict,
             )
+
+    def test_snapshot_explains_hard_links_across_filesystems(self):
+        """`cp -al` fails with a traceback when DIR is another mount; say why,
+        and leave no half-made snapshot of that site behind."""
+        run = patch.object(regress.subprocess, 'run')
+        self.addCleanup(run.stop)
+        run = run.start()
+        run.return_value = Mock(
+            returncode=1,
+            stderr=(
+                "cp: cannot create hard link 'dest/index.html' to "
+                "'static/index.html': Invalid cross-device link\n"
+            ),
+        )
+        with self.assertRaises(SystemExit) as e:
+            regress.snapshot(self.base, [self.sites['2015']])
+        self.assertIn('Invalid cross-device link', str(e.exception.code))
+        self.assertIn('same filesystem', str(e.exception.code))
+        self.assertFalse(os.path.exists(os.path.join(self.base, 'example.org', '2015')))
 
     def test_saved_block_is_one_path_even_without_a_final_newline(self):
         text = block('/2015/', '/s') + block('/2016/', '/s').rstrip('\n')
