@@ -42,6 +42,36 @@ class Fixup(ArchiveFixture):
         self.assert_expected('links/index.html', 'styles/main.css', 'styles/copied.css')
         self.assertEqual('0', out['MISSING'])
 
+    def test_a_moved_page_keeps_its_relative_urls_without_a_fix(self):
+        # wget saved a page under an old address; the move puts it at the real
+        # one at the same depth, so its url() still resolves and rewriting it
+        # would give the very same text. That is not a fix, and is not logged.
+        (self.reports / 'wget.log').write_text(
+            '--2026-01-01 00:00:00--  https://example.org/2010/people/jane-doe/\n'
+            ' URL:https://example.org/2010/speaker/jane-doe/ [followed] -> '
+            '"2010/people/jane-doe/index.html" [200]\n',
+            encoding='utf-8',
+        )
+        page = (
+            '<!DOCTYPE html><html><head><style>'
+            'body{background:url("../../wp-content/themes/t/images/guest.png")}'
+            '</style></head><body>Jane</body></html>'
+        )
+        saved = self.site / 'people/jane-doe/index.html'
+        saved.parent.mkdir(parents=True)
+        saved.write_text(page, encoding='utf-8')
+        out = self.fixup()
+        self.assertEqual('0', out['MISSING'])
+        moved_page = self.site / 'speaker/jane-doe/index.html'
+        self.assertEqual(page, moved_page.read_text(encoding='utf-8'))
+        fixes = slurp(self.reports / 'fixes.txt')
+        self.assertIn(
+            'people/jane-doe/index.html -> speaker/jane-doe/index.html '
+            '(moved to its real address)',
+            fixes,
+        )
+        self.assertNotIn('speaker/jane-doe/index.html:', fixes)
+
     def test_a_generated_stylesheet_linked_with_its_query(self):
         # wget saved style.php?ver=1.2 as style.php@ver=1.2.css and converted the
         # links it rewrote; a page it did not convert still has the original.
