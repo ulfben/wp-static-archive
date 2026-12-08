@@ -11,8 +11,8 @@ site before you put it live.
 
 ## 0. Install
 
-The same steps as the README. Requirements: Linux on the server that runs
-WordPress, wp-cli, and for deploying nginx and sudo (the README lists them all).
+What the tool needs is listed under
+[Requirements](../README.md#requirements) in the README.
 
 On Debian or Ubuntu, the tools (most servers have the first few already):
 
