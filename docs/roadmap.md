@@ -261,10 +261,9 @@ After phase 5, no new features until this is done:
 
 - [ ] Open bugs fixed.
 - [x] **Retiring WordPress, documented.** The README's first line promises
-  it, so it couldn't wait for demand. Section 7 of docs/workflow.md, no new
-  code, written for an agent to follow up to the removal, which stays the
-  owner's: a last verify and check, old links in the access logs, what else
-  names the install, which tables are the install's alone (databases are
+  it, so it couldn't wait for demand. docs/retiring.md, no new code,
+  written for an agent to follow up to the removal, which stays the owner's:
+  a last verify and check, what else names the install, which tables are the install's alone (databases are
   often shared: never drop the database), a backup of the install and its
   tables with the archive's checksums, a report, and only then removing
   WordPress. Followed once on a copy of a production server, where a shared
