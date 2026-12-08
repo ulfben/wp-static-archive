@@ -83,7 +83,7 @@ class Fixup(ArchiveFixture):
         )
         self.assertIn(
             'id="css-in-style" '
-            'style="background: url(wp-content/themes/t/images/guest.png)"',
+            'style="background: url(../../../wp-content/themes/t/images/guest.png)"',
             page,
         )
         self.assertEqual('0', out['MISSING'])
@@ -97,6 +97,22 @@ class Fixup(ArchiveFixture):
         )
         self.assertEqual('0', self.fixup()['FIXES'])
         self.assert_expected('gallery/page/2/background.html')
+
+    def test_urls_in_the_pages_own_css(self):
+        # A gallery's paginated page: its <style> points one level too deep at
+        # the not-found page wget saved for the image (left out as a soft 404).
+        out = self.fixup()
+        self.assert_expected('gallery/page/2/styled.html')
+        self.assertEqual('0', out['MISSING'])
+        fixes = slurp(self.reports / 'fixes.txt')
+        self.assertIn(
+            'gallery/page/2/styled.html: '
+            '../wp-content/themes/t/images/guest.png.html -> '
+            'wp-content/themes/t/images/guest.png '
+            '(relative link meant from the site root)',
+            fixes,
+        )
+        self.assertEqual('0', self.fixup()['FIXES'])
 
     def test_skip_rules_counted_from_modernize(self):
         with open(self.fixes, 'a', encoding='utf-8') as fh:
@@ -204,6 +220,7 @@ class Fixup(ArchiveFixture):
             'styles/copied.css',
             'gallery/page/2/index.html',
             'gallery/page/2/background.html',
+            'gallery/page/2/styled.html',
             'protected-page/index.html',
             'restore/post/index.html',
             'restore/category/index.html',
