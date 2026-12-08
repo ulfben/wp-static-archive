@@ -811,7 +811,7 @@ rwp theme activate twentytwentyfive
 rwp rewrite structure '/%year%/%postname%/'
 # The default "Hello world!" post keeps its approved comment.
 rwp post create --post_status=publish --post_title='Block Post' --post_date='2024-03-01 10:00:00' \
-  --post_content='<!-- wp:columns --><div class="wp-block-columns"><!-- wp:column --><div class="wp-block-column"><!-- wp:paragraph --><p>Left column text.</p><!-- /wp:paragraph --></div><!-- /wp:column --><!-- wp:column --><div class="wp-block-column"><!-- wp:quote --><blockquote class="wp-block-quote"><!-- wp:paragraph --><p>A quoted line.</p><!-- /wp:paragraph --></blockquote><!-- /wp:quote --></div><!-- /wp:column --></div><!-- /wp:columns --><!-- wp:paragraph --><p>Root fixture marker.</p><!-- /wp:paragraph -->' \
+  --post_content='<!-- wp:columns --><div class="wp-block-columns"><!-- wp:column --><div class="wp-block-column"><!-- wp:paragraph --><p>Left column text.</p><!-- /wp:paragraph --></div><!-- /wp:column --><!-- wp:column --><div class="wp-block-column"><!-- wp:quote --><blockquote class="wp-block-quote"><!-- wp:paragraph --><p>A quoted line.</p><!-- /wp:paragraph --></blockquote><!-- /wp:quote --></div><!-- /wp:column --></div><!-- /wp:columns --><!-- wp:paragraph --><p>Root fixture marker.</p><!-- /wp:paragraph --><!-- wp:paragraph --><p>A <a href="https://web.archive.org/web/2017/http://example.org/feed/">snapshot of an old feed</a>.</p><!-- /wp:paragraph -->' \
   --post_category="$(rwp term create category Events --porcelain)" --tags_input=archive > /dev/null
 parent=$(rwp post create --post_type=page --post_status=publish --post_title='Projects' \
   --post_content='<!-- wp:paragraph --><p>All the projects.</p><!-- /wp:paragraph -->' --porcelain)
@@ -872,6 +872,7 @@ r = json.load(open(sys.argv[1]))
 assert r['status'] == 'built', r['status']
 assert r['counts']['unpublished'] == 0 and r['counts']['missing'] == 0, r['counts']
 assert r['counts']['unmarked_pages'] == 0, r['counts']
+assert r['counts']['wordpress_links_left'] == 0, r['counts']  # an outside link is not a leftover endpoint
 assert json.load(open(sys.argv[2]))['path'] == '/', 'routes.json path'
 PY
   fail 'root report.json or routes.json is wrong'
