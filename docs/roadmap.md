@@ -260,17 +260,17 @@ the tool depends on a browser.
 After phase 5, no new features until this is done:
 
 - [ ] Open bugs fixed.
-- [ ] **Retiring WordPress, documented.** The README's first line promises
-  it, so it can't wait for demand. A section in docs/workflow.md, no new
-  code: the last verify and check, the paths most requested in the web
-  server's access logs checked against the archive (old links from
-  elsewhere that neither WordPress nor a crawl knows about; add redirects
-  for the real ones), a backup of the install and database,
-  checksums of the archive, keeping `routes.json` with it, a test that the
-  archive can be served again from the backup alone, and only then removing
-  WordPress. After that, nothing can be rebuilt or verified against its
-  source, but the archive's own files, routes and browser checks still can
-  be. The tool deletes nothing itself.
+- [x] **Retiring WordPress, documented.** The README's first line promises
+  it, so it couldn't wait for demand. Section 7 of docs/workflow.md, no new
+  code, written for an agent to follow up to the removal, which stays the
+  owner's: a last verify and check, old links in the access logs, what else
+  names the install, which tables are the install's alone (databases are
+  often shared: never drop the database), a backup of the install and its
+  tables with the archive's checksums, a report, and only then removing
+  WordPress. Followed once on a copy of a production server, where a shared
+  database held every other year's tables: one site retired, the others
+  untouched, then put back from the backup alone. The tool deletes nothing
+  itself.
 - [ ] **The inventory, described as what it is:** a screen by file name and
   place, not a search for secrets in file contents. A password in
   `settings.txt` or a dump renamed `photos.dat` gets through. README and
