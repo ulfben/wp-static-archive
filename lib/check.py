@@ -487,6 +487,16 @@ def media_failures(aborted, answered):
     return [u for u in dict.fromkeys(aborted) if u not in answered]
 
 
+def one_failure_per_url(failed):
+    """FAILED without the browser's own failure for a URL the server answered
+    with an HTTP error: Chromium cancels the request after a 404, and that is
+    the same missing file, not a second one."""
+    answered = {f['url'] for f in failed if f['why'].startswith('HTTP ')}
+    return [
+        f for f in failed if f['why'].startswith('HTTP ') or f['url'] not in answered
+    ]
+
+
 LAYOUT_JS = (
     r"""
 (() => {
@@ -1373,6 +1383,7 @@ async def check_width(
             seen['failed'].append(
                 {'url': target.public(url), 'kind': k, 'why': 'net::ERR_ABORTED'}
             )
+        seen['failed'] = one_failure_per_url(seen['failed'])
         seen['seconds'] = round(time.monotonic() - started, 1)
         await context.close()
     return seen
