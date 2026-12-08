@@ -126,7 +126,22 @@ def snapshot(base, sites):
     for s in sites:
         dest = in_dir(base, s)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
-        subprocess.run(['cp', '-al', s.archive, dest], check=True)
+        done = subprocess.run(
+            ['cp', '-al', s.archive, dest], capture_output=True, text=True
+        )
+        if done.returncode:
+            shutil.rmtree(dest, ignore_errors=True)
+            with contextlib.suppress(OSError):
+                os.rmdir(os.path.dirname(dest))
+            errors = (done.stderr or '').strip().splitlines()
+            why = errors[-1] if errors else f'cp exited {done.returncode}'
+            hint = ''
+            if 'cross-device' in (done.stderr or ''):
+                hint = (
+                    '\nA snapshot is made of hard links, so DIR must be on the '
+                    'same filesystem as the archives.'
+                )
+            sys.exit(f'{s.name}: cannot snapshot into {dest}: {why}{hint}')
         print(f'{s.name}: {s.archive} -> {dest}')
     # The nginx blocks as they were, so restore can put a path's block back.
     for conf in glob.glob(os.path.join(NGINX_DIR, 'snippets', 'static-archive-*.conf')):
