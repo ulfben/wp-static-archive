@@ -343,10 +343,174 @@ a new build, so the build folder and the generation stamp are new; the
 archive served until then stays in its own build folder. A snapshot is hard links into the live archives (and, with
 `COPY_MODE=hardlink`, into the installs): a cheap way back that costs no disk,
 not a backup. A file changed in place changes in the snapshot too, and a disk
-that fails takes both. Keep backups of your own. Every page names the tool version that built it:
+that fails takes both. Hard links can't cross file systems, so the snapshot
+folder must be on the same one as the archives; if your home folder is a
+separate mount, use a folder under the web root instead. Keep backups of your own. Every page names the tool version that built it:
 
 ```sh
 curl -s https://example.org/2015/ | grep generator
+```
+
+## 7. Retire WordPress
+
+Once the archive has been live for a while and nothing needs WordPress any
+more, the install and its database can go. That is the one step that cannot
+be undone, and the tool doesn't do it: this section is what to check first.
+Steps 1 to 6 change nothing except writing a backup, so an agent can do them
+and report. Step 7, the removal, is the owner's.
+
+Afterwards nothing can be rebuilt or verified against WordPress (`build`,
+`candidate`, `verify`, `deploy` without `--candidate`). The archive stays the
+tool's: `check`, `snapshot`, `compare --snapshot` and `restore` work on it
+alone (`restore` publishes a new build, as a deploy does). Keep the site in
+the list of sites.
+
+The examples retire `https://example.org/2015/`, installed in
+`/srv/example.org/public_html/2015`. Run `wp` in the install's folder; if it
+fails on the theme or a plugin, add `--skip-plugins --skip-themes`.
+
+**1. Check the archive a last time.** `verify` compares it with the install,
+which is possible only until step 7.
+
+```sh
+wp-static-archive verify 2015    # must report 0 problems
+wp-static-archive check 2015     # the live archive, as visitors get it: no errors
+```
+
+If either fails, fix it and deploy again before going on. A comparison with
+WordPress in a browser (`check --against wordpress`) is no longer possible:
+WordPress stopped answering the site's address when the archive went live.
+That comparison belongs to section 3, before going live.
+
+**2. Old links still in use.** Links from other sites may use addresses that
+neither WordPress nor the crawl knows (`?p=123`, an old permalink, a renamed
+slug). The web server's access logs show them. Read the logs where they are;
+copy out only paths and counts, never addresses. With nginx's default log
+format, the paths under the site that answered 404 since the archive went
+live:
+
+```sh
+sudo zcat -f /var/log/nginx/access.log* \
+  | awk '$9 == 404 && $6 == "\"GET" {print $7}' | grep '^/2015/' \
+  | sort | uniq -c | sort -rn | head -50
+```
+
+An empty list proves nothing unless the logs have requests for the site at
+all. Check that first; if this prints 0, the site logs somewhere else (its
+server block's `access_log`) or the logs don't reach back far enough:
+
+```sh
+sudo zcat -f /var/log/nginx/access.log* | grep -c ' /2015/'
+```
+
+Ignore what scanners ask for (`wp-login.php`, `xmlrpc.php`, `.env`). For each
+path a real visitor would follow, find the page it meant and add a redirect:
+in the Redirection plugin, then `deploy` again (it becomes part of
+`routes.json`), or by hand in the site's nginx block (hand edits are kept).
+
+**3. What else uses the install.** Search for its path in the other sites'
+fix lists (a `restore:` or `from:` rule copying a file from it), in the
+server's configuration and in the cron tables, and look for installs nested
+inside it:
+
+```sh
+grep -rn /srv/example.org/public_html/2015 ~/.config/wp-static-archive/fixes/
+sudo grep -rln /srv/example.org/public_html/2015 /etc/nginx /etc/apache2 /etc/php /etc/cron* /var/spool/cron 2>/dev/null
+find /srv/example.org/public_html/2015 -mindepth 2 -name wp-config.php
+```
+
+`grep` exits 1 when nothing matches, and 2 when one of the folders doesn't
+exist on this server; neither is a problem. The archive's nginx block names
+the install in a comment; the site's own server block may reach it only
+through `root`. What matters is a rule that reads files from the install or
+runs its PHP; anything like that is for the owner to judge before step 7. A fix-list rule copying from it stops
+working once it is gone: copy the file into the other site's own install
+first.
+
+**4. Which tables are this install's alone.** Installs often share a
+database, each with its own table prefix. Never remove the database; remove
+this install's tables.
+
+```sh
+wp config get DB_NAME
+wp config get table_prefix
+wp db tables --all-tables-with-prefix          # this install's tables
+wp db query 'SHOW TABLES' --skip-column-names  # everything in the database
+```
+
+If the database holds other tables, find the installs they belong to: every
+`wp-config.php` with the same `DB_NAME` and `DB_HOST` uses the same database.
+List them all with their database and prefix (search where this server keeps
+its sites):
+
+```sh
+for c in $(sudo find /srv /var/www -name wp-config.php 2>/dev/null); do
+  d=$(dirname "$c"); o='--skip-plugins --skip-themes'
+  echo "$d $(wp --path="$d" $o config get DB_HOST) $(wp --path="$d" $o config get DB_NAME) $(wp --path="$d" $o config get table_prefix)"
+done
+```
+
+If another install's
+prefix begins with this one's (`wp_` and `wp_old_`), its tables are in the
+first list too: remove the tables by name, not by prefix, and leave its out.
+
+**5. Back up.** The install, this install's tables, and the archive's
+checksums, somewhere off the install's disk:
+
+```sh
+mkdir -p ~/retired
+wp db export ~/retired/example.org_2015.sql --tables="$(wp db tables --all-tables-with-prefix --format=csv)"
+tail -1 ~/retired/example.org_2015.sql                      # "-- Dump completed ..."
+tar -C /srv/example.org/public_html -czf ~/retired/example.org_2015-install.tar.gz 2015
+tar -tzf ~/retired/example.org_2015-install.tar.gz | grep -vc '/$'   # the install's number of files
+```
+
+The archive's folder is the live one in `wp-static-archive list`; its
+`.archive/` holds `routes.json`, everything a web server must do besides
+serving files. Record its checksums, so it can later be shown unchanged
+(`sha256sum -c`):
+
+```sh
+cd <the archive's folder> && find . -type f -print0 | sort -z \
+  | xargs -0 sha256sum > ~/retired/example.org_2015-archive.sha256
+```
+
+The archive's files are its own (with `COPY_MODE=hardlink`, hard links to the
+install's: removing the install leaves them intact). Keep the archive in the
+server's own backups from now on: it is the only copy of the site.
+
+**6. Report.** For an agent, this is where it stops. Report the results of
+steps 1 to 5: the old links found and the redirects added, everything that
+still names the install, the exact tables and folder step 7 removes, and the
+backup files with their sizes. The tool's own records name the install too:
+the site's line in `~/.config/wp-static-archive/sites`, the archive's
+`.archive/report.json`, and reports under `~/.local/state/wp-static-archive/`.
+Leave them: they are records, not dependencies.
+
+**7. Remove WordPress.** The owner, with the report from step 6. The tables
+first (`wp` needs the install's `wp-config.php`), then the folder. If step 4
+found no other install whose prefix begins with this one's, the prefix list
+is exactly this install's tables:
+
+```sh
+cd /srv/example.org/public_html/2015
+tables=$(wp db tables --all-tables-with-prefix --format=csv | sed 's/[^,]*/`&`/g')
+echo "$tables"                                   # the tables step 4 listed
+wp db query "DROP TABLE $tables"
+wp db query "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()
+  AND table_name LIKE 'wp\_%'" --skip-column-names    # 0: the prefix, each _ as \_
+cd .. && rm -rf 2015
+```
+
+Otherwise write the `DROP TABLE` with the names from step 4 yourself, leaving
+out the other install's.
+
+If the install had a database user of its own, that can go too. Then check
+that the archive still answers and that the tool still has it:
+
+```sh
+curl -sI https://example.org/2015/ | head -1     # 200
+wp-static-archive check 2015
 ```
 
 ## Working with an AI agent
