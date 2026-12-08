@@ -71,6 +71,8 @@ The tool has two halves:
 - [wp-cli](https://wp-cli.org/), the `wp` command
 - ffmpeg, only for sites with Flash video (`.flv`, `.f4v`)
 - To deploy: nginx serving the site, and sudo
+- For `check` only: [Playwright](https://playwright.dev/python/) for Python,
+  with its Chromium (no other command needs them)
 
 WordPress in a sub-path (`https://example.org/2015/`) can be built and
 deployed. WordPress at the root of a site (`https://example.org/`) can be
@@ -103,6 +105,28 @@ ln -s ~/wp-static-archive/wp-static-archive ~/bin/
 ```
 
 Update with `git -C ~/wp-static-archive pull`.
+
+### Playwright, for `check`
+
+`check` is the one command that needs a browser. Install Playwright and its
+Chromium in a Python environment of their own, as the same user (on Debian or
+Ubuntu, `sudo apt install python3-venv` first):
+
+```sh
+python3 -m venv ~/.local/share/wp-static-archive/venv
+~/.local/share/wp-static-archive/venv/bin/pip install playwright
+~/.local/share/wp-static-archive/venv/bin/playwright install chromium
+sudo ~/.local/share/wp-static-archive/venv/bin/playwright install-deps chromium
+```
+
+The last line installs the system libraries Chromium needs. Then run `check`
+with that environment's Python:
+
+```sh
+~/.local/share/wp-static-archive/venv/bin/python ~/bin/wp-static-archive check 2015
+```
+
+A server without them can run `check --public` from another machine instead.
 
 ## Usage
 
