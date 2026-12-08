@@ -1,0 +1,62 @@
+# BEGIN static-archive /2015/
+# Apache 2.4 rules for the archive served at /2015/, made by wp-static-archive
+# from .archive/routes.json. Put this .htaccess in the archive folder.
+# Needs AllowOverride All and mod_rewrite, mod_alias, mod_auth_basic,
+# mod_authn_file and mod_authz_user.
+# A rebuild replaces everything between BEGIN and END.
+
+Options -Indexes
+DirectoryIndex index.html
+
+RewriteEngine On
+
+# Never serve dotfiles: .archive/ holds the build reports.
+RewriteRule (^|/)\.(?!well-known/) - [F,L]
+
+# Nothing in an archive executes.
+RewriteRule \.php$ - [R=404,L]
+
+# Old addresses with a query, kept working.
+RewriteCond %{QUERY_STRING} ^p=3$
+RewriteRule ^$ /2015/news/ [R=301,QSD,L]
+
+# Plain permalinks: /2015/?page_id=5 was saved as index.html@page_id=5.html.
+# A query that matches no saved page falls through to index.html.
+RewriteCond %{QUERY_STRING} ^([A-Za-z0-9_.%=&+-]+)$
+RewriteCond %{REQUEST_FILENAME}/index.html@%1.html -f
+RewriteRule ^$ index.html@%1.html [L]
+
+# Query Loop pagination: news/?query-15-page=2 was saved as
+# news/index.html@query-15-page=2.html.
+RewriteCond %{QUERY_STRING} ^(query-[0-9]+-page=[0-9]+)$
+RewriteCond %{REQUEST_FILENAME}/index.html@%1.html -f
+RewriteRule ^(.*/)?$ $1index.html@%1.html [L]
+
+# Flash video became .mp4.
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^(.+)\.(flv|f4v)$ /2015/$1.mp4 [R=301,L]
+
+# Old addresses, kept working.
+RedirectMatch 301 ^/2015/old\-about/$ /2015/about/
+RedirectMatch 302 ^/2015/old\-gallery/$ /2015/gallery/
+RedirectMatch 301 ^/2015/odd\-code/$ /2015/
+RedirectMatch 301 ^/2015/old/$ /2015/new/
+
+# Protected pages: basic auth. Make the login with
+# htpasswd -c /etc/apache2/.htpasswd <user>
+<If "%{REQUEST_URI} =~ m#^/2015/protected/#">
+    AuthType Basic
+    AuthName "Archive"
+    AuthBasicProvider file
+    AuthUserFile /etc/apache2/.htpasswd
+    Require valid-user
+</If>
+<If "%{REQUEST_URI} =~ m#^/2015/secret/#">
+    AuthType Basic
+    AuthName "Archive"
+    AuthBasicProvider file
+    AuthUserFile /etc/apache2/.htpasswd
+    Require valid-user
+</If>
+
+# END static-archive /2015/

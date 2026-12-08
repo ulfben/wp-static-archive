@@ -6,6 +6,7 @@ files, kept in one file that does not depend on the server.
                 [--query-loop-pages] [--flash-to-mp4] [--redirection TSV]
                 [--moved TSV] [--protect PATH ...]
   lib/routes.py nginx --routes ROUTES.json --htpasswd FILE
+  lib/routes.py apache --routes ROUTES.json [--htpasswd FILE]
   lib/routes.py block --archive DIR --root ROOT --htpasswd FILE [--from WP]
                 [--kept BLOCKFILE]
 
@@ -33,8 +34,14 @@ is complete but some old addresses give 404.
 
 `nginx` turns that file into the rules of the nginx block, printed as
 NUL-terminated pieces: the plain-permalink rule, the Redirection rules, then
-one piece per rule that a rebuild merges into a kept block. Another server's
-configuration could be generated from the same file.
+one piece per rule that a rebuild merges into a kept block.
+
+`apache` turns the same file into an `.htaccess` for the archive's folder. It
+needs Apache 2.4 with AllowOverride All, and the modules mod_rewrite,
+mod_alias, mod_auth_basic, mod_authn_file and mod_authz_user. The output is
+the whole file, byte for byte the same for the same routes.json. It uses only
+what Apache's shared hosting usually allows; a rule it cannot express is
+reported on stderr, and losing a required one exits non-zero.
 
 `block` prints the whole nginx block for an archive, from the archive alone
 (DIR/.archive/routes.json, and the install named in its report.json unless
@@ -164,6 +171,171 @@ def nginx(a):
         json.load(open(a.routes, encoding='utf-8')), a.htpasswd
     )
     out(''.join(piece + '\0' for piece in [query, redirection] + extra))
+
+
+APACHE_HTPASSWD = '/etc/apache2/.htpasswd'  # where Debian and Ubuntu keep it
+
+
+def apache_regex(path):
+    """PATH as a PCRE for an Apache <If> or RedirectMatch, not a regex metacharacter."""
+    return re.escape(path).replace('#', r'\#')
+
+
+def apache_target(url):
+    """URL as a RedirectMatch replacement: a literal $ is not a back-reference."""
+    return url.replace('\\', '\\\\').replace('$', r'\$')
+
+
+def apache_rules(r, htpasswd):
+    """The whole .htaccess for routes r, or SystemExit when a required rule is
+    lost. Only what this file can express is written; optional rules that
+    cannot be expressed are reported on stderr and left out."""
+    path = r.get('path', '')
+    if not isinstance(path, str) or not (path.startswith('/') and path.endswith('/')):
+        sys.exit(f'no .htaccess: path must start and end with /, not {path!r}')
+    deny = r.get('deny', [])
+    if not isinstance(deny, list):
+        sys.exit('no .htaccess: deny must be a list')
+    lost = [d for d in deny if d not in ('dotfiles', 'php')]
+    missing = [d for d in ('dotfiles', 'php') if d not in deny]
+    if lost:
+        sys.exit(
+            'no .htaccess: cannot express required deny rule(s) '
+            + ', '.join(map(str, lost))
+        )
+    if missing:
+        sys.exit(
+            'no .htaccess: routes.json must deny ' + ' and '.join(missing) + ' too'
+        )
+    protected = r.get('protected', [])
+    if not isinstance(protected, list):
+        sys.exit('no .htaccess: protected must be a list')
+    for p in protected:
+        if not isinstance(p, str) or not p.startswith(path) or '#' in p or '\\' in p:
+            sys.exit(f'no .htaccess: cannot express the required protected path {p!r}')
+    redirects = []
+    query_redirects = []
+    for x in r.get('redirects', []):
+        try:
+            frm, to, code = x['from'], x['to'], int(x['code'])
+        except (KeyError, TypeError, ValueError):
+            print(
+                f'warning: skipped redirect {x!r} (missing from, to or code)',
+                file=sys.stderr,
+            )
+            continue
+        if code not in (301, 302, 307, 308):
+            print(
+                f'warning: skipped redirect {frm!r} -> {to!r} (Apache cannot redirect with {code})',
+                file=sys.stderr,
+            )
+            continue
+        if (
+            not isinstance(frm, str)
+            or not frm.startswith('/')
+            or not isinstance(to, str)
+        ):
+            print(
+                f'warning: skipped redirect {frm!r} -> {to!r} (not an absolute path)',
+                file=sys.stderr,
+            )
+            continue
+        if '?' in frm:
+            target, query = frm.split('?', 1)
+            if not target.startswith(path) or not query:
+                print(
+                    f'warning: skipped redirect {frm!r} -> {to!r} '
+                    '(query outside the archive or empty)',
+                    file=sys.stderr,
+                )
+                continue
+            query_redirects.append((target[len(path) :], query, to, code))
+        else:
+            redirects.append((frm, to, code))
+
+    lines = [
+        f'# BEGIN static-archive {path}',
+        f'# Apache 2.4 rules for the archive served at {path}, made by wp-static-archive',
+        '# from .archive/routes.json. Put this .htaccess in the archive folder.',
+        '# Needs AllowOverride All and mod_rewrite, mod_alias, mod_auth_basic,',
+        '# mod_authn_file and mod_authz_user.',
+        '# A rebuild replaces everything between BEGIN and END.',
+        '',
+        'Options -Indexes',
+        'DirectoryIndex index.html',
+        '',
+        'RewriteEngine On',
+        '',
+        '# Never serve dotfiles: .archive/ holds the build reports.',
+        r'RewriteRule (^|/)\.(?!well-known/) - [F,L]',
+        '',
+        '# Nothing in an archive executes.',
+        r'RewriteRule \.php$ - [R=404,L]',
+    ]
+    if query_redirects:
+        lines += ['', '# Old addresses with a query, kept working.']
+        for relative, query, to, code in query_redirects:
+            lines += [
+                f'RewriteCond %{{QUERY_STRING}} ^{re.escape(query)}$',
+                f'RewriteRule ^{re.escape(relative)}$ {to} [R={code},QSD,L]',
+            ]
+    if r.get('plain_permalinks'):
+        lines += [
+            '',
+            f'# Plain permalinks: {path}?page_id=5 was saved as index.html@page_id=5.html.',
+            '# A query that matches no saved page falls through to index.html.',
+            'RewriteCond %{QUERY_STRING} ^([A-Za-z0-9_.%=&+-]+)$',
+            'RewriteCond %{REQUEST_FILENAME}/index.html@%1.html -f',
+            'RewriteRule ^$ index.html@%1.html [L]',
+        ]
+    if r.get('query_loop_pagination'):
+        lines += [
+            '',
+            '# Query Loop pagination: news/?query-15-page=2 was saved as',
+            '# news/index.html@query-15-page=2.html.',
+            'RewriteCond %{QUERY_STRING} ^(query-[0-9]+-page=[0-9]+)$',
+            'RewriteCond %{REQUEST_FILENAME}/index.html@%1.html -f',
+            'RewriteRule ^(.*/)?$ $1index.html@%1.html [L]',
+        ]
+    if r.get('flash_to_mp4'):
+        lines += [
+            '',
+            '# Flash video became .mp4.',
+            'RewriteCond %{REQUEST_FILENAME} !-f',
+            rf'RewriteRule ^(.+)\.(flv|f4v)$ {path}$1.mp4 [R=301,L]',
+        ]
+    if redirects:
+        lines += [
+            '',
+            '# Old addresses, kept working.',
+        ]
+        lines += [
+            f'RedirectMatch {code} ^{apache_regex(frm)}$ {apache_target(to)}'
+            for frm, to, code in redirects
+        ]
+    if protected:
+        lines += [
+            '',
+            '# Protected pages: basic auth. Make the login with',
+            f'# htpasswd -c {htpasswd} <user>',
+        ]
+        for p in protected:
+            lines += [
+                f'<If "%{{REQUEST_URI}} =~ m#^{apache_regex(p)}#">',
+                '    AuthType Basic',
+                '    AuthName "Archive"',
+                '    AuthBasicProvider file',
+                f'    AuthUserFile {htpasswd}',
+                '    Require valid-user',
+                '</If>',
+            ]
+    lines += ['', f'# END static-archive {path}', '']
+    return '\n'.join(lines)
+
+
+def apache(a):
+    r = json.load(open(a.routes, encoding='utf-8'))
+    out(apache_rules(r, a.htpasswd))
 
 
 def new_block(r, root, htpasswd, wp):
@@ -517,6 +689,9 @@ def main(argv=None):
     n = sub.add_parser('nginx')
     n.add_argument('--routes', required=True)
     n.add_argument('--htpasswd', required=True)
+    p = sub.add_parser('apache')
+    p.add_argument('--routes', required=True)
+    p.add_argument('--htpasswd', default=APACHE_HTPASSWD)
     b = sub.add_parser('block')
     b.add_argument(
         '--archive',
@@ -538,7 +713,7 @@ def main(argv=None):
         help='the block nginx has now: kept, with the root and missing rules put in',
     )
     a = ap.parse_args(argv)
-    {'write': write, 'nginx': nginx, 'block': block}[a.cmd](a)
+    {'write': write, 'nginx': nginx, 'apache': apache, 'block': block}[a.cmd](a)
 
 
 if __name__ == '__main__':

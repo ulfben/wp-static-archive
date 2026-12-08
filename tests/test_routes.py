@@ -64,6 +64,16 @@ class Routes(unittest.TestCase):
         self.assertTrue(out.endswith(b'\0'))
         return out.decode().split('\0')[:-1]
 
+    def apache(self, *args):
+        return run(
+            'apache',
+            '--routes',
+            self.routes,
+            '--htpasswd',
+            '/etc/apache2/.htpasswd',
+            *args,
+        ).stdout.decode()
+
     def test_routes_json(self):
         counts, warnings = self.write(
             '--plain-permalinks', '--flash-to-mp4', protect=['/2015/protected/']
@@ -120,6 +130,118 @@ class Routes(unittest.TestCase):
             2, sum('WordPress redirected this old address' in p for p in pieces[2:])
         )
         self.assertEqual(4, len(pieces))
+
+    def test_apache_rules_unchanged(self):
+        self.write(
+            '--plain-permalinks',
+            '--query-loop-pages',
+            '--flash-to-mp4',
+            protect=['/2015/protected/', '/2015/secret/'],
+        )
+        actual = self.apache()
+        expected = EXPECTED / 'apache.txt'
+        if os.environ.get('UPDATE_EXPECTED'):
+            expected.write_bytes(actual.encode())
+        self.assertEqual(expected.read_bytes().decode(), actual)
+
+    def test_apache_covers_every_rule(self):
+        self.write(
+            '--plain-permalinks',
+            '--query-loop-pages',
+            '--flash-to-mp4',
+            protect=['/2015/protected/', '/2015/secret/'],
+        )
+        a = self.apache()
+        for rule in (
+            'Options -Indexes',
+            'RewriteRule (^|/)\\.(?!well-known/) - [F,L]',
+            'RewriteRule \\.php$ - [R=404,L]',
+            'RewriteCond %{QUERY_STRING} ^([A-Za-z0-9_.%=&+-]+)$',
+            'RewriteCond %{QUERY_STRING} ^(query-[0-9]+-page=[0-9]+)$',
+            'RewriteRule ^(.*/)?$ $1index.html@%1.html [L]',
+            'RewriteRule ^(.+)\\.(flv|f4v)$ /2015/$1.mp4 [R=301,L]',
+            'RedirectMatch 301 ^/2015/old\\-about/$ /2015/about/',
+            'RewriteCond %{QUERY_STRING} ^p=3$',
+            'RewriteRule ^$ /2015/news/ [R=301,QSD,L]',
+            '<If "%{REQUEST_URI} =~ m#^/2015/protected/#">',
+            '<If "%{REQUEST_URI} =~ m#^/2015/secret/#">',
+            'AuthUserFile /etc/apache2/.htpasswd',
+        ):
+            self.assertIn(rule, a)
+        self.assertEqual(1, a.count('# BEGIN static-archive /2015/'))
+        self.assertEqual(1, a.count('# END static-archive /2015/'))
+
+    def test_apache_uses_the_default_htpasswd(self):
+        self.write(protect=['/2015/protected/'])
+        p = run('apache', '--routes', self.routes)
+        self.assertIn(b'AuthUserFile /etc/apache2/.htpasswd', p.stdout)
+
+    def test_apache_same_file_every_run(self):
+        self.write('--plain-permalinks', '--query-loop-pages')
+        first = self.apache()
+        self.assertEqual(first, self.apache())
+
+    def test_apache_lost_required_rule_exits_nonzero(self):
+        self.write('--plain-permalinks')
+        r = json.loads(self.routes.read_text(encoding='utf-8'))
+        r['deny'].append('cgi')
+        self.routes.write_text(json.dumps(r), encoding='utf-8')
+        p = subprocess.run(
+            [
+                sys.executable,
+                '-I',
+                str(ROUTES),
+                'apache',
+                '--routes',
+                str(self.routes),
+            ],
+            capture_output=True,
+        )
+        self.assertNotEqual(0, p.returncode)
+        self.assertEqual(b'', p.stdout)
+        self.assertIn(b'cgi', p.stderr)
+
+    def test_apache_requires_both_deny_rules(self):
+        self.write()
+        r = json.loads(self.routes.read_text(encoding='utf-8'))
+        r['deny'] = ['dotfiles']
+        self.routes.write_text(json.dumps(r), encoding='utf-8')
+        p = subprocess.run(
+            [
+                sys.executable,
+                '-I',
+                str(ROUTES),
+                'apache',
+                '--routes',
+                str(self.routes),
+            ],
+            capture_output=True,
+        )
+        self.assertNotEqual(0, p.returncode)
+        self.assertEqual(b'', p.stdout)
+        self.assertIn(b'php', p.stderr)
+
+    def test_apache_skips_an_optional_rule_it_cannot_express(self):
+        self.write()
+        r = json.loads(self.routes.read_text(encoding='utf-8'))
+        r['redirects'].append(
+            {'from': '/2015/x/', 'to': '/2015/y/', 'code': 399, 'source': 'moved'}
+        )
+        self.routes.write_text(json.dumps(r), encoding='utf-8')
+        p = subprocess.run(
+            [
+                sys.executable,
+                '-I',
+                str(ROUTES),
+                'apache',
+                '--routes',
+                str(self.routes),
+            ],
+            capture_output=True,
+        )
+        self.assertEqual(0, p.returncode)
+        self.assertNotIn(b'x/', p.stdout)
+        self.assertIn(b'399', p.stderr)
 
     def test_same_file_every_build(self):
         self.write('--plain-permalinks')
