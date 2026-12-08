@@ -259,7 +259,7 @@ the tool depends on a browser.
 
 After phase 5, no new features until this is done:
 
-- [ ] Open bugs fixed.
+- [x] Open bugs fixed.
 - [x] **Retiring WordPress, documented.** The README's first line promises
   it, so it couldn't wait for demand. docs/retiring.md, no new code,
   written for an agent to follow up to the removal, which stays the owner's:
@@ -271,12 +271,14 @@ After phase 5, no new features until this is done:
   database held every other year's tables: one site retired, the others
   untouched, then put back from the backup alone. The tool deletes nothing
   itself.
-- [ ] **The inventory, described as what it is:** a screen by file name and
+- [x] **The inventory, described as what it is:** a screen by file name and
   place, not a search for secrets in file contents. A password in
-  `settings.txt` or a dump renamed `photos.dat` gets through. README and
-  docs/workflow.md say so.
-- [ ] **One whole cycle on a real site,** as the acceptance test:
-  candidate, verify, check, promote, restore.
+  `notes.txt` or a dump renamed `photos.dat` gets through. The README says
+  so.
+- [x] **One whole cycle on a real site,** as the acceptance test:
+  candidate, verify, check, promote, restore. Run on a copy of a production
+  server, where restore put the site back as it was; then candidate,
+  verify and promote on every site of the production server itself.
 - [ ] **Someone new.** Someone who has never seen the tool archives a site of
   their own from the README and docs/workflow.md alone, with us watching
   where they get stuck. Both test sites so far were made by people who know
