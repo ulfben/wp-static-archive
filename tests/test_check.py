@@ -144,12 +144,12 @@ class Pieces(unittest.TestCase):
         self.assertEqual(t.kind(SITE + 'x/'), 'own')
         self.assertEqual(t.kind('https://example.org/2011/'), 'outside')
 
-    def test_a_wordpress_target_keeps_to_the_host_without_calling_out(self):
-        t = check.Target(
-            SITE, SITE, False, source='WordPress', block_outside=True, whole_host=True
-        )
+    def test_a_wordpress_target_is_the_host_and_loads_as_a_visitor_does(self):
+        # Its pages are public: blocking its outside fonts and scripts made
+        # most of the layout differences against an archive that has them.
+        t = check.Target(SITE, SITE, False, source='WordPress', whole_host=True)
         self.assertFalse(t.private)
-        self.assertTrue(t.block_outside)
+        self.assertFalse(t.block_outside)
         self.assertEqual(t.kind(SITE + 'x/'), 'own')
         self.assertEqual(
             t.kind('https://example.org/wp-includes/js/jquery/jquery.js'), 'own'
