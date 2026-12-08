@@ -262,7 +262,10 @@ After phase 5, no new features until this is done:
 - [ ] Open bugs fixed.
 - [ ] **Retiring WordPress, documented.** The README's first line promises
   it, so it can't wait for demand. A section in docs/workflow.md, no new
-  code: the last verify and check, a backup of the install and database,
+  code: the last verify and check, the paths most requested in the web
+  server's access logs checked against the archive (old links from
+  elsewhere that neither WordPress nor a crawl knows about; add redirects
+  for the real ones), a backup of the install and database,
   checksums of the archive, keeping `routes.json` with it, a test that the
   archive can be served again from the backup alone, and only then removing
   WordPress. After that, nothing can be rebuilt or verified against its
@@ -298,6 +301,18 @@ Each needs a real site that wants it, and after 1.0.
   nginx) yielding the address and the run's login, so `check` tests what
   that server will publish; `check` itself needs no change.
 - Archiving installs the tool can't reach on the filesystem (no wp-cli).
+- **Old links from elsewhere.** WordPress and the crawl list what the site
+  knows; links from other sites may use older addresses: `?p=123`,
+  `?page_id=`, a former permalink structure, a renamed slug. Two parts,
+  in this order. Redirects for every post's ID and old slugs
+  (`_wp_old_slug`), made from WordPress's own data, so they don't depend
+  on how far back any log goes; a real site with broken `?p=` links makes
+  this a defect, which can come before 1.0. Then `verify --logs FILE...`:
+  read nginx or Apache access logs where they are, keep the site's paths
+  from successful requests by real visitors, rank them by distinct
+  visitors, and list those the archive doesn't answer, as fix-list
+  redirect lines to review. It reports paths and counts only, never
+  addresses or anything else from the logs.
 
 ## Not planned
 
