@@ -226,7 +226,16 @@ class Modernize(ArchiveFixture):
             '<html><head><style>\n\t\t/* Cached: December 4, 2026 at 1:36pm */\n\t\tp{}\n</style></head>'
             f'<body><div id="ngg-slideshow-{a}"></div><div id="ngg-slideshow-{b}"></div>'
             f'<a href="#ngg-slideshow-{a}">again</a>\n'
-            '<!-- #tablepress-symposium_participants from cache -->\n<table></table></body></html>',
+            '<!-- #tablepress-symposium_participants from cache -->\n<table></table>'
+            '<script id="iawm-link-fixer-front-link-checker-js-extra">'
+            'var iawmlfArchivedLinks = {"links":"[]","linkCheckNonce":"017df6516a",'
+            '"restUrl":"https://example.org/wp-json/iawmlf/v1/link-check"};</script>'
+            '<script id="iawm-link-fixer-front-link-checker-js" '
+            'src="/wp-content/plugins/internet-archive-wayback-machine-link-fixer/'
+            'assets/js/build/front_link_checker.js"></script>'
+            '<span hidden class="__iawmlf-post-loop-links" data-iawmlf-links="[{&quot;id&quot;:1,'
+            '&quot;last_checked&quot;:{&quot;date&quot;:&quot;2026-12-05T19:36:37+00:00&quot;}}]"></span>'
+            '<span class="kept" data-x="1">kept</span></body></html>',
             encoding='utf-8',
         )
         self.modernize()
@@ -239,6 +248,14 @@ class Modernize(ArchiveFixture):
         self.assertNotIn('Cached:', text)
         self.assertNotIn('from cache', text)
         self.assertIn('<table></table>', text)
+        self.assertNotIn('iawmlf', text.lower())
+        self.assertNotIn('front_link_checker', text)
+        self.assertNotIn('data-iawmlf-links', text)
+        self.assertIn('<span class="kept" data-x="1">kept</span>', text)
+        self.assertIn(
+            "the Internet Archive link fixer's per-page link data removed",
+            slurp(self.reports / 'modernize.txt'),
+        )
 
     def test_http_youtube_frames_load_over_https(self):
         self.modernize()
