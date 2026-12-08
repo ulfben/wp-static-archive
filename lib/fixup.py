@@ -639,8 +639,13 @@ def fix_ref(raw, refdir, src, outdir=None):
     t = file_for(local, query)
     if t:
         if changed or (not query and local in moved):
-            fixes_log.append(f'{src}: {raw} -> {rel_to_site(t)} (made relative)')
-            return make_ref(t, outdir, frag)
+            new = make_ref(t, outdir, frag)
+            # A page that moved to another address at the same depth keeps its
+            # relative references unchanged: rewriting them would give the same
+            # text, so there is nothing to log.
+            if new != raw:
+                fixes_log.append(f'{src}: {raw} -> {rel_to_site(t)} (made relative)')
+            return new
         return None
     if not m and not r.startswith('/') and BARE_DOMAIN.match(r):
         fixes_log.append(f'{src}: {raw} -> http://{r} (link without http://)')
