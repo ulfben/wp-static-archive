@@ -42,6 +42,15 @@ class Fixup(ArchiveFixture):
         self.assert_expected('links/index.html', 'styles/main.css', 'styles/copied.css')
         self.assertEqual('0', out['MISSING'])
 
+    def test_a_generated_stylesheet_linked_with_its_query(self):
+        # wget saved style.php?ver=1.2 as style.php@ver=1.2.css and converted the
+        # links it rewrote; a page it did not convert still has the original.
+        out = self.fixup()
+        page = slurp(self.site / 'protected-page/index.html')
+        self.assertIn("href='../wp-content/themes/t/style.php@ver=1.2.css'", page)
+        self.assertEqual('0', out['MISSING'])
+        self.assertNotIn('style.php', slurp(self.reports / 'php-links.txt'))
+
     def test_relative_link_meant_from_the_site_root(self):
         # A sidebar wrote src="wp-content/..." for every page: right on the front
         # page, broken on a paged gallery deeper down (on the live site too).
@@ -195,6 +204,7 @@ class Fixup(ArchiveFixture):
             'styles/copied.css',
             'gallery/page/2/index.html',
             'gallery/page/2/background.html',
+            'protected-page/index.html',
             'restore/post/index.html',
             'restore/category/index.html',
             'wp-content/uploads/2011/04/portrait.jpg',
