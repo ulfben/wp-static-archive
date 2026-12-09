@@ -45,6 +45,8 @@ one off, everywhere or for some files, when it breaks something there:
 
 import argparse, fnmatch, hashlib, html, os, posixpath, re, shutil, sys, urllib.parse, urllib.request
 
+import common
+
 ap = argparse.ArgumentParser()
 ap.add_argument(
     '--site', required=True, help='archive root for this path, e.g. WORK/2014'
@@ -79,27 +81,8 @@ VIEWER = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'viewer.js')
 log = []
 
 
-def read(f):
-    return open(f, encoding='utf-8', errors='surrogateescape').read()
-
-
-def save(f, text):
-    if os.path.exists(f) and os.stat(f).st_nlink > 1:
-        os.unlink(f)  # a hard link into the install: never write through it
-    with open(f, 'w', encoding='utf-8', errors='surrogateescape') as fh:
-        fh.write(text)
-
-
 def rel(f):
     return os.path.relpath(f, SITE).replace(os.sep, '/')
-
-
-def pages():
-    for d, dirs, files in os.walk(SITE):
-        dirs[:] = [x for x in dirs if x != '.archive']
-        for f in files:
-            if f.endswith('.html'):
-                yield os.path.join(d, f)
 
 
 def ref_from(page, target):
@@ -976,12 +959,12 @@ def local_font_css(url):
     name = 'fonts-' + hashlib.sha1(url.encode()).hexdigest()[:10] + '.css'
     dest = os.path.join(SITE, 'archive-fonts', name)
     if not os.path.isfile(dest):
-        css = open(fetch(url), encoding='utf-8').read()
+        css = common.read_text(fetch(url), errors='strict')
         css = GSTATIC.sub(
             lambda m: f'url({os.path.basename(local_font_file(m.group(2)))})', css
         )
         os.makedirs(os.path.dirname(dest), exist_ok=True)
-        save(
+        common.write_text(
             dest,
             f'/* {url}\n   copied into the archive by wp-static-archive */\n' + css,
         )
@@ -1084,7 +1067,10 @@ def load_theme_css(folder):
         for name in sorted(os.listdir(folder)):
             if name.endswith('.css'):
                 css = re.sub(
-                    r'/\*.*?\*/', '', read(os.path.join(folder, name)), flags=re.S
+                    r'/\*.*?\*/',
+                    '',
+                    common.read_text(os.path.join(folder, name)),
+                    flags=re.S,
                 )
                 out[f'themes/{name[:-4]}/'] = re.sub(r'\s*\n\s*', '', css).strip()
     return out
@@ -1139,7 +1125,7 @@ _uses_jq = {}
 
 def file_uses_jquery(path):
     if path not in _uses_jq:
-        _uses_jq[path] = bool(re.search(r'\bjQuery\b', read(path)))
+        _uses_jq[path] = bool(re.search(r'\bjQuery\b', common.read_text(path)))
     return _uses_jq[path]
 
 
@@ -1180,8 +1166,8 @@ def lightbox(page, t, done):
     if not PHOTO_LINK.search(t) or 'archive-lightbox.js' in t or '</head>' not in t:
         return t
     dest = os.path.join(SITE, 'archive-lightbox.js')
-    if not os.path.isfile(dest) or read(dest) != read(VIEWER):
-        save(dest, read(VIEWER))
+    if not os.path.isfile(dest) or common.read_text(dest) != common.read_text(VIEWER):
+        common.write_text(dest, common.read_text(VIEWER))
     done.add('photo viewer: archive-lightbox.js')
     return t.replace(
         '</head>', f'<script src="{ref_from(page, dest)}" defer></script>\n</head>', 1
@@ -1305,20 +1291,20 @@ def skipped(name, f):
 
 
 def run_rules(f, rules):
-    t = old = read(f)
+    t = old = common.read_text(f)
     done = set()
     for name, rule in rules:
         if not skipped(name, f):
             t = rule(f, t, done)
     if t == old:
         return 0
-    save(f, t)
+    common.write_text(f, t)
     log.extend(f'{rel(f)}: {d}' for d in sorted(done))
     return 1
 
 
 changed = 0
-for f in sorted(pages()):
+for f in sorted(common.walk_pages(SITE)):
     changed += run_rules(f, RULES)
 # Stylesheets that load Google Fonts themselves
 for d, dirs, files in os.walk(SITE):
