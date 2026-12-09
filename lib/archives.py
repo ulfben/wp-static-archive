@@ -18,6 +18,7 @@ in place (AGENTS.md). The tool replaces files, so this holds for its own builds.
 import contextlib, difflib, glob, os, re, shlex, shutil, subprocess, sys, tempfile, threading, time
 
 import common
+import report
 
 LIB = os.path.dirname(os.path.realpath(__file__))
 BUILD = os.path.join(LIB, 'build.sh')
@@ -121,7 +122,9 @@ def run_builds(jobs, done):
 
 def snapshot(base, sites):
     if os.path.exists(base) and os.listdir(base):
-        sys.exit(f'{base} is not empty; take each snapshot into a new folder')
+        raise common.UsageError(
+            f'{base} is not empty; take each snapshot into a new folder'
+        )
     for s in sites:
         dest = in_dir(base, s)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
@@ -140,7 +143,10 @@ def snapshot(base, sites):
                     '\nA snapshot is made of hard links, so DIR must be on the '
                     'same filesystem as the archives.'
                 )
-            sys.exit(f'{s.name}: cannot snapshot into {dest}: {why}{hint}')
+            print(
+                f'{s.name}: cannot snapshot into {dest}: {why}{hint}', file=sys.stderr
+            )
+            return 1
         print(f'{s.name}: {s.archive} -> {dest}')
     # The nginx blocks as they were, so restore can put a path's block back.
     for conf in glob.glob(os.path.join(NGINX_DIR, 'snippets', 'static-archive-*.conf')):
@@ -269,7 +275,8 @@ def compare(sites, snapshots=None, candidates=None, strict=False):
                 )
                 fh.write('\n'.join(diff[:60]) + ('\n...\n' if len(diff) > 60 else '\n'))
     if not rows:
-        sys.exit('nothing compared')
+        print('nothing compared', file=sys.stderr)
+        return 1
     w = max(len(r[0]) for r in rows)
     print(f'{"site":<{w}}  pages changed  added  removed  other files  report lines')
     for n, ch, ad, rm, ot, deltas in rows:
@@ -279,7 +286,7 @@ def compare(sites, snapshots=None, candidates=None, strict=False):
     print(f'\nDetails and diffs: {outdir}/<host>_<path>.txt')
     if strict and problems:
         print('\nstrict: failed\n  ' + '\n  '.join(problems), file=sys.stderr)
-        sys.exit(1)
+        return 1
 
 
 # ------------------------------------------------------------------ inventory
@@ -409,7 +416,7 @@ def restore(base, site):
     n, live, path, name = site.name, site.archive, site.path, site.base
     snap = in_dir(base, site)
     if not os.path.isdir(snap):
-        sys.exit(f'no snapshot in {snap}')
+        raise common.UsageError(f'no snapshot in {snap}')
     snippet = os.path.join(NGINX_DIR, 'snippets', f'static-archive-{site.host}.conf')
     saved = os.path.join(base, os.path.basename(snippet))
 
@@ -450,7 +457,8 @@ def restore(base, site):
     def give_up(msg):
         shutil.rmtree(gen_root, ignore_errors=True)
         drop_empty(gen_root)
-        sys.exit(f'{n}: {msg}; nothing changed')
+        print(f'{n}: {msg}; nothing changed', file=sys.stderr)
+        return 1
 
     # 1. The block that will serve the snapshot, before anything is written.
     current = (
@@ -458,19 +466,21 @@ def restore(base, site):
     )
     now = saved_block(current, path)
     if now is None:
-        sys.exit(f'{n}: {snippet} has no block for {path} now; nothing changed')
+        raise report.Unusable(
+            f'{n}: {snippet} has no block for {path} now; nothing changed'
+        )
     try:
         r = routes.load(snap)
-    except SystemExit as e:
-        sys.exit(
-            f"{n}: cannot restore without the snapshot's routes ({e.code}); nothing changed"
-        )
+    except report.Unusable as e:
+        raise report.Unusable(
+            f"{n}: cannot restore without the snapshot's routes ({e}); nothing changed"
+        ) from e
     htpasswd = os.path.join(NGINX_DIR, f'htpasswd-{site.host}')
     if (
         r['protected']
         and subprocess.run(sudo + ['test', '-s', htpasswd]).returncode != 0
     ):
-        sys.exit(
+        raise report.Unusable(
             f'{n}: the snapshot protects {len(r["protected"])} pages and needs {htpasswd}, '
             'which does not exist; nothing changed'
         )
@@ -479,18 +489,22 @@ def restore(base, site):
             r, old_block if old_block is not None else now, htpasswd, gen_root
         )
     except routes.KeptBlock as e:
-        sys.exit(
+        raise report.Unusable(
             f'{n}: the nginx block for {path} cannot serve the snapshot ({e}); nothing changed'
-        )
+        ) from e
     if os.path.exists(gen_root):
-        sys.exit(f'{n}: {gen_root} exists already; restore again in a second')
+        print(
+            f'{n}: {gen_root} exists already; restore again in a second',
+            file=sys.stderr,
+        )
+        return 1
 
     # 2. Stage the snapshot in its own folder; nothing serves it yet.
     try:
         os.makedirs(os.path.dirname(staged), exist_ok=True)
         subprocess.run(['cp', '-al', snap, staged], check=True)
     except (subprocess.CalledProcessError, OSError) as e:
-        give_up(f'could not stage the snapshot ({e})')
+        return give_up(f'could not stage the snapshot ({e})')
 
     # 3. The block, written and tested, not yet reloaded: nginx still serves
     #    what it did.
@@ -504,7 +518,7 @@ def restore(base, site):
     write(new)
     if subprocess.run(nginx_test).returncode != 0:
         write(current)
-        give_up(
+        return give_up(
             f'the block for the snapshot fails nginx -t, so the current one was put back; compare '
             f'{saved} with {snippet} by hand'
         )
@@ -514,18 +528,22 @@ def restore(base, site):
     #    still have taken it in part, so the staged folder stays too.
     if subprocess.run(nginx_reload).returncode != 0:
         write(current)
-        sys.exit(
+        print(
             f'{n}: nginx did not reload, so the current block was put back (reload nginx by hand); '
-            f'the snapshot stays in {staged}'
+            f'the snapshot stays in {staged}',
+            file=sys.stderr,
         )
+        return 1
     try:
         sitelist.record(site.url, site.install, staged, 'live')
     except OSError as e:
-        sys.exit(
+        print(
             f'{n}: nginx serves the snapshot from {staged} now, but the list of sites could not be '
             f'updated ({e}). Record it by hand: python3 {LIB}/sites.py record {site.url} '
-            f'{site.install} {staged} live'
+            f'{site.install} {staged} live',
+            file=sys.stderr,
         )
+        return 1
     print(
         f'{n}: snapshot put back in {staged}'
         + (

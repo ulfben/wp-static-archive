@@ -43,6 +43,7 @@ sys.path.insert(
     0, os.path.dirname(os.path.realpath(__file__))
 )  # run with python3 -I too
 import common  # noqa: E402
+import report  # noqa: E402
 import routes  # noqa: E402
 
 USER = 'check'  # the login made for one run
@@ -397,7 +398,7 @@ def serve(archive, kept=None, nginx=None):
     archive = os.path.abspath(archive)
     try:
         r = routes.load(archive)
-    except SystemExit as e:
+    except report.Unusable as e:
         raise Unservable(str(e)) from None
     path = r['path']
     if not re.fullmatch(r'/([^/]+/)*', path) or '/../' in path or '/./' in path:
@@ -488,7 +489,7 @@ def serve_apache(archive, apache=None):
     archive = os.path.abspath(archive)
     try:
         r = routes.load(archive)
-    except SystemExit as e:
+    except report.Unusable as e:
         raise Unservable(str(e).replace('nginx block', 'Apache rules')) from None
     path = r['path']
     if not re.fullmatch(r'/([^/]+/)*', path) or '/../' in path or '/./' in path:

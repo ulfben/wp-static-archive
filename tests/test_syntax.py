@@ -43,6 +43,30 @@ class Syntax(unittest.TestCase):
         )
         self.assertEqual(p.returncode, 0, p.stderr)
 
+    def test_routes_and_archives_raise_instead_of_exiting(self):
+        # Bad input and an archive that cannot be served leave as exceptions
+        # that the CLI maps; only the __main__ guard may call sys.exit.
+        for name in ('routes.py', 'archives.py'):
+            lines = (
+                open(os.path.join(ROOT, 'lib', name), encoding='utf-8')
+                .read()
+                .splitlines()
+            )
+            guard = next(
+                (
+                    i
+                    for i, line in enumerate(lines)
+                    if line.startswith("if __name__ == '__main__':")
+                ),
+                len(lines),
+            )
+            bad = [
+                f'{name}:{n}: {line.strip()}'
+                for n, line in enumerate(lines[:guard], 1)
+                if 'sys.exit(' in line or 'raise SystemExit' in line
+            ]
+            self.assertEqual(bad, [])
+
     def test_nothing_pipes_into_write_root(self):
         # `cmd FILE | write_root FILE` races: tee can empty FILE before cmd reads
         # it (an emptied nginx site config, in CI). replace_root is the way.

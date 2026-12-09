@@ -755,3 +755,6 @@ def main(argv=None):
     except common.UsageError as e:
         print(f'error: {e}', file=sys.stderr)
         return 2
+    except report.Unusable as e:
+        print(e, file=sys.stderr)
+        return 2
