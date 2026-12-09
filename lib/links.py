@@ -363,6 +363,25 @@ def snapshot(url, ts):
     return f'https://web.archive.org/web/{s["ts"]}/{url}', s['ts'], ''
 
 
+def snapshot_note(url, ts, did=''):
+    """What the report says about this link's Wayback snapshot: the snapshot
+    date, why there is none, or that it was not looked up. did is what happened
+    to the link itself, which decides between two reasons for no snapshot."""
+    key = snap_key(url, ts)
+    if key in SNAPS:
+        snap, sts, why = snapshot(url, ts)
+        if sts and snap:
+            return f'snapshot {sts[:8]}'
+        if did.startswith('left as it was (') and not snap:
+            return 'no usable snapshot'
+        return why + (f' ({sts[:8]})' if sts else '')
+    if key in PENDING:
+        return 'snapshot lookup pending (time budget; next build continues)'
+    if (url, ts) in need:
+        return 'snapshot lookup failed (tried again next build)'
+    return 'no snapshot looked up (keep)'
+
+
 def rewritten(url, base):
     p = urllib.parse.urlsplit(url)
     return (
@@ -678,27 +697,13 @@ def run(site, args):
             seen.add(u)
             st, ev = state(u)
             r = LIVE.get(u, {})
-            looked = snap_key(u, date_of(f)) in SNAPS
-            snap, sts, why = snapshot(u, date_of(f)) if looked else (None, None, '')
-            then = (
-                f'snapshot {sts[:8]}'
-                if sts and snap
-                else (why + (f' ({sts[:8]})' if sts else ''))
-                if looked
-                else 'snapshot lookup pending (time budget; next build continues)'
-                if snap_key(u, date_of(f)) in PENDING
-                else 'snapshot lookup failed (tried again next build)'
-                if (u, date_of(f)) in need
-                else 'no snapshot looked up (keep)'
-            )
+            did = done_by_link.get((f, u), '')
+            then = snapshot_note(u, date_of(f), did)
             title = (
                 f' "{r["title"]}"'
                 if r.get('title') and st in ('ok', 'moved', 'parked')
                 else ''
             )
-            did = done_by_link.get((f, u), '')
-            if did.startswith('left as it was (') and looked and not snap:
-                then = 'no usable snapshot'
             out.append(f'  {u}')
             out.append(
                 f'      {st}{" (" + ev + ")" if ev else ""}{title}; {then or "snapshot not looked up"}'

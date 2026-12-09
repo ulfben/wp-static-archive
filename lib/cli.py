@@ -1,6 +1,7 @@
 """wp-static-archive: the command line. Every call starts with a command."""
 
 import argparse, difflib, getpass, os, sys, tempfile
+from typing import Callable, NamedTuple
 
 import archives
 import common
@@ -11,118 +12,49 @@ import submit
 LIB = os.path.dirname(os.path.realpath(__file__))
 VERSION = common.read_text(os.path.join(LIB, '..', 'VERSION'), errors='strict').strip()
 
-OVERVIEW = """\
-wp-static-archive: retire WordPress installs as static HTML archives.
 
-usage: wp-static-archive <command> [options]
+class Command(NamedTuple):
+    """One command: what argparse shows, how its options are added, and its
+    exact lines in OVERVIEW. The first line of each overview block is its
+    usage, the rest the description; OVERVIEW is rendered from these."""
 
-A new site (the tool doesn't know it yet):
-  build URL --install DIR [--output DIR]
-                     build a static copy of the WordPress install at DIR, which
-                     serves URL. Builds only: no sudo, nothing outside the
-                     output folder changes. Adds the site to the list of sites.
-
-Sites in the list (SITE: its URL, host/path, or just the path, like 2015):
-  build SITE [--output DIR]      build it again
-  deploy SITE... | --all         build and serve with nginx in WordPress's place,
-                                 or rebuild what is served (sudo). --all: every
-                                 live site
-  deploy SITE... | --all --candidate [--dir DIR]
-                                 publish each site's candidate as it is: no
-                                 rebuild, no WordPress needed (sudo)
-  candidate SITE... | --all [--dir DIR]
-                                 build a new copy of a live site next to it
-                                 (<archive>.candidate, or DIR/<host>/<path>), to
-                                 compare before deploying. The public sees nothing
-  compare --candidates [--dir DIR] [SITE...]
-  compare --snapshot DIR [SITE...]
-                                 what a deploy would change, or what one did.
-                                 --strict: exit 1 if a site lost a file, a report
-                                 list grew, or nothing was there to compare
-  snapshot DIR [SITE...]         hard-linked copy of the live archives (no extra
-                                 disk), taken before a deploy
-  restore SITE --snapshot DIR    put one site's snapshot back, and its nginx block
-  inventory [SITE...] [--candidate [--dir DIR]]
-                                 files each archive would leave out or hold for
-                                 review, with the fix-list lines (changes nothing)
-  verify [SITE...] [--candidate [--dir DIR]]
-                                 compare each archive with its install: pages,
-                                 text, comments, files (read-only). --candidate:
-                                 the candidate instead of the archive
-  check [SITE...] [--candidate [--dir DIR]] [--pages N|all]
-        [--against live|wordpress|none] [--public] [--server nginx|apache]
-                                 what a browser sees on each archive's pages:
-                                 console errors, failed requests, outside
-                                 hosts, broken images, a sample's screenshots
-                                 at desktop and phone width. Read-only, but
-                                 needs a browser helper the tool does not
-                                 install: run it once and it says how.
-                                 --candidate: the candidate, against the live
-                                 archive unless --against none
-  submit [SITE...] [--dry-run] [--files]
-                                 ask the Wayback Machine to capture the live
-                                 archives (docs/wayback.md); --dry-run lists them
-  list [SITE...]                 the list of sites
-  import-nginx                   add the archives nginx serves to the list (once,
-                                 for archives deployed before the list existed)
-  help [COMMAND]                 this, or one command in detail
-
-Read-only commands take every live site when no SITE is given (a site named
-may be built or live); deploy and candidate need SITEs or --all.
-
-Examples:
-  wp-static-archive build https://example.org/2015/ --install /srv/example.org/public_html/2015
-  wp-static-archive deploy 2015
-  wp-static-archive snapshot ~/snapshots/2026-12-06
-  wp-static-archive candidate --all && wp-static-archive compare --candidates
-  wp-static-archive deploy 2016 2017
-
-Settings: ~/.config/wp-static-archive/config (README.md, Settings).
-The list of sites: ~/.config/wp-static-archive/sites.
-"""
+    name: str
+    summary: str
+    add: Callable[[argparse.ArgumentParser], None]
+    overview: tuple[tuple[str, ...], ...]
+    detail: str = ''
+    own_help: bool = True
+    exit_code: int | None = None
 
 
-class Parser(argparse.ArgumentParser):
-    def error(self, message):
-        self.print_usage(sys.stderr)
-        print(
-            f'{self.prog}: {message}\n(wp-static-archive help for the commands)',
-            file=sys.stderr,
-        )
-        sys.exit(getattr(self, 'exit_code', 1))
+def pages_value(value):
+    """--pages: a positive whole number, or 'all' (None)."""
+    if value == 'all':
+        return None
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("expected a whole number or 'all'") from None
+    if number < 1:
+        raise argparse.ArgumentTypeError('must be at least 1')
+    return number
 
 
-def parser():
-    p = Parser(
-        prog='wp-static-archive',
-        add_help=False,
-        usage='wp-static-archive <command> [options]',
+def which_archive(c):
+    c.add_argument('sites', metavar='SITE', nargs='*')
+    c.add_argument(
+        '--candidate',
+        action='store_true',
+        help="each site's candidate (<archive>.candidate) instead of its archive",
     )
-    p.add_argument('-h', '--help', action='store_true')
-    p.add_argument(
-        '--version', action='version', version=f'wp-static-archive {VERSION}'
+    c.add_argument(
+        '--dir',
+        metavar='DIR',
+        help='with --candidate: the folder candidate --dir built into',
     )
-    sub = p.add_subparsers(dest='command', metavar='<command>', parser_class=Parser)
-    fmt = argparse.RawDescriptionHelpFormatter
 
-    def cmd(name, summary, detail=''):
-        return sub.add_parser(
-            name,
-            help=summary,
-            description=summary + ('\n\n' + detail if detail else ''),
-            formatter_class=fmt,
-        )
 
-    c = cmd(
-        'build',
-        'Build a static copy of a site, without serving it.',
-        'A new site needs its URL and --install, the WordPress folder; after that\n'
-        'its name is enough. The output folder defaults to <site-dir>/static/<path>\n'
-        '(next to the install), or the folder this site was last built into. It is\n'
-        'replaced, so it must be empty or an earlier archive, and outside the install.\n'
-        'A live site is not built this way: WordPress no longer answers there. Use\n'
-        'candidate.',
-    )
+def _add_build(c):
     c.add_argument('site', metavar='SITE')
     c.add_argument(
         '--install',
@@ -131,20 +63,8 @@ def parser():
     )
     c.add_argument('--output', metavar='DIR', help='where to build')
 
-    c = cmd(
-        'deploy',
-        "Build and serve a site with nginx in WordPress's place.",
-        'Needs sudo (asked once). Refuses to publish a copy that lacks published\n'
-        'posts, or holds files no one has decided about yet (see the build report).\n'
-        'A live site is rebuilt: WordPress answers only this run while it is\n'
-        'mirrored, the public keeps the archive. Each published build has a folder\n'
-        'of its own (<archive>.builds/<time>/<path>) and the nginx reload switches\n'
-        'to it, so no request gets new files under the old rules. Any failure puts\n'
-        'nginx back; the previous archive is never touched. --all: every live site,\n'
-        'one after another, with a log each. --candidate: publish the candidate\n'
-        'next to each site (or under --dir) instead of building again; its report\n'
-        'must be ready to deploy, for this site and install.',
-    )
+
+def _add_deploy(c):
     c.add_argument('sites', metavar='SITE', nargs='*')
     c.add_argument('--all', action='store_true', help='every live site')
     c.add_argument(
@@ -164,13 +84,8 @@ def parser():
         help='with --candidate: the folder candidate --dir built into',
     )
 
-    c = cmd(
-        'candidate',
-        'Build a new copy of a live site next to it, to compare before deploying.',
-        'The live archive and nginx end as they were; for the length of the mirror\n'
-        'nginx lets WordPress answer requests that carry a token only this run has\n'
-        '(sudo). Then: compare --candidates, and deploy what looks right.',
-    )
+
+def _add_candidate(c):
     c.add_argument('sites', metavar='SITE', nargs='*')
     c.add_argument('--all', action='store_true', help='every live site')
     c.add_argument(
@@ -179,12 +94,8 @@ def parser():
         help='build into DIR/<host>/<path> instead of <archive>.candidate',
     )
 
-    c = cmd(
-        'compare',
-        'Compare live archives with their candidates or with a snapshot.',
-        'A table per site; details and diffs in <DIR>/compare/<host>_<path>.txt.\n'
-        'Version and date stamps are ignored.',
-    )
+
+def _add_compare(c):
     which = c.add_mutually_exclusive_group(required=True)
     which.add_argument(
         '--candidates',
@@ -204,97 +115,18 @@ def parser():
     )
     c.add_argument('sites', metavar='SITE', nargs='*')
 
-    c = cmd(
-        'snapshot',
-        'Hard-linked copy of the live archives into DIR/<host>/<path>.',
-        'No extra disk and no sudo. Also keeps the nginx blocks, for restore.',
-    )
+
+def _add_snapshot(c):
     c.add_argument('dir', metavar='DIR')
     c.add_argument('sites', metavar='SITE', nargs='*')
 
-    c = cmd(
-        'restore',
-        "Put one site's snapshot back, and its nginx block as it was.",
-        'The snapshot is published as a new build (<archive>.builds/<time>), like a\n'
-        "deploy: the content and rules are the snapshot's, the build folder and\n"
-        'generation stamp are new. The archive served until then stays in its own\n'
-        'build folder. Needs sudo when the nginx block changed.',
-    )
+
+def _add_restore(c):
     c.add_argument('site', metavar='SITE')
     c.add_argument('--snapshot', metavar='DIR', required=True)
 
-    def pages_value(value):
-        """--pages: a positive whole number, or 'all' (None)."""
-        if value == 'all':
-            return None
-        try:
-            number = int(value)
-        except ValueError:
-            raise argparse.ArgumentTypeError(
-                "expected a whole number or 'all'"
-            ) from None
-        if number < 1:
-            raise argparse.ArgumentTypeError('must be at least 1')
-        return number
 
-    def which_archive(c):
-        c.add_argument('sites', metavar='SITE', nargs='*')
-        c.add_argument(
-            '--candidate',
-            action='store_true',
-            help="each site's candidate (<archive>.candidate) instead of its archive",
-        )
-        c.add_argument(
-            '--dir',
-            metavar='DIR',
-            help='with --candidate: the folder candidate --dir built into',
-        )
-
-    which_archive(
-        cmd(
-            'inventory',
-            'What each archive would leave out or hold for review, read-only.',
-            'With the fix-list lines to add, in one report. A site named may be built\n'
-            'or live; with no SITE, every live site.',
-        )
-    )
-
-    which_archive(
-        cmd(
-            'verify',
-            'Compare each archive with the WordPress install it was made from.',
-            'Pages, post text and comments, files the posts refer to, and the files the\n'
-            'build copies. Read-only. A site named may be built or live; with no SITE,\n'
-            'every live site. Reports in ~/.local/state/wp-static-archive/verify/\n'
-            '(<host>_<path>.txt and .json; .candidate.txt for a candidate). Exit\n'
-            'status 1 if anything was lost.',
-        )
-    )
-
-    c = cmd(
-        'check',
-        "What a browser sees on each archive's pages, read-only.",
-        'Loads every page at desktop width and records console errors and uncaught\n'
-        'exceptions, failed requests, requests to other hosts, mixed content and\n'
-        'images that did not load. A sample is also loaded at phone width, with\n'
-        'screenshots at both (--pages N|all sets its size, default 12); --page PATH\n'
-        'checks only the pages given. The archive is served by a private nginx\n'
-        'as the user running it (no sudo), with the block a deploy would publish:\n'
-        "the site's hand-edited one when there is one, merged as a deploy merges\n"
-        'it. --server apache serves it with a private Apache and the .htaccess\n'
-        'made from routes.json instead. --candidate checks the candidate next to\n'
-        'each site; it is compared\n'
-        'with the live archive by default, unless --against none. --against\n'
-        'wordpress compares with the install while it still answers (a first\n'
-        "build). --public loads the site's public address instead (no private\n"
-        'server, outside requests included); it cannot be combined with --against.\n'
-        'Reports in ~/.local/state/wp-static-archive/check/: <host>_<path>.json and\n'
-        '.txt, screenshots in a folder next to them, and NAME.pairs.html with\n'
-        '--against. Exit status: 0 clean, 1 errors in any archive checked, 2 usage\n'
-        'or an archive that cannot be served. It needs a browser library\n'
-        '(Python) with its Chromium, which no other command does; when it is\n'
-        'missing, check prints the commands that install both.',
-    )
+def _add_check(c):
     which_archive(c)
     c.add_argument(
         '--pages',
@@ -340,27 +172,358 @@ def parser():
         default=None,
         help='where the reports go (default ~/.local/state/wp-static-archive/check)',
     )
-    c.exit_code = 2  # check's usage errors exit 2, as its runtime ones do
 
-    # submit keeps its own options (lib/submit.py); this entry is for the overview
-    sub.add_parser(
-        'submit', help='Submit live archives to the Wayback Machine.', add_help=False
-    )
 
-    c = cmd('list', 'The list of sites: name, status, URL, install and archive folder.')
+def _add_list(c):
     c.add_argument('sites', metavar='SITE', nargs='*')
 
-    c = cmd(
-        'import-nginx',
-        'Add the archives nginx serves to the list of sites.',
-        'Once, for archives deployed before the list existed. Reads the blocks\n'
-        'this tool wrote to /etc/nginx/snippets (NGINX_DIR); existing lines for\n'
-        'the same URL are replaced.',
-    )
+
+def _add_import_nginx(c):
     c.add_argument('--scheme', default='https', choices=('https', 'http'))
 
-    c = cmd('help', 'This overview, or one command in detail.')
+
+def _add_help(c):
     c.add_argument('topic', metavar='COMMAND', nargs='?')
+
+
+COMMANDS = (
+    Command(
+        'build',
+        'Build a static copy of a site, without serving it.',
+        _add_build,
+        (
+            (
+                '  build URL --install DIR [--output DIR]',
+                '                     build a static copy of the WordPress install at DIR, which',
+                '                     serves URL. Builds only: no sudo, nothing outside the',
+                '                     output folder changes. Adds the site to the list of sites.',
+            ),
+            ('  build SITE [--output DIR]      build it again',),
+        ),
+        detail=(
+            'A new site needs its URL and --install, the WordPress folder; after that\n'
+            'its name is enough. The output folder defaults to <site-dir>/static/<path>\n'
+            '(next to the install), or the folder this site was last built into. It is\n'
+            'replaced, so it must be empty or an earlier archive, and outside the install.\n'
+            'A live site is not built this way: WordPress no longer answers there. Use\n'
+            'candidate.'
+        ),
+    ),
+    Command(
+        'deploy',
+        "Build and serve a site with nginx in WordPress's place.",
+        _add_deploy,
+        (
+            (
+                "  deploy SITE... | --all         build and serve with nginx in WordPress's place,",
+                '                                 or rebuild what is served (sudo). --all: every',
+                '                                 live site',
+            ),
+            (
+                '  deploy SITE... | --all --candidate [--dir DIR]',
+                "                                 publish each site's candidate as it is: no",
+                '                                 rebuild, no WordPress needed (sudo)',
+            ),
+        ),
+        detail=(
+            'Needs sudo (asked once). Refuses to publish a copy that lacks published\n'
+            'posts, or holds files no one has decided about yet (see the build report).\n'
+            'A live site is rebuilt: WordPress answers only this run while it is\n'
+            'mirrored, the public keeps the archive. Each published build has a folder\n'
+            'of its own (<archive>.builds/<time>/<path>) and the nginx reload switches\n'
+            'to it, so no request gets new files under the old rules. Any failure puts\n'
+            'nginx back; the previous archive is never touched. --all: every live site,\n'
+            'one after another, with a log each. --candidate: publish the candidate\n'
+            'next to each site (or under --dir) instead of building again; its report\n'
+            'must be ready to deploy, for this site and install.'
+        ),
+    ),
+    Command(
+        'candidate',
+        'Build a new copy of a live site next to it, to compare before deploying.',
+        _add_candidate,
+        (
+            (
+                '  candidate SITE... | --all [--dir DIR]',
+                '                                 build a new copy of a live site next to it',
+                '                                 (<archive>.candidate, or DIR/<host>/<path>), to',
+                '                                 compare before deploying. The public sees nothing',
+            ),
+        ),
+        detail=(
+            'The live archive and nginx end as they were; for the length of the mirror\n'
+            'nginx lets WordPress answer requests that carry a token only this run has\n'
+            '(sudo). Then: compare --candidates, and deploy what looks right.'
+        ),
+    ),
+    Command(
+        'compare',
+        'Compare live archives with their candidates or with a snapshot.',
+        _add_compare,
+        (
+            (
+                '  compare --candidates [--dir DIR] [SITE...]',
+                '  compare --snapshot DIR [SITE...]',
+                '                                 what a deploy would change, or what one did.',
+                '                                 --strict: exit 1 if a site lost a file, a report',
+                '                                 list grew, or nothing was there to compare',
+            ),
+        ),
+        detail=(
+            'A table per site; details and diffs in <DIR>/compare/<host>_<path>.txt.\n'
+            'Version and date stamps are ignored.'
+        ),
+    ),
+    Command(
+        'snapshot',
+        'Hard-linked copy of the live archives into DIR/<host>/<path>.',
+        _add_snapshot,
+        (
+            (
+                '  snapshot DIR [SITE...]         hard-linked copy of the live archives (no extra',
+                '                                 disk), taken before a deploy',
+            ),
+        ),
+        detail='No extra disk and no sudo. Also keeps the nginx blocks, for restore.',
+    ),
+    Command(
+        'restore',
+        "Put one site's snapshot back, and its nginx block as it was.",
+        _add_restore,
+        (
+            (
+                "  restore SITE --snapshot DIR    put one site's snapshot back, and its nginx block",
+            ),
+        ),
+        detail=(
+            'The snapshot is published as a new build (<archive>.builds/<time>), like a\n'
+            "deploy: the content and rules are the snapshot's, the build folder and\n"
+            'generation stamp are new. The archive served until then stays in its own\n'
+            'build folder. Needs sudo when the nginx block changed.'
+        ),
+    ),
+    Command(
+        'inventory',
+        'What each archive would leave out or hold for review, read-only.',
+        which_archive,
+        (
+            (
+                '  inventory [SITE...] [--candidate [--dir DIR]]',
+                '                                 files each archive would leave out or hold for',
+                '                                 review, with the fix-list lines (changes nothing)',
+            ),
+        ),
+        detail=(
+            'With the fix-list lines to add, in one report. A site named may be built\n'
+            'or live; with no SITE, every live site.'
+        ),
+    ),
+    Command(
+        'verify',
+        'Compare each archive with the WordPress install it was made from.',
+        which_archive,
+        (
+            (
+                '  verify [SITE...] [--candidate [--dir DIR]]',
+                '                                 compare each archive with its install: pages,',
+                '                                 text, comments, files (read-only). --candidate:',
+                '                                 the candidate instead of the archive',
+            ),
+        ),
+        detail=(
+            'Pages, post text and comments, files the posts refer to, and the files the\n'
+            'build copies. Read-only. A site named may be built or live; with no SITE,\n'
+            'every live site. Reports in ~/.local/state/wp-static-archive/verify/\n'
+            '(<host>_<path>.txt and .json; .candidate.txt for a candidate). Exit\n'
+            'status 1 if anything was lost.'
+        ),
+    ),
+    Command(
+        'check',
+        "What a browser sees on each archive's pages, read-only.",
+        _add_check,
+        (
+            (
+                '  check [SITE...] [--candidate [--dir DIR]] [--pages N|all]',
+                '        [--against live|wordpress|none] [--public] [--server nginx|apache]',
+                "                                 what a browser sees on each archive's pages:",
+                '                                 console errors, failed requests, outside',
+                "                                 hosts, broken images, a sample's screenshots",
+                '                                 at desktop and phone width. Read-only, but',
+                '                                 needs a browser helper the tool does not',
+                '                                 install: run it once and it says how.',
+                '                                 --candidate: the candidate, against the live',
+                '                                 archive unless --against none',
+            ),
+        ),
+        detail=(
+            'Loads every page at desktop width and records console errors and uncaught\n'
+            'exceptions, failed requests, requests to other hosts, mixed content and\n'
+            'images that did not load. A sample is also loaded at phone width, with\n'
+            'screenshots at both (--pages N|all sets its size, default 12); --page PATH\n'
+            'checks only the pages given. The archive is served by a private nginx\n'
+            'as the user running it (no sudo), with the block a deploy would publish:\n'
+            "the site's hand-edited one when there is one, merged as a deploy merges\n"
+            'it. --server apache serves it with a private Apache and the .htaccess\n'
+            'made from routes.json instead. --candidate checks the candidate next to\n'
+            'each site; it is compared\n'
+            'with the live archive by default, unless --against none. --against\n'
+            'wordpress compares with the install while it still answers (a first\n'
+            "build). --public loads the site's public address instead (no private\n"
+            'server, outside requests included); it cannot be combined with --against.\n'
+            'Reports in ~/.local/state/wp-static-archive/check/: <host>_<path>.json and\n'
+            '.txt, screenshots in a folder next to them, and NAME.pairs.html with\n'
+            '--against. Exit status: 0 clean, 1 errors in any archive checked, 2 usage\n'
+            'or an archive that cannot be served. It needs a browser library\n'
+            '(Python) with its Chromium, which no other command does; when it is\n'
+            'missing, check prints the commands that install both.'
+        ),
+        exit_code=2,
+    ),
+    Command(
+        'submit',
+        'Submit live archives to the Wayback Machine.',
+        lambda c: None,
+        (
+            (
+                '  submit [SITE...] [--dry-run] [--files]',
+                '                                 ask the Wayback Machine to capture the live',
+                '                                 archives (docs/wayback.md); --dry-run lists them',
+            ),
+        ),
+        own_help=False,
+    ),
+    Command(
+        'list',
+        'The list of sites: name, status, URL, install and archive folder.',
+        _add_list,
+        (('  list [SITE...]                 the list of sites',),),
+    ),
+    Command(
+        'import-nginx',
+        'Add the archives nginx serves to the list of sites.',
+        _add_import_nginx,
+        (
+            (
+                '  import-nginx                   add the archives nginx serves to the list (once,',
+                '                                 for archives deployed before the list existed)',
+            ),
+        ),
+        detail=(
+            'Once, for archives deployed before the list existed. Reads the blocks\n'
+            'this tool wrote to /etc/nginx/snippets (NGINX_DIR); existing lines for\n'
+            'the same URL are replaced.'
+        ),
+    ),
+    Command(
+        'help',
+        'This overview, or one command in detail.',
+        _add_help,
+        (('  help [COMMAND]                 this, or one command in detail',),),
+    ),
+)
+COMMANDS_BY_NAME = {c.name: c for c in COMMANDS}
+
+# The overview around the commands: headings and prose are literal; each
+# (name, block) is one of that command's overview blocks from COMMANDS, so a
+# command cannot appear in the parser and not in the overview (or the reverse).
+_OVERVIEW_PARTS = (
+    'wp-static-archive: retire WordPress installs as static HTML archives.',
+    '',
+    'usage: wp-static-archive <command> [options]',
+    '',
+    "A new site (the tool doesn't know it yet):",
+    ('build', 0),
+    '',
+    'Sites in the list (SITE: its URL, host/path, or just the path, like 2015):',
+    ('build', 1),
+    ('deploy', 0),
+    ('deploy', 1),
+    ('candidate', 0),
+    ('compare', 0),
+    ('snapshot', 0),
+    ('restore', 0),
+    ('inventory', 0),
+    ('verify', 0),
+    ('check', 0),
+    ('submit', 0),
+    ('list', 0),
+    ('import-nginx', 0),
+    ('help', 0),
+    '',
+    'Read-only commands take every live site when no SITE is given (a site named',
+    'may be built or live); deploy and candidate need SITEs or --all.',
+    '',
+    'Examples:',
+    '  wp-static-archive build https://example.org/2015/ --install /srv/example.org/public_html/2015',
+    '  wp-static-archive deploy 2015',
+    '  wp-static-archive snapshot ~/snapshots/2026-12-06',
+    '  wp-static-archive candidate --all && wp-static-archive compare --candidates',
+    '  wp-static-archive deploy 2016 2017',
+    '',
+    'Settings: ~/.config/wp-static-archive/config (README.md, Settings).',
+    'The list of sites: ~/.config/wp-static-archive/sites.',
+)
+
+
+def _overview_commands():
+    return [part for part in _OVERVIEW_PARTS if isinstance(part, tuple)]
+
+
+def _render_overview():
+    lines = []
+    for part in _OVERVIEW_PARTS:
+        if isinstance(part, tuple):
+            name, block = part
+            lines.extend(COMMANDS_BY_NAME[name].overview[block])
+        else:
+            lines.append(part)
+    return '\n'.join(lines) + '\n'
+
+
+OVERVIEW = _render_overview()
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        print(
+            f'{self.prog}: {message}\n(wp-static-archive help for the commands)',
+            file=sys.stderr,
+        )
+        sys.exit(getattr(self, 'exit_code', 1))
+
+
+def _add_command(sub, command):
+    if command.own_help:
+        sp = sub.add_parser(
+            command.name,
+            help=command.summary,
+            description=command.summary
+            + ('\n\n' + command.detail if command.detail else ''),
+            formatter_class=argparse.RawDescriptionHelpFormatter,
+        )
+    else:
+        sp = sub.add_parser(command.name, help=command.summary, add_help=False)
+    command.add(sp)
+    if command.exit_code is not None:
+        sp.exit_code = command.exit_code
+    return sp
+
+
+def parser():
+    p = Parser(
+        prog='wp-static-archive',
+        add_help=False,
+        usage='wp-static-archive <command> [options]',
+    )
+    p.add_argument('-h', '--help', action='store_true')
+    p.add_argument(
+        '--version', action='version', version=f'wp-static-archive {VERSION}'
+    )
+    sub = p.add_subparsers(dest='command', metavar='<command>', parser_class=Parser)
+    for command in COMMANDS:
+        _add_command(sub, command)
     return p, sub
 
 

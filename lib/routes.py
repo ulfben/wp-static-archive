@@ -191,10 +191,9 @@ def apache_target(url):
     return url.replace('\\', '\\\\').replace('$', r'\$')
 
 
-def apache_rules(r, htpasswd):
-    """The whole .htaccess for routes r, or UsageError when a required rule is
-    lost. Only what this file can express is written; optional rules that
-    cannot be expressed are reported on stderr and left out."""
+def apache_check(r):
+    """Validate what the .htaccess cannot leave out; return the path, the
+    protected paths and the redirects Apache can express."""
     path = r.get('path', '')
     if not isinstance(path, str) or not (path.startswith('/') and path.endswith('/')):
         raise common.UsageError(
@@ -222,9 +221,16 @@ def apache_rules(r, htpasswd):
             raise common.UsageError(
                 f'no .htaccess: cannot express the required protected path {p!r}'
             )
+    redirects, query_redirects = apache_redirects(r.get('redirects', []), path)
+    return path, protected, redirects, query_redirects
+
+
+def apache_redirects(items, path):
+    """The redirects Apache can express, as (redirects, query_redirects); the
+    rest are warned about and left out."""
     redirects = []
     query_redirects = []
-    for x in r.get('redirects', []):
+    for x in items:
         try:
             frm, to, code = x['from'], x['to'], int(x['code'])
         except (KeyError, TypeError, ValueError):
@@ -261,8 +267,11 @@ def apache_rules(r, htpasswd):
             query_redirects.append((target[len(path) :], query, to, code))
         else:
             redirects.append((frm, to, code))
+    return redirects, query_redirects
 
-    lines = [
+
+def apache_base(path):
+    return [
         f'# BEGIN static-archive {path}',
         f'# Apache 2.4 rules for the archive served at {path}, made by wp-static-archive',
         '# from .archive/routes.json. Put this .htaccess in the archive folder.',
@@ -281,63 +290,95 @@ def apache_rules(r, htpasswd):
         '# Nothing in an archive executes.',
         r'RewriteRule \.php$ - [R=404,L]',
     ]
+
+
+def apache_query_redirects(query_redirects):
+    lines = ['', '# Old addresses with a query, kept working.']
+    for relative, query, to, code in query_redirects:
+        lines += [
+            f'RewriteCond %{{QUERY_STRING}} ^{re.escape(query)}$',
+            f'RewriteRule ^{re.escape(relative)}$ {to} [R={code},QSD,L]',
+        ]
+    return lines
+
+
+def apache_plain_permalinks(path):
+    return [
+        '',
+        f'# Plain permalinks: {path}?page_id=5 was saved as index.html@page_id=5.html.',
+        '# A query that matches no saved page falls through to index.html.',
+        'RewriteCond %{QUERY_STRING} ^([A-Za-z0-9_.%=&+-]+)$',
+        'RewriteCond %{REQUEST_FILENAME}/index.html@%1.html -f',
+        'RewriteRule ^$ index.html@%1.html [L]',
+    ]
+
+
+def apache_loop_pagination():
+    return [
+        '',
+        '# Query Loop pagination: news/?query-15-page=2 was saved as',
+        '# news/index.html@query-15-page=2.html.',
+        'RewriteCond %{QUERY_STRING} ^(query-[0-9]+-page=[0-9]+)$',
+        'RewriteCond %{REQUEST_FILENAME}/index.html@%1.html -f',
+        'RewriteRule ^(.*/)?$ $1index.html@%1.html [L]',
+    ]
+
+
+def apache_flash(path):
+    return [
+        '',
+        '# Flash video became .mp4.',
+        'RewriteCond %{REQUEST_FILENAME} !-f',
+        rf'RewriteRule ^(.+)\.(flv|f4v)$ {path}$1.mp4 [R=301,L]',
+    ]
+
+
+def apache_moved_redirects(redirects):
+    lines = ['', '# Old addresses, kept working.']
+    lines += [
+        f'RedirectMatch {code} ^{apache_regex(frm)}$ {apache_target(to)}'
+        for frm, to, code in redirects
+    ]
+    return lines
+
+
+def apache_login(protected, htpasswd):
+    lines = [
+        '',
+        '# Protected pages: basic auth. Make the login with',
+        f'# htpasswd -c {htpasswd} <user>',
+    ]
+    for p in protected:
+        lines += [
+            f'<If "%{{REQUEST_URI}} =~ m#^{apache_regex(p)}#">',
+            '    AuthType Basic',
+            '    AuthName "Archive"',
+            '    AuthBasicProvider file',
+            f'    AuthUserFile {htpasswd}',
+            '    Require valid-user',
+            '</If>',
+        ]
+    return lines
+
+
+def apache_rules(r, htpasswd):
+    """The whole .htaccess for routes r, or UsageError when a required rule is
+    lost. Only what this file can express is written; optional rules that
+    cannot be expressed are reported on stderr and left out."""
+    path, protected, redirects, query_redirects = apache_check(r)
+    lines = apache_base(path)
     if query_redirects:
-        lines += ['', '# Old addresses with a query, kept working.']
-        for relative, query, to, code in query_redirects:
-            lines += [
-                f'RewriteCond %{{QUERY_STRING}} ^{re.escape(query)}$',
-                f'RewriteRule ^{re.escape(relative)}$ {to} [R={code},QSD,L]',
-            ]
+        lines += apache_query_redirects(query_redirects)
     if r.get('plain_permalinks'):
-        lines += [
-            '',
-            f'# Plain permalinks: {path}?page_id=5 was saved as index.html@page_id=5.html.',
-            '# A query that matches no saved page falls through to index.html.',
-            'RewriteCond %{QUERY_STRING} ^([A-Za-z0-9_.%=&+-]+)$',
-            'RewriteCond %{REQUEST_FILENAME}/index.html@%1.html -f',
-            'RewriteRule ^$ index.html@%1.html [L]',
-        ]
+        lines += apache_plain_permalinks(path)
     if r.get('query_loop_pagination'):
-        lines += [
-            '',
-            '# Query Loop pagination: news/?query-15-page=2 was saved as',
-            '# news/index.html@query-15-page=2.html.',
-            'RewriteCond %{QUERY_STRING} ^(query-[0-9]+-page=[0-9]+)$',
-            'RewriteCond %{REQUEST_FILENAME}/index.html@%1.html -f',
-            'RewriteRule ^(.*/)?$ $1index.html@%1.html [L]',
-        ]
+        lines += apache_loop_pagination()
     if r.get('flash_to_mp4'):
-        lines += [
-            '',
-            '# Flash video became .mp4.',
-            'RewriteCond %{REQUEST_FILENAME} !-f',
-            rf'RewriteRule ^(.+)\.(flv|f4v)$ {path}$1.mp4 [R=301,L]',
-        ]
+        lines += apache_flash(path)
     if redirects:
-        lines += [
-            '',
-            '# Old addresses, kept working.',
-        ]
-        lines += [
-            f'RedirectMatch {code} ^{apache_regex(frm)}$ {apache_target(to)}'
-            for frm, to, code in redirects
-        ]
+        lines += apache_moved_redirects(redirects)
     if protected:
-        lines += [
-            '',
-            '# Protected pages: basic auth. Make the login with',
-            f'# htpasswd -c {htpasswd} <user>',
-        ]
-        for p in protected:
-            lines += [
-                f'<If "%{{REQUEST_URI}} =~ m#^{apache_regex(p)}#">',
-                '    AuthType Basic',
-                '    AuthName "Archive"',
-                '    AuthBasicProvider file',
-                f'    AuthUserFile {htpasswd}',
-                '    Require valid-user',
-                '</If>',
-            ]
+        lines += apache_login(protected, htpasswd)
     lines += ['', f'# END static-archive {path}', '']
     return '\n'.join(lines)
 
@@ -524,6 +565,76 @@ def locations(block):
     return found
 
 
+def location_auth(locs, k):
+    """Whether location k has the archive login, inheriting it when the
+    location has no auth_basic of its own."""
+    values = [
+        v.strip().strip('"\'')
+        for v in re.findall(r'\bauth_basic\s+([^;]+);', locs[k]['own'])
+    ]
+    if values:
+        return values[-1] != 'off'
+    return locs[k]['parent'] is not None and location_auth(locs, locs[k]['parent'])
+
+
+def location_guarded(locs, k):
+    return location_auth(locs, k) or bool(
+        re.search(r'(^|[;\s])(return\s|deny\s+all\s*;)', locs[k]['own'])
+    )
+
+
+def overlaps_path(path, protected):
+    return any(path.startswith(p) or p.startswith(path) for p in protected)
+
+
+def exposed_locations(locs, protected, whole):
+    """Why the block's locations could serve a protected path open."""
+    why = []
+    for k, l in enumerate(locs[1:], 1):
+        if l['mod'] in ('~', '~*'):
+            if re.search(r"""\bauth_basic\s+(off|"off"|'off')\s*;""", l['own']):
+                why.append(f'{l["line"]} (turns the login off)')
+            continue
+        if not overlaps_path(l['path'], protected):
+            continue
+        if not location_guarded(locs, k):
+            why.append(
+                f'{l["line"]} (no login of its own or to inherit, and no unconditional return or deny all)'
+            )
+        elif l['mod'] is None and not whole:
+            why.append(
+                f'{l["line"]} (needs ^~, or a regular-expression location can take its requests)'
+            )
+    if not whole:
+        for p in protected:
+            if not any(
+                l['parent'] == 0
+                and l['mod'] == '^~'
+                and p.startswith(l['path'])
+                and location_guarded(locs, k)
+                for k, l in enumerate(locs)
+            ):
+                why.append(f'no ^~ location with the login for {p}')
+    return why
+
+
+def exposed_text(block, locs, protected):
+    """Why the block's own rules could serve a protected path open."""
+    why = []
+    text = '\n'.join(code(l) for l in block.split('\n'))
+    if re.search(r'\bsatisfy\s+any\s*;', text):
+        why.append('satisfy any (an allow rule would skip the login)')
+    for l in locs[1:]:
+        if re.search(r'(^|[;\s])(root|alias)\s', l['own']):
+            why.append(f'{l["line"]} (serves from a folder of its own)')
+        for t in re.findall(r'\btry_files\s+([^;]+);', l['own']):
+            if any(p.rstrip('/') in arg for arg in t.split()[:-1] for p in protected):
+                why.append(f'{l["line"]} (its try_files serves a protected path)')
+    if re.search(r'\brewrite\s[^;]*\sbreak\s*;', text):
+        why.append('rewrite ... break (serves another path from the same location)')
+    return why
+
+
 def exposed(block, protected):
     """Why the block could serve a protected path (or a page under it) without
     the archive's login: [] when it can't. Not an nginx parser, so it accepts
@@ -554,62 +665,9 @@ def exposed(block, protected):
         why.append(
             f"{top['line']} (needs ^~, or the site's other locations can take its requests)"
         )
-
-    def auth(k):
-        # nginx reads off, "off" and 'off' alike
-        values = [
-            v.strip().strip('"\'')
-            for v in re.findall(r'\bauth_basic\s+([^;]+);', locs[k]['own'])
-        ]
-        if values:
-            return values[-1] != 'off'
-        return locs[k]['parent'] is not None and auth(locs[k]['parent'])
-
-    def guarded(k):
-        return auth(k) or re.search(
-            r'(^|[;\s])(return\s|deny\s+all\s*;)', locs[k]['own']
-        )
-
-    def overlaps(path):
-        return any(path.startswith(p) or p.startswith(path) for p in protected)
-
-    whole = auth(0)
-    for k, l in enumerate(locs[1:], 1):
-        if l['mod'] in ('~', '~*'):
-            if re.search(r"""\bauth_basic\s+(off|"off"|'off')\s*;""", l['own']):
-                why.append(f'{l["line"]} (turns the login off)')
-            continue
-        if not overlaps(l['path']):
-            continue
-        if not guarded(k):
-            why.append(
-                f'{l["line"]} (no login of its own or to inherit, and no unconditional return or deny all)'
-            )
-        elif l['mod'] is None and not whole:
-            why.append(
-                f'{l["line"]} (needs ^~, or a regular-expression location can take its requests)'
-            )
-    if not whole:
-        for p in protected:
-            if not any(
-                l['parent'] == 0
-                and l['mod'] == '^~'
-                and p.startswith(l['path'])
-                and guarded(k)
-                for k, l in enumerate(locs)
-            ):
-                why.append(f'no ^~ location with the login for {p}')
-    text = '\n'.join(code(l) for l in block.split('\n'))
-    if re.search(r'\bsatisfy\s+any\s*;', text):
-        why.append('satisfy any (an allow rule would skip the login)')
-    for k, l in enumerate(locs[1:], 1):
-        if re.search(r'(^|[;\s])(root|alias)\s', l['own']):
-            why.append(f'{l["line"]} (serves from a folder of its own)')
-        for t in re.findall(r'\btry_files\s+([^;]+);', l['own']):
-            if any(p.rstrip('/') in arg for arg in t.split()[:-1] for p in protected):
-                why.append(f'{l["line"]} (its try_files serves a protected path)')
-    if re.search(r'\brewrite\s[^;]*\sbreak\s*;', text):
-        why.append('rewrite ... break (serves another path from the same location)')
+    whole = location_auth(locs, 0)
+    why += exposed_locations(locs, protected, whole)
+    why += exposed_text(block, locs, protected)
     return why
 
 

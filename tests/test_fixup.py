@@ -111,6 +111,99 @@ class Fixup(ArchiveFixture):
         # The link stays as it was: the server's redirect answers it.
         self.assertIn('href="../post/trackback/"', page.read_text(encoding='utf-8'))
 
+    def test_each_repair_kind_and_the_order_between_them(self):
+        # One page, one reference per kind, plus the cases where two kinds
+        # could both match: the resolver order must pick the same one as the
+        # rules always did.
+        order = self.site / 'order'
+        order.mkdir()
+        (order / 'index.html@p=123.html').write_text(
+            'the query page wget saved', encoding='utf-8'
+        )  # the short link must win over this file
+        (order / 'photo.png.html').write_text(
+            'a real page, not a soft 404', encoding='utf-8'
+        )  # the soft-404 rule must not strip a file that exists
+        (order / 'old.html').write_text('old page', encoding='utf-8')
+        (self.site / 'sub').mkdir()
+        (self.site / 'sub/index.html').write_text('sub page', encoding='utf-8')
+        (self.site / 'sub/editor@example.org').write_text(
+            'a page, not an address', encoding='utf-8'
+        )  # an existing file must win over the e-mail rule
+        (self.site / 'post/trackback').mkdir()
+        (self.site / 'post/trackback/index.html').write_text(
+            'a page really named trackback', encoding='utf-8'
+        )  # a real page must win over the trackback redirect
+        (self.site / 'missing-post').mkdir()
+        (self.site / 'missing-post/index.html').write_text(
+            'the parent of a trackback address', encoding='utf-8'
+        )
+        (self.site / 'new/old-topic').mkdir(parents=True)
+        (self.site / 'new/old-topic/index.html').write_text(
+            'the page under its real address', encoding='utf-8'
+        )
+        (self.install / 'assets').mkdir(exist_ok=True)
+        shutil.copyfile(
+            self.site / 'assets/Photo.jpg', self.install / 'assets/photo.JPG'
+        )  # exact name in the install: the archive's letter case must win
+        page = order / 'index.html'
+        page.write_text(
+            '<!doctype html>\n'
+            '<a id="email" href="editor@example.org">e-mail</a>\n'
+            '<a id="email-page" href="../editor@example.org.html">mirrored e-mail</a>\n'
+            '<a id="email-file" href="../sub/editor@example.org">an address page</a>\n'
+            '<a id="short-link" href="?p=123">short link</a>\n'
+            '<a id="soft-404" href="../wp-content/uploads/2011/04/camera.jpeg.html">soft 404</a>\n'
+            '<a id="soft-404-present" href="photo.png.html">a real page</a>\n'
+            '<a id="case" href="../assets/photo.JPG">letter case</a>\n'
+            '<a id="install" href="../styles/copied.css">only in the install</a>\n'
+            '<a id="query-variant" href="old@color=dark.html">query variant</a>\n'
+            '<a id="php" href="../missing.php">PHP</a>\n'
+            '<a id="flash" href="../flash/clip.flv">Flash</a>\n'
+            '<a id="root-relative" href="wp-content/themes/t/images/guest.png">from the root</a>\n'
+            '<a id="moved" href="../old-topic/">moved page</a>\n'
+            '<a id="trackback-page" href="../post/trackback/">a real trackback page</a>\n'
+            '<a id="trackback" href="../missing-post/trackback/">a trackback redirect</a>\n'
+            '<a id="bare-domain" href="example.net/news?x=1&amp;y=2">bare domain</a>\n'
+            '<a id="absolute" href="https://example.org/2010/sub/">absolute</a>\n'
+            '<a id="external" href="https://example.net/">another site</a>\n',
+            encoding='utf-8',
+        )
+        out = self.fixup()
+        self.assertEqual('0', out['MISSING'])
+        text = page.read_text(encoding='utf-8')
+        expected = {
+            'email': 'mailto:editor@example.org',
+            'email-page': 'mailto:editor@example.org',
+            'email-file': '../sub/editor@example.org',
+            'short-link': '../post/index.html',
+            'soft-404': '../wp-content/uploads/2011/04/camera.jpeg',
+            'soft-404-present': 'photo.png.html',
+            'case': '../assets/Photo.jpg',
+            'install': '../styles/copied.css',
+            'query-variant': 'old.html',
+            'php': '../missing.php',
+            'flash': '../flash/clip.mp4',
+            'root-relative': '../wp-content/themes/t/images/guest.png',
+            'moved': '../new/old-topic/index.html',
+            'trackback-page': '../post/trackback/',
+            'trackback': '../missing-post/trackback/',
+            'bare-domain': 'http://example.net/news?x=1&amp;y=2',
+            'absolute': '../sub/index.html',
+            'external': 'https://example.net/',
+        }
+        for anchor, href in expected.items():
+            with self.subTest(anchor=anchor):
+                self.assertIn(f'id="{anchor}" href="{href}"', text)
+        # The overlaps kept their rule's original winner.
+        self.assertFalse((self.site / 'assets/photo.JPG').exists())
+        fixes = slurp(self.reports / 'fixes.txt')
+        self.assertIn('../assets/photo.JPG -> assets/Photo.jpg (letter case)', fixes)
+        self.assertTrue((order / 'index.html@p=123.html').is_file())
+        redirects = slurp(self.reports / 'redirects.tsv')
+        self.assertIn('/2010/missing-post/trackback/	/2010/missing-post/', redirects)
+        self.assertNotIn('/2010/post/trackback/', redirects)
+        self.assertIn('missing.php', slurp(self.reports / 'php-links.txt'))
+
     def test_a_generated_stylesheet_linked_with_its_query(self):
         # wget saved style.php?ver=1.2 as style.php@ver=1.2.css and converted the
         # links it rewrote; a page it did not convert still has the original.

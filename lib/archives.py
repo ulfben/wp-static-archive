@@ -192,6 +192,89 @@ def lines(p):
     )
 
 
+def compare_files(old_dir, new_dir):
+    """The files on both sides, and what was added, removed and changed."""
+    old, new = files(old_dir), files(new_dir)
+    added = sorted(new.keys() - old.keys())
+    removed = sorted(old.keys() - new.keys())
+    changed = sorted(f for f in old.keys() & new.keys() if not same(old[f], new[f]))
+    return old, new, added, removed, changed
+
+
+def compare_reports(old_dir, new_dir):
+    """Report line counts that differ, and the ones that grew."""
+    deltas, grew = [], []
+    for r in REPORTS:
+        a, b = (
+            lines(os.path.join(old_dir, '.archive', r)),
+            lines(os.path.join(new_dir, '.archive', r)),
+        )
+        if a != b:
+            deltas.append(
+                f'{r} {a if a is not None else "-"}->{b if b is not None else "-"}'
+            )
+            if (b or 0) > (a or 0):
+                grew.append(f'.archive/{r} grew from {a or 0} to {b} lines')
+    return deltas, grew
+
+
+def compare_one(s, base, snapshots, what, outdir):
+    """One site against its snapshot or candidate: (row, problems), with a row
+    of None and the problem when the other side is missing."""
+    other = in_dir(base, s) if base else s.base + '.candidate'
+    if not os.path.isdir(other):
+        print(f'{s.name}: no {what} in {other}, skipped', file=sys.stderr)
+        return None, [f'{s.name}: no {what}']
+    if snapshots:
+        olds, news, old_dir, new_dir = 'snapshot', 'live', other, s.archive
+    else:
+        olds, news, old_dir, new_dir = 'live', 'candidate', s.archive, other
+    old, new, added, removed, changed = compare_files(old_dir, new_dir)
+    deltas, grew = compare_reports(old_dir, new_dir)
+    problems = [f'{s.name}: {p}' for p in grew]
+    pages = lambda fs: [
+        f for f in fs if not f.startswith('.archive/') and f.endswith(('.html', '.htm'))
+    ]
+    rest = lambda fs: [
+        f
+        for f in fs
+        if not f.startswith('.archive/') and not f.endswith(('.html', '.htm'))
+    ]
+    lost = [f for f in removed if not f.startswith('.archive/')]
+    if lost:
+        problems.append(f'{s.name}: {len(lost)} files gone, e.g. {lost[0]}')
+    detail = os.path.join(outdir, s.name.replace('/', '_') + '.txt')
+    with open(detail, 'w', encoding='utf-8') as fh:
+        fh.write(f'# {s.name}: {news} {new_dir} vs {olds} {old_dir}\n')
+        for title, fs in (
+            ('ADDED', added),
+            ('REMOVED', removed),
+            ('CHANGED', changed),
+        ):
+            fh.write(f'\n## {title} ({len(fs)})\n' + ''.join(f'{f}\n' for f in fs))
+        fh.write('\n## REPORT LINE COUNTS\n' + ''.join(f'{d}\n' for d in deltas))
+        fh.write('\n## DIFFS (changed text files, first 60 lines each)\n')
+        for f in changed:
+            if os.path.splitext(f)[1].lower() not in TEXT or f in IGNORED:
+                continue
+            a = normalized(old[f]).decode('utf-8', 'replace').splitlines()
+            b = normalized(new[f]).decode('utf-8', 'replace').splitlines()
+            diff = list(
+                difflib.unified_diff(
+                    a, b, f'{olds}/{f}', f'{news}/{f}', lineterm='', n=1
+                )
+            )
+            fh.write('\n'.join(diff[:60]) + ('\n...\n' if len(diff) > 60 else '\n'))
+    return (
+        s.name,
+        len(pages(changed)),
+        len(pages(added)),
+        len(pages(removed)),
+        len(rest(changed)) + len(rest(added)) + len(rest(removed)),
+        deltas,
+    ), problems
+
+
 def compare(sites, snapshots=None, candidates=None, strict=False):
     """The live archives against a snapshot (old) in `snapshots`, or against
     their candidates (new): in `candidates`, or next to each live archive
@@ -202,78 +285,23 @@ def compare(sites, snapshots=None, candidates=None, strict=False):
     os.makedirs(outdir, exist_ok=True)
     what = 'snapshot' if snapshots else 'candidate'
     for s in sites:
-        other = in_dir(base, s) if base else s.base + '.candidate'
-        if not os.path.isdir(other):
-            print(f'{s.name}: no {what} in {other}, skipped', file=sys.stderr)
-            problems.append(f'{s.name}: no {what}')
-            continue
-        if snapshots:
-            olds, news, old_dir, new_dir = 'snapshot', 'live', other, s.archive
-        else:
-            olds, news, old_dir, new_dir = 'live', 'candidate', s.archive, other
-        old, new = files(old_dir), files(new_dir)
-        added = sorted(new.keys() - old.keys())
-        removed = sorted(old.keys() - new.keys())
-        changed = sorted(f for f in old.keys() & new.keys() if not same(old[f], new[f]))
-        pages = lambda fs: [
-            f
-            for f in fs
-            if not f.startswith('.archive/') and f.endswith(('.html', '.htm'))
-        ]
-        rest = lambda fs: [
-            f
-            for f in fs
-            if not f.startswith('.archive/') and not f.endswith(('.html', '.htm'))
-        ]
-        deltas = []
-        for r in REPORTS:
-            a, b = (
-                lines(os.path.join(old_dir, '.archive', r)),
-                lines(os.path.join(new_dir, '.archive', r)),
-            )
-            if a != b:
-                deltas.append(
-                    f'{r} {a if a is not None else "-"}->{b if b is not None else "-"}'
-                )
-                if (b or 0) > (a or 0):
-                    problems.append(
-                        f'{s.name}: .archive/{r} grew from {a or 0} to {b} lines'
-                    )
-        lost = [f for f in removed if not f.startswith('.archive/')]
-        if lost:
-            problems.append(f'{s.name}: {len(lost)} files gone, e.g. {lost[0]}')
-        rows.append(
-            (
-                s.name,
-                len(pages(changed)),
-                len(pages(added)),
-                len(pages(removed)),
-                len(rest(changed)) + len(rest(added)) + len(rest(removed)),
-                deltas,
-            )
+        row, found = compare_one(s, base, snapshots, what, outdir)
+        problems += found
+        if row is not None:
+            rows.append(row)
+    if not rows:
+        print('nothing compared', file=sys.stderr)
+        return 1
+    w = max(len(r[0]) for r in rows)
+    print(f'{"site":<{w}}  pages changed  added  removed  other files  report lines')
+    for n, ch, ad, rm, ot, deltas in rows:
+        print(
+            f'{n:<{w}}  {ch:>13}  {ad:>5}  {rm:>7}  {ot:>11}  {", ".join(deltas) or "-"}'
         )
-        detail = os.path.join(outdir, s.name.replace('/', '_') + '.txt')
-        with open(detail, 'w', encoding='utf-8') as fh:
-            fh.write(f'# {s.name}: {news} {new_dir} vs {olds} {old_dir}\n')
-            for title, fs in (
-                ('ADDED', added),
-                ('REMOVED', removed),
-                ('CHANGED', changed),
-            ):
-                fh.write(f'\n## {title} ({len(fs)})\n' + ''.join(f'{f}\n' for f in fs))
-            fh.write('\n## REPORT LINE COUNTS\n' + ''.join(f'{d}\n' for d in deltas))
-            fh.write('\n## DIFFS (changed text files, first 60 lines each)\n')
-            for f in changed:
-                if os.path.splitext(f)[1].lower() not in TEXT or f in IGNORED:
-                    continue
-                a = normalized(old[f]).decode('utf-8', 'replace').splitlines()
-                b = normalized(new[f]).decode('utf-8', 'replace').splitlines()
-                diff = list(
-                    difflib.unified_diff(
-                        a, b, f'{olds}/{f}', f'{news}/{f}', lineterm='', n=1
-                    )
-                )
-                fh.write('\n'.join(diff[:60]) + ('\n...\n' if len(diff) > 60 else '\n'))
+    print(f'\nDetails and diffs: {outdir}/<host>_<path>.txt')
+    if strict and problems:
+        print('\nstrict: failed\n  ' + '\n  '.join(problems), file=sys.stderr)
+        return 1
     if not rows:
         print('nothing compared', file=sys.stderr)
         return 1
@@ -396,6 +424,200 @@ def nginx_commands():
     return sudo, test, reload
 
 
+class _Restore:
+    """One restore attempt: the block and folder it will switch to, and the
+    undo steps that are still available. restore() makes one and runs the
+    steps in order; nothing here is carried between attempts."""
+
+    def __init__(self, base, site):
+        self.site = site
+        self.n, self.live, self.path, self.name = (
+            site.name,
+            site.archive,
+            site.path,
+            site.base,
+        )
+        self.snap = in_dir(base, site)
+        self.snippet = os.path.join(
+            NGINX_DIR, 'snippets', f'static-archive-{site.host}.conf'
+        )
+        self.saved = os.path.join(base, os.path.basename(self.snippet))
+        self.builds = f'{self.name}.builds'
+        self.gen_root = ''
+        self.staged = ''
+        self.old_block = None
+        self.current = ''
+        self.block = ''
+        self.sudo = self.nginx_test = self.nginx_reload = []
+
+    def prepare(self):
+        """Check what the restore needs and build the block; write nothing."""
+        import routes
+
+        if not os.path.isdir(self.snap):
+            raise common.UsageError(f'no snapshot in {self.snap}')
+        self.old_block = (
+            saved_block(common.read_text(self.saved, errors='strict'), self.path)
+            if os.path.isfile(self.saved)
+            else None
+        )
+        if self.old_block is None:
+            print(
+                f'{self.n}: no saved nginx block in {self.saved}; the current one is kept',
+                file=sys.stderr,
+            )
+        stamp = time.strftime('%Y%m%d-%H%M%S')
+        self.gen_root = os.path.join(self.builds, stamp)
+        self.staged = os.path.join(self.gen_root, *self.site.sub.split('/'))
+        self.sudo, self.nginx_test, self.nginx_reload = nginx_commands()
+
+        # 1. The block that will serve the snapshot, before anything is written.
+        self.current = (
+            common.read_text(self.snippet, errors='strict')
+            if os.path.isfile(self.snippet)
+            else ''
+        )
+        now = saved_block(self.current, self.path)
+        if now is None:
+            raise report.Unusable(
+                f'{self.n}: {self.snippet} has no block for {self.path} now; nothing changed'
+            )
+        try:
+            r = routes.load(self.snap)
+        except report.Unusable as e:
+            raise report.Unusable(
+                f"{self.n}: cannot restore without the snapshot's routes ({e}); nothing changed"
+            ) from e
+        htpasswd = os.path.join(NGINX_DIR, f'htpasswd-{self.site.host}')
+        if (
+            r['protected']
+            and subprocess.run(self.sudo + ['test', '-s', htpasswd]).returncode != 0
+        ):
+            raise report.Unusable(
+                f'{self.n}: the snapshot protects {len(r["protected"])} pages and needs {htpasswd}, '
+                'which does not exist; nothing changed'
+            )
+        try:
+            self.block = routes.merged_block(
+                r,
+                self.old_block if self.old_block is not None else now,
+                htpasswd,
+                self.gen_root,
+            )
+        except routes.KeptBlock as e:
+            raise report.Unusable(
+                f'{self.n}: the nginx block for {self.path} cannot serve the snapshot ({e}); nothing changed'
+            ) from e
+        if os.path.exists(self.gen_root):
+            print(
+                f'{self.n}: {self.gen_root} exists already; restore again in a second',
+                file=sys.stderr,
+            )
+            return False
+        return True
+
+    def write(self, text):
+        subprocess.run(
+            self.sudo + ['tee', self.snippet],
+            input=text.encode(),
+            stdout=subprocess.DEVNULL,
+            check=True,
+        )
+
+    def drop_empty(self, folder):
+        while folder.startswith(self.builds + os.sep):
+            try:
+                os.rmdir(folder)
+            except OSError:
+                break
+            folder = os.path.dirname(folder)
+        with contextlib.suppress(OSError):
+            os.rmdir(self.builds)
+
+    def give_up(self, msg):
+        shutil.rmtree(self.gen_root, ignore_errors=True)
+        self.drop_empty(self.gen_root)
+        print(f'{self.n}: {msg}; nothing changed', file=sys.stderr)
+        return 1
+
+    def stage(self):
+        """2. Stage the snapshot in its own folder; nothing serves it yet."""
+        try:
+            os.makedirs(os.path.dirname(self.staged), exist_ok=True)
+            subprocess.run(['cp', '-al', self.snap, self.staged], check=True)
+        except (subprocess.CalledProcessError, OSError) as e:
+            return self.give_up(f'could not stage the snapshot ({e})')
+        return None
+
+    def switch(self):
+        """3. The block, written and tested, not yet reloaded: nginx still
+        serves what it did."""
+        new = re.sub(
+            BLOCK.format(path=re.escape(self.path)),
+            lambda m: self.block,
+            self.current,
+            count=1,
+            flags=re.S,
+        )
+        self.write(new)
+        if subprocess.run(self.nginx_test).returncode != 0:
+            self.write(self.current)
+            return self.give_up(
+                f'the block for the snapshot fails nginx -t, so the current one was put back; compare '
+                f'{self.saved} with {self.snippet} by hand'
+            )
+        return None
+
+    def reload(self):
+        """4. The reload is the switch. The folder that was served stays where
+        it is: old workers may still read it. If the reload failed, nginx may
+        still have taken it in part, so the staged folder stays too."""
+        if subprocess.run(self.nginx_reload).returncode != 0:
+            self.write(self.current)
+            print(
+                f'{self.n}: nginx did not reload, so the current block was put back (reload nginx by hand); '
+                f'the snapshot stays in {self.staged}',
+                file=sys.stderr,
+            )
+            return False
+        return True
+
+    def record(self):
+        """Record the restored folder, or say how to record it by hand."""
+        import sites as sitelist
+
+        try:
+            sitelist.record(self.site.url, self.site.install, self.staged, 'live')
+        except OSError as e:
+            print(
+                f'{self.n}: nginx serves the snapshot from {self.staged} now, but the list of sites could not be '
+                f'updated ({e}). Record it by hand: python3 {LIB}/sites.py record {self.site.url} '
+                f'{self.site.install} {self.staged} live',
+                file=sys.stderr,
+            )
+            return False
+        return True
+
+    def finish(self):
+        print(
+            f'{self.n}: snapshot put back in {self.staged}'
+            + (
+                f'; the folder served before stays in {self.live}'
+                if self.live and os.path.isdir(self.live)
+                else ''
+            )
+        )
+        print(
+            f'{self.n}: nginx block '
+            + (
+                f'put back as it was in {self.saved}, '
+                if self.old_block is not None
+                else 'kept, '
+            )
+            + 'serving the restored folder; nginx reloaded'
+        )
+
+
 def restore(base, site):
     """Put a site's snapshot back, and its nginx block as it was, as one
     change: both, or neither. Like a deploy, it never replaces the folder nginx
@@ -411,149 +633,13 @@ def restore(base, site):
     served stays where it is (nginx's old workers may still read it; a later
     deploy removes it once nginx is done with it), and the list of sites
     records the restored one."""
-    import routes, sites as sitelist
-
-    n, live, path, name = site.name, site.archive, site.path, site.base
-    snap = in_dir(base, site)
-    if not os.path.isdir(snap):
-        raise common.UsageError(f'no snapshot in {snap}')
-    snippet = os.path.join(NGINX_DIR, 'snippets', f'static-archive-{site.host}.conf')
-    saved = os.path.join(base, os.path.basename(snippet))
-
-    old_block = (
-        saved_block(common.read_text(saved, errors='strict'), path)
-        if os.path.isfile(saved)
-        else None
-    )
-    if old_block is None:
-        print(
-            f'{n}: no saved nginx block in {saved}; the current one is kept',
-            file=sys.stderr,
-        )
-    stamp = time.strftime('%Y%m%d-%H%M%S')
-    builds = f'{name}.builds'
-    gen_root = os.path.join(builds, stamp)
-    staged = os.path.join(gen_root, *site.sub.split('/'))
-    sudo, nginx_test, nginx_reload = nginx_commands()
-
-    def write(text):
-        subprocess.run(
-            sudo + ['tee', snippet],
-            input=text.encode(),
-            stdout=subprocess.DEVNULL,
-            check=True,
-        )
-
-    def drop_empty(folder):
-        while folder.startswith(builds + os.sep):
-            try:
-                os.rmdir(folder)
-            except OSError:
-                break
-            folder = os.path.dirname(folder)
-        with contextlib.suppress(OSError):
-            os.rmdir(builds)
-
-    def give_up(msg):
-        shutil.rmtree(gen_root, ignore_errors=True)
-        drop_empty(gen_root)
-        print(f'{n}: {msg}; nothing changed', file=sys.stderr)
+    r = _Restore(base, site)
+    if not r.prepare():
         return 1
-
-    # 1. The block that will serve the snapshot, before anything is written.
-    current = (
-        common.read_text(snippet, errors='strict') if os.path.isfile(snippet) else ''
-    )
-    now = saved_block(current, path)
-    if now is None:
-        raise report.Unusable(
-            f'{n}: {snippet} has no block for {path} now; nothing changed'
-        )
-    try:
-        r = routes.load(snap)
-    except report.Unusable as e:
-        raise report.Unusable(
-            f"{n}: cannot restore without the snapshot's routes ({e}); nothing changed"
-        ) from e
-    htpasswd = os.path.join(NGINX_DIR, f'htpasswd-{site.host}')
-    if (
-        r['protected']
-        and subprocess.run(sudo + ['test', '-s', htpasswd]).returncode != 0
-    ):
-        raise report.Unusable(
-            f'{n}: the snapshot protects {len(r["protected"])} pages and needs {htpasswd}, '
-            'which does not exist; nothing changed'
-        )
-    try:
-        block = routes.merged_block(
-            r, old_block if old_block is not None else now, htpasswd, gen_root
-        )
-    except routes.KeptBlock as e:
-        raise report.Unusable(
-            f'{n}: the nginx block for {path} cannot serve the snapshot ({e}); nothing changed'
-        ) from e
-    if os.path.exists(gen_root):
-        print(
-            f'{n}: {gen_root} exists already; restore again in a second',
-            file=sys.stderr,
-        )
+    for step in (r.stage, r.switch):
+        code = step()
+        if code is not None:
+            return code
+    if not r.reload() or not r.record():
         return 1
-
-    # 2. Stage the snapshot in its own folder; nothing serves it yet.
-    try:
-        os.makedirs(os.path.dirname(staged), exist_ok=True)
-        subprocess.run(['cp', '-al', snap, staged], check=True)
-    except (subprocess.CalledProcessError, OSError) as e:
-        return give_up(f'could not stage the snapshot ({e})')
-
-    # 3. The block, written and tested, not yet reloaded: nginx still serves
-    #    what it did.
-    new = re.sub(
-        BLOCK.format(path=re.escape(path)),
-        lambda m: block,
-        current,
-        count=1,
-        flags=re.S,
-    )
-    write(new)
-    if subprocess.run(nginx_test).returncode != 0:
-        write(current)
-        return give_up(
-            f'the block for the snapshot fails nginx -t, so the current one was put back; compare '
-            f'{saved} with {snippet} by hand'
-        )
-
-    # 4. The reload is the switch. The folder that was served stays where it
-    #    is: old workers may still read it. If the reload failed, nginx may
-    #    still have taken it in part, so the staged folder stays too.
-    if subprocess.run(nginx_reload).returncode != 0:
-        write(current)
-        print(
-            f'{n}: nginx did not reload, so the current block was put back (reload nginx by hand); '
-            f'the snapshot stays in {staged}',
-            file=sys.stderr,
-        )
-        return 1
-    try:
-        sitelist.record(site.url, site.install, staged, 'live')
-    except OSError as e:
-        print(
-            f'{n}: nginx serves the snapshot from {staged} now, but the list of sites could not be '
-            f'updated ({e}). Record it by hand: python3 {LIB}/sites.py record {site.url} '
-            f'{site.install} {staged} live',
-            file=sys.stderr,
-        )
-        return 1
-    print(
-        f'{n}: snapshot put back in {staged}'
-        + (
-            f'; the folder served before stays in {live}'
-            if live and os.path.isdir(live)
-            else ''
-        )
-    )
-    print(
-        f'{n}: nginx block '
-        + (f'put back as it was in {saved}, ' if old_block is not None else 'kept, ')
-        + 'serving the restored folder; nginx reloaded'
-    )
+    r.finish()

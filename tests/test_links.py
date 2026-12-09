@@ -475,3 +475,98 @@ class Importable(unittest.TestCase):
         self.assertEqual(second, third)
         self.assertEqual(changed, tree())
         self.assertEqual(report, run.report())
+
+
+class SnapshotNote(unittest.TestCase):
+    """snapshot_note() says why a link has no snapshot, or which one it has."""
+
+    URL = 'https://gone.example/x/'
+    TS = '20100505'
+
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('links_snapshot_note', LINKS)
+        self.links = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.links)
+        missed = object()
+        self.missed = missed
+        self.old = {
+            n: getattr(self.links, n, missed) for n in ('SNAPS', 'PENDING', 'need')
+        }
+        self.addCleanup(self.restore)
+
+    def restore(self):
+        for name, value in self.old.items():
+            if value is self.missed:
+                delattr(self.links, name)
+            else:
+                setattr(self.links, name, value)
+
+    def note(self, snapshots=None, pending=(), needed=(), did=''):
+        self.links.SNAPS = dict(snapshots or {})
+        self.links.PENDING = set(pending)
+        self.links.need = set(needed)
+        return self.links.snapshot_note(self.URL, self.TS, did)
+
+    def test_every_state(self):
+        key = self.links.snap_key(self.URL, self.TS)
+        cases = [
+            (
+                'a usable snapshot',
+                {key: {'ts': '20100404000000'}},
+                [],
+                [],
+                '',
+                'snapshot 20100404',
+            ),
+            (
+                'only a later snapshot',
+                {key: {'ts': '20180505000000'}},
+                [],
+                [],
+                '',
+                'only a later snapshot (20180505)',
+            ),
+            (
+                'the lookup found nothing',
+                {key: {'t': 0.0}},
+                [],
+                [],
+                '',
+                'no snapshot',
+            ),
+            (
+                'the link was left as it was',
+                {key: {'t': 0.0}},
+                [],
+                [],
+                'left as it was (image link)',
+                'no usable snapshot',
+            ),
+            (
+                'the lookup is pending',
+                {},
+                [key],
+                [],
+                '',
+                'snapshot lookup pending (time budget; next build continues)',
+            ),
+            (
+                'the lookup failed',
+                {},
+                [],
+                [(self.URL, self.TS)],
+                '',
+                'snapshot lookup failed (tried again next build)',
+            ),
+            (
+                'keep needed no lookup',
+                {},
+                [],
+                [],
+                '',
+                'no snapshot looked up (keep)',
+            ),
+        ]
+        for label, snapshots, pending, needed, did, want in cases:
+            with self.subTest(label):
+                self.assertEqual(want, self.note(snapshots, pending, needed, did))

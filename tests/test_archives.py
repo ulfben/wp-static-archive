@@ -1,7 +1,7 @@
 """lib/archives.py: compare --strict, candidates and restore, on made-up archives
 and a made-up nginx dir (for restore's block)."""
 
-import contextlib, io, json, os, re, shutil, sys, tempfile, time, unittest
+import contextlib, io, json, os, re, shutil, subprocess, sys, tempfile, time, unittest
 from unittest.mock import Mock, patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -10,6 +10,7 @@ import archives as regress  # noqa: E402
 import common  # noqa: E402
 import report  # noqa: E402
 import routes  # noqa: E402
+import sites as sitelist  # noqa: E402
 from sites import Site  # noqa: E402
 
 
@@ -462,6 +463,77 @@ class Regress(unittest.TestCase):
             with open(self.snippet, encoding='utf-8') as fh:
                 self.assertEqual(fh.read(), before)
             self.assertEqual(sorted(os.listdir(self.static)), ['2015', '2016'])
+
+    def test_restore_waits_a_second_when_that_generation_exists(self):
+        self.snapshot()
+        write(
+            os.path.join(self.static, '2015.builds', '20260101-120000', 'keep.txt'),
+            'x',
+        )
+        with open(self.snippet, encoding='utf-8') as fh:
+            before = fh.read()
+        err = io.StringIO()
+        env = {'SUDO': '', 'NGINX_TEST': 'true', 'NGINX_RELOAD': 'true'}
+        with (
+            patch.dict(os.environ, env),
+            patch.object(regress.time, 'strftime', return_value='20260101-120000'),
+            contextlib.redirect_stderr(err),
+        ):
+            self.assertEqual(1, regress.restore(self.base, self.sites['2015']))
+        self.assertIn('exists already; restore again in a second', err.getvalue())
+        with open(self.snippet, encoding='utf-8') as fh:
+            self.assertEqual(fh.read(), before)
+        self.assertEqual(
+            sorted(os.listdir(self.static)), ['2015', '2015.builds', '2016']
+        )
+        self.assertTrue(
+            os.path.isfile(
+                os.path.join(self.static, '2015.builds', '20260101-120000', 'keep.txt')
+            )
+        )
+
+    def test_restore_that_cannot_stage_changes_nothing(self):
+        self.snapshot()
+        with open(self.snippet, encoding='utf-8') as fh:
+            before = fh.read()
+        err = io.StringIO()
+        env = {'SUDO': '', 'NGINX_TEST': 'true', 'NGINX_RELOAD': 'true'}
+
+        def cannot_run(cmd, **kw):
+            raise subprocess.CalledProcessError(1, cmd)
+
+        with (
+            patch.dict(os.environ, env),
+            patch.object(regress.subprocess, 'run', side_effect=cannot_run),
+            contextlib.redirect_stderr(err),
+        ):
+            self.assertEqual(1, regress.restore(self.base, self.sites['2015']))
+        self.assertIn('could not stage the snapshot', err.getvalue())
+        with open(self.snippet, encoding='utf-8') as fh:
+            self.assertEqual(fh.read(), before)
+        self.assertEqual(sorted(os.listdir(self.static)), ['2015', '2016'])
+
+    @unittest.skipUnless(
+        shutil.which('cp') and shutil.which('tee') and shutil.which('false'),
+        'no POSIX tools',
+    )
+    def test_restore_that_cannot_record_says_what_to_do(self):
+        self.snapshot()
+        err = io.StringIO()
+        env = {'SUDO': '', 'NGINX_TEST': 'true', 'NGINX_RELOAD': 'true'}
+        with (
+            patch.dict(os.environ, env),
+            patch.object(sitelist, 'record', side_effect=OSError('disk full')),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(err),
+        ):
+            self.assertEqual(1, regress.restore(self.base, self.sites['2015']))
+        with open(self.snippet, encoding='utf-8') as fh:
+            root, page = self.served(fh.read())
+        self.assertEqual('<p>2015</p>', page)
+        self.assertIn('Record it by hand', err.getvalue())
+        self.assertIn('sites.py record', err.getvalue())
+        self.assertIn(os.path.join(root, '2015'), err.getvalue())
 
     def test_restore_without_a_snapshot_changes_nothing(self):
         with self.assertRaises(common.UsageError):
