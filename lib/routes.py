@@ -49,7 +49,7 @@ reported on stderr, and losing a required one exits non-zero.
 that made it. ROOT is the block's `root`: the folder DIR is in, with the
 URL path below it. With --kept, BLOCKFILE is the block nginx has now (hand
 edits and all): it is printed as it is, serving ROOT, with the rules it
-lacks added before its closing brace; exit 3 if it would serve a protected
+lacks added before its closing brace; exit 2 if it would serve a protected
 page without the login, or has no root of its own to change.
 
 The file is written to .archive/routes.json in the archive. No timestamps:
