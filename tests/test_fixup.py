@@ -251,10 +251,10 @@ class Fixup(ArchiveFixture):
         )
         self.assertEqual('0', self.fixup()['ROTATED'])  # a rebuild finds nothing more
 
-    def test_archive_text_writes_use_put_and_leave_hard_links_intact(self):
+    def test_archive_writes_use_common_and_leave_hard_links_intact(self):
         # The files the run changes. How many times each is written is the
-        # code's business; what matters is that every write goes through put()
-        # and no original is touched.
+        # code's business; what matters is that every write goes through the
+        # common writers and no original is touched.
         changes = {
             'rules.html',
             'flash/index.html',
@@ -293,9 +293,11 @@ class Fixup(ArchiveFixture):
                 caller = inspect.currentframe().f_back
                 # Copying a missing file from the install creates a new file.
                 if caller.f_globals['__name__'] != 'shutil' or path.exists():
-                    self.assertEqual('put', caller.f_code.co_name, name)
+                    self.assertIn(
+                        caller.f_code.co_name, ('write_bytes', 'write_text'), name
+                    )
                     self.assertEqual(
-                        str(Path(ROOT) / 'lib/fixup.py'), caller.f_code.co_filename
+                        str(Path(ROOT) / 'lib/common.py'), caller.f_code.co_filename
                     )
                     if path.exists():
                         self.assertEqual(1, path.stat().st_nlink, name)

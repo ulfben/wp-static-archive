@@ -28,6 +28,8 @@ The last lines on stdout are KEY=VALUE counts for the calling script.
 
 import argparse, fnmatch, html, json, os, posixpath, re, shutil, subprocess, sys, urllib.parse
 
+import common
+
 # lib/ itself, which `python3 -I` leaves off the path: ownsite.py is next to this.
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 from ownsite import open_url  # noqa: E402
@@ -81,7 +83,7 @@ def rel_to_site(p):
 # ------------------------------------------------------------------ 1. site fixes
 def parse_fixes(path):
     rules, cur = [], {}
-    for n, line in enumerate(open(path, encoding='utf-8'), 1):
+    for n, line in enumerate(common.read_text(path, errors='strict').splitlines(), 1):
         line = line.rstrip('\n')
         if line.startswith('#'):
             continue
@@ -119,26 +121,8 @@ def parse_fixes(path):
     return rules
 
 
-def put(f, text, errors='surrogateescape'):
-    """Write a file in the archive. Many files are hard links into the install
-    (step 3c): never write through one, or WordPress's own copy changes too."""
-    if os.path.exists(f) and os.stat(f).st_nlink > 1:
-        os.unlink(f)
-    if isinstance(text, bytes):
-        with open(f, 'wb') as fh:
-            fh.write(text)
-        return
-    with open(f, 'w', encoding='utf-8', errors=errors) as fh:
-        fh.write(text)
-
-
 def all_files(exts):
-    for d, _, files in os.walk(SITE):
-        if '/.archive' in d.replace(os.sep, '/'):
-            continue
-        for f in files:
-            if f.lower().endswith(exts):
-                yield os.path.join(d, f)
+    return common.walk_files(SITE, exts, casefold=True)
 
 
 # ------------------------------------------------------------------ 0. lost shortcodes
@@ -210,7 +194,7 @@ if a.stage == 'restore' and a.wp and os.path.isfile(helper):
             done.append(item.get('what', 'lost shortcodes'))
         if not done:
             continue
-        put(page, raw)
+        common.write_text(page, raw)
         written.add(os.path.abspath(page))
         restored.append(url)
         fixes_log.append(f'{rel_to_site(page)}: restored {", ".join(done)}')
@@ -237,10 +221,7 @@ if a.stage == 'restore' and a.wp and os.path.isfile(helper):
                 or 'nggpage' in f
             ):
                 continue
-            if (
-                'ngg-navigation'
-                not in open(path, encoding='utf-8', errors='replace').read()
-            ):
+            if 'ngg-navigation' not in common.read_text(path, errors='replace'):
                 continue
             folder = os.path.dirname(rel)
             query = (
@@ -270,7 +251,7 @@ if a.stage == 'restore' and a.wp and os.path.isfile(helper):
                     f'{url}: still has a paged gallery the helper did not render'
                 )
                 continue
-            put(path, raw)
+            common.write_text(path, raw)
             restored.append(url)
             fixes_log.append(f'{rel}: restored {", ".join(done)}')
 
@@ -310,15 +291,17 @@ if a.stage == 'restore':
     for f in restore_failed:
         print('warning: shortcode restore: ' + f, file=sys.stderr)
     os.makedirs(a.reports, exist_ok=True)
-    with open(os.path.join(a.reports, 'restored.txt'), 'w', encoding='utf-8') as fh:
-        fh.write(''.join(u + chr(10) for u in restored))
+    common.write_text(
+        os.path.join(a.reports, 'restored.txt'),
+        ''.join(u + chr(10) for u in restored),
+    )
     sys.exit(0)
 for r in rules:
     r['total'] = 0
 modernize_skips = {}
 _skips = os.path.join(a.reports, 'modernize-skips.tsv')
 if os.path.isfile(_skips):
-    for line in open(_skips, encoding='utf-8'):
+    for line in common.read_text(_skips, errors='strict').splitlines():
         n, total = line.split()
         modernize_skips[int(n)] = int(total)
 text_rules = [r for r in rules if 'find' in r]
@@ -336,7 +319,7 @@ def apply_text_rules(f):
         ):
             continue
         if text is None:
-            text = new = open(f, encoding='utf-8', errors='surrogateescape').read()
+            text = new = common.read_text(f)
         if r.get('regex', '').lower() in ('yes', 'true', '1'):
             new, n = re.subn(r['find'], r['replace'], new)
         else:
@@ -344,7 +327,7 @@ def apply_text_rules(f):
             new = new.replace(r['find'], r['replace'])
         r['total'] += n
     if text is not None and new != text:
-        put(f, new)
+        common.write_text(f, new)
 
 
 for r in rules:
@@ -394,7 +377,7 @@ def copy_in(src, dest):
 # ------------------------------------------------------------------ 2+3. links
 idmap = {}
 if a.idmap and os.path.isfile(a.idmap):
-    for line in open(a.idmap, encoding='utf-8'):
+    for line in common.read_text(a.idmap, errors='strict').splitlines():
         parts = line.rstrip('\n').split('\t')
         if len(parts) == 2 and parts[0].isdigit():
             idmap[parts[0]] = parts[1]
@@ -412,7 +395,7 @@ WORK = (
 )  # wget wrote paths relative to this
 wget_log = os.path.join(a.reports, 'wget.log')
 if os.path.isfile(wget_log):
-    for line in open(wget_log, encoding='utf-8', errors='replace'):
+    for line in common.read_text(wget_log, errors='replace').splitlines():
         lm = re.search(r' URL:(\S+) \[[^\]]*\] -> "(.*)" \[\d+\]$', line)
         if not lm:
             continue
@@ -784,10 +767,12 @@ def page_dirs():
     global _page_dirs
     if _page_dirs is None:
         _page_dirs = {}
-        for d, dirs, files in os.walk(SITE):
-            dirs[:] = [x for x in dirs if not x.startswith(('wp-', '.'))]
-            if d != SITE and 'index.html' in files:
-                _page_dirs.setdefault(os.path.basename(d).lower(), []).append(d)
+        for path in common.walk_files(SITE, 'index.html'):
+            d = os.path.dirname(path)
+            parts = os.path.relpath(d, SITE).split(os.sep)
+            if d == SITE or any(p.startswith(('wp-', '.')) for p in parts):
+                continue
+            _page_dirs.setdefault(os.path.basename(d).lower(), []).append(d)
     return _page_dirs
 
 
@@ -813,7 +798,7 @@ moved_from = {v: k for k, v in moved.items()}
 def process(f):
     outdir, src = os.path.dirname(f), rel_to_site(f)
     refdir = os.path.dirname(moved_from.get(f, f))  # where wget wrote its links for
-    text = open(f, encoding='utf-8', errors='surrogateescape').read()
+    text = common.read_text(f)
 
     def sub_css(mo):
         if CSSVAR_BEFORE.search(mo.string, max(0, mo.start() - 200), mo.start()):
@@ -861,7 +846,7 @@ def process(f):
     else:
         new_text = css(text)
     if new_text != text:
-        put(f, new_text)
+        common.write_text(f, new_text)
 
 
 # ------------------------------------------------------------------ 1b. Flash
@@ -998,14 +983,14 @@ FLASH_NAG = [  # "Get the latest Flash Player" placeholders around a replaced pl
     ),
 ]
 for f in list(all_files(('.html',))):
-    text = open(f, encoding='utf-8', errors='surrogateescape').read()
+    text = common.read_text(f)
     new = A_TAG.sub(flash_link, text)
     new = SWF_SCRIPT.sub(swfobject_player, new)
     new = YT_OBJECT.sub(youtube_object, new)
     if new != text:
         for nag in FLASH_NAG:
             new = nag.sub('', new)
-        put(f, new)
+        common.write_text(f, new)
         fixes_log.append(
             f'{rel_to_site(f)}: Flash video players replaced with native HTML'
         )
@@ -1014,10 +999,10 @@ for f in list(all_files(('.html',))):
 # but crawlers follow it, often to images that never existed.
 LOWSRC = re.compile(r'\s+lowsrc\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)', re.I)
 for f in list(all_files(('.html',))):
-    text = open(f, encoding='utf-8', errors='surrogateescape').read()
+    text = common.read_text(f)
     new = LOWSRC.sub('', text)
     if new != text:
-        put(f, new)
+        common.write_text(f, new)
         fixes_log.append(f'{rel_to_site(f)}: dropped obsolete lowsrc= attributes')
 
 # A relative url() inside a CSS variable (--background:url(wp-content/...), from
@@ -1035,11 +1020,11 @@ def cssvar_url(m, folder):
 
 
 for f in list(all_files(('.html', '.css'))):
-    text = open(f, encoding='utf-8', errors='surrogateescape').read()
+    text = common.read_text(f)
     folder = posixpath.dirname(rel_to_site(f))
     new = CSSVAR_URL.sub(lambda m: cssvar_url(m, folder), text)
     if new != text:
-        put(f, new)
+        common.write_text(f, new)
         fixes_log.append(
             f'{rel_to_site(f)}: CSS-variable image addresses made root-relative'
         )
@@ -1072,22 +1057,20 @@ VIDEO_JS = """// Static archive: plays video links in a pop-up, as the old Flash
 })();
 """
 video_pages = [
-    f
-    for f in all_files(('.html',))
-    if 'archive-video' in open(f, encoding='utf-8', errors='surrogateescape').read()
+    f for f in all_files(('.html',)) if 'archive-video' in common.read_text(f)
 ]
 if video_pages:
     js_path = os.path.join(SITE, 'archive-video.js')
-    put(js_path, VIDEO_JS)
+    common.write_text(js_path, VIDEO_JS)
     for f in video_pages:
-        text = open(f, encoding='utf-8', errors='surrogateescape').read()
+        text = common.read_text(f)
         if 'archive-video.js' in text or '</head>' not in text:
             continue
         ref = os.path.relpath(js_path, os.path.dirname(f)).replace(os.sep, '/')
         text = text.replace(
             '</head>', f'<script src="{ref}" defer></script>\n</head>', 1
         )
-        put(f, text)
+        common.write_text(f, text)
 
 
 for f in list(all_files(('.html',))):
@@ -1152,7 +1135,7 @@ for f in sorted(all_files(('.jpg', '.jpeg'))):
     if not found or found[1] in (0, 1):
         continue
     at, value, order = found
-    put(f, d[:at] + (1).to_bytes(2, order) + d[at + 2 :])
+    common.write_bytes(f, d[:at] + (1).to_bytes(2, order) + d[at + 2 :])
     rotation_log.append(
         f'{rel_to_site(f)}: rotation flag {value} cleared (uploaded {m.group(1)}, '
         f'when browsers did not obey it)'
@@ -1162,8 +1145,7 @@ os.makedirs(a.reports, exist_ok=True)
 
 
 def write(name, lines):
-    with open(os.path.join(a.reports, name), 'w', encoding='utf-8') as fh:
-        fh.write(''.join(l + '\n' for l in lines))
+    common.write_text(os.path.join(a.reports, name), ''.join(l + '\n' for l in lines))
 
 
 write('missing.txt', sorted(missing))
