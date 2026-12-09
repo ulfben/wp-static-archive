@@ -18,6 +18,7 @@ class Syntax(unittest.TestCase):
         # lib/build.sh runs these with python3 -I, which leaves lib/ off the
         # path: each helper must put its own folder there before importing one.
         helpers = (
+            'clean.py',
             'fixup.py',
             'inventory.py',
             'links.py',

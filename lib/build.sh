@@ -244,6 +244,7 @@ STATIC_ROOT=${OUT%"$SUB"}
 
 # Helpers (lib/ next to this script) and the site's fix list.
 LIB=$HERE
+CLEAN="$LIB/clean.py"
 FIXUP="$LIB/fixup.py"
 MODERNIZE="$LIB/modernize.py"
 HELPER="$LIB/wp-helper.php"
@@ -933,18 +934,7 @@ while IFS=$'\t' read -r purl pdata; do
   if [[ $PROTECTED_CONTENT == skip ]]; then
     PROTECT_SKIPPED=$((PROTECT_SKIPPED + 1))
     pfile="$MIRROR${ppath}index.html"
-    [[ -f $pfile ]] && python3 -I - "$pfile" << 'PY'
-import os, re, sys
-f = sys.argv[1]
-t = open(f, encoding='utf-8', errors='surrogateescape').read()
-note = ('<p class="static-archive-protected">This page was password-protected on the '
-        'original site and is not part of this archive.</p>')
-t = re.sub(r'<form\b[^>]*action=["\'][^"\']*action=postpass[^"\']*["\'][^>]*>.*?</form>',
-           note, t, flags=re.S | re.I)
-with open(f + '.tmp', 'w', encoding='utf-8', errors='surrogateescape') as fh:
-    fh.write(t)
-os.replace(f + '.tmp', f)                  # a new file, never written through
-PY
+    [[ -f $pfile ]] && python3 -I "$CLEAN" protected-note "$pfile"
     continue
   fi
   (
@@ -1142,39 +1132,15 @@ find "$SITE" -type f -regextype posix-extended -iregex ".*\.($EXT)@.*" -print0 |
   done
 find "$SITE" -type f \( -name '*.html' -o -name '*.css' \) -print0 |
   xargs -0 -r perl -pi -e "s/\.($EXT)\@[^\"'\s)>]*/.\$1/gi"
-# 3e. Head tags and scripts that only make sense with WordPress running.
-find "$SITE" -type f -name '*.html' -print0 | xargs -0 -r perl -0pi -e '
-  s{<link\b[^>]*\brel=["\x27](?:EditURI|https://api\.w\.org/|shortlink|pingback|wlwmanifest)["\x27][^>]*>\s*}{}gi;
-  s{<link\b[^>]*\brel=["\x27]alternate["\x27][^>]*\btype=["\x27](?:application|text)/(?:rss\+xml|atom\+xml|json|json\+oembed|xml\+oembed)["\x27][^>]*>\s*}{}gi;
-  s{<script\b(?:(?!</script>).)*?emoji(?:(?!</script>).)*</script>\s*}{}gis;
-  # Media-library templates (<script type="text/html" id="tmpl-…">) that themes
-  # pull onto public pages: 50 KB of admin UI per page, full of {{ data.url }}.
-  s{<script\b(?=[^>]*\bid=["\x27]tmpl-)[^>]*>.*?</script>\s*}{}gis;
-  # WordPress embeds of its own posts: a hidden iframe of /<post>/embed/ that
-  # wp-embed.js reveals. Without it the plain link beside it (the blockquote) shows.
-  s{<iframe\b(?=[^>]*\bclass=["\x27][^"\x27]*\bwp-embedded-content\b)[^>]*>\s*</iframe>\s*}{}gis;
-'
-# 3e1. Search needs WordPress (a static copy just reloads the page), so search
-#      forms go: any form with WordPress's search field (name="s"), the empty
-#      search widget around it, and Twenty Twenty's search buttons and dialog.
-SEARCH=$( (grep -rlE "name=[\"']s[\"']" --include='*.html' "$SITE" || true) | wc -l)
-find "$SITE" -type f -name '*.html' -print0 | xargs -0 -r perl -0pi -e '
-  s{<form\b(?:(?!</form>).)*?\bname=["\x27]s["\x27](?:(?!</form>).)*</form>\s*}{}gis;
-  s{<(div|aside|section)\b[^>]*\bwidget_search\b[^>]*>(?:(?!<(?:div|aside|section|form)\b).)*?</\1>\s*}{}gis;
-  s{<div class="toggle-wrapper search-toggle-wrapper">\s*<button\b(?:(?!</button>).)*</button><!-- \.search-toggle -->\s*</div>\s*}{}gis;
-  s{<button class="toggle search-toggle\b(?:(?!</button>).)*</button><!-- \.search-toggle -->\s*}{}gis;
-  s{<div class="search-modal\b(?:(?!<!-- \.search-modal-inner -->).)*<!-- \.search-modal-inner -->\s*</div><!-- \.menu-modal -->\s*}{}gis;
-'
-# 3e2. Links into the site's own feeds, API and login (a theme's RSS icon in every
-#      footer, a "Log in" widget) would 404: drop the href, so the element stays
-#      but stops being a link.
-export ARCH_HOST=$HOST ARCH_PATH=$URLPATH
-# Perl expands its own variables using the exported settings.
-# shellcheck disable=SC2016
-find "$SITE" -type f -name '*.html' -print0 | xargs -0 -r perl -0pi -e '
-  BEGIN { $h = quotemeta $ENV{ARCH_HOST}; $p = quotemeta $ENV{ARCH_PATH} }
-  s{\shref=(["\x27])(?:https?://$h)?$p(?:[^"\x27]*/)?(?:feed/?|wp-json/[^"\x27]*|xmlrpc\.php[^"\x27]*|wp-login\.php[^"\x27]*|wp-admin/[^"\x27]*)\1}{}gi;
-'
+# 3e. Head tags and scripts that only make sense with WordPress running, then
+#     3e1: search forms (a static copy just reloads the page), then 3e2: links
+#     into the site's own feeds, API and login (a theme's RSS icon in every
+#     footer, a "Log in" widget) would 404, so the href goes and the element
+#     stays. lib/clean.py keeps the rules and their order; it counts the search
+#     forms before removing them for the report.
+CLEANOUT=$(python3 -I "$CLEAN" html --site "$SITE" --host "$HOST" --path "$URLPATH") ||
+  die "lib/clean.py html failed (see above)"
+eval "$(grep -E '^SEARCH=[0-9]+$' <<< "$CLEANOUT")"
 # 3e2b. With pretty permalinks, page@query.html files are copies of a page made
 #       by theme switches like ?color=dark-green. Drop them; lib/fixup.py points
 #       their links at the page itself. (Plain-permalink sites keep them: there
@@ -1259,12 +1225,8 @@ export MARK="<!-- Static archive of $URL
      from WordPress $WPVER using $TOOL.
      Not served by WordPress. -->
 <meta name=\"generator\" content=\"static archive (wp-static-archive $VERSION, $STAMP; was WordPress $WPVER)\" />"
-# Perl reads the marker from its environment.
-# shellcheck disable=SC2016
-find "$SITE" -type f -name '*.html' -print0 | xargs -0 -r perl -0pi -e '
-  s{<meta\s+name=["\x27]generator["\x27][^>]*>\s*}{}gi;
-  s{(<head\b[^>]*>)}{$1\n$ENV{MARK}}i;
-'
+python3 -I "$CLEAN" mark --site "$SITE" --mark "$MARK" ||
+  die "lib/clean.py mark failed (see above)"
 
 # 3g. Verify: leftover WordPress endpoints, unmarked pages, broken local links.
 log "verifying"

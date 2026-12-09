@@ -1,0 +1,218 @@
+"""The HTML clean-up rules, one before/after fixture per rule and their order."""
+
+import contextlib
+import io
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'lib'))
+
+import clean  # noqa: E402
+
+
+class HeadTags(unittest.TestCase):
+    def test_wordpress_links_and_scripts(self):
+        page = (
+            '<html><head>'
+            '<link rel="EditURI" type="application/rsd+xml" href="https://example.org/xmlrpc.php?rsd">\n'
+            '<link rel="alternate" type="application/rss+xml" title="Feed" href="/2010/feed/">\n'
+            '<link rel="alternate" type="text/html" href="/2010/other/">\n'
+            '<link rel="stylesheet" href="style.css">'
+            '</head><body>'
+            '<script>window._wpemojiSettings = {};</script>\n'
+            '<script>var keep = "plain";</script>'
+            '<script type="text/html" id="tmpl-media-frame"><b>{{ data.url }}</b></script>\n'
+            '<iframe class="wp-embedded-content" src="/2010/post/embed/" sandbox></iframe>\n'
+            '<script src="keep.js"></script>'
+            '</body></html>'
+        )
+        cleaned = clean.head_tags(page)
+        self.assertNotIn('EditURI', cleaned)
+        self.assertNotIn('rss+xml', cleaned)
+        self.assertNotIn('_wpemojiSettings', cleaned)
+        self.assertNotIn('tmpl-media-frame', cleaned)
+        self.assertNotIn('wp-embedded-content', cleaned)
+        self.assertIn(
+            '<link rel="alternate" type="text/html" href="/2010/other/">', cleaned
+        )
+        self.assertIn('<link rel="stylesheet" href="style.css">', cleaned)
+        self.assertIn('var keep = "plain"', cleaned)
+        self.assertIn('<script src="keep.js"></script>', cleaned)
+
+
+class SearchForms(unittest.TestCase):
+    def test_forms_widgets_and_themes(self):
+        page = (
+            '<body>'
+            '<form action="/2010/" method="get"><input name="s" type="search"></form>\n'
+            '<form action="/2010/"><input name="search" type="text"></form>'
+            '<div class="widget widget_search"><h2>Search</h2>'
+            '<form action="/2010/"><input name="s"></form></div>\n'
+            '<div class="toggle-wrapper search-toggle-wrapper">\n'
+            '<button aria-label="Search"></button><!-- .search-toggle -->\n</div>\n'
+            '<button class="toggle search-toggle" aria-label="Search"></button><!-- .search-toggle -->\n'
+            '<div class="search-modal is-visible">\n'
+            '<div class="search-modal-inner">form</div><!-- .search-modal-inner -->\n'
+            '</div><!-- .menu-modal -->\n'
+            '<p>kept</p>'
+            '</body>'
+        )
+        cleaned = clean.search_forms(page)
+        self.assertNotIn('name="s"', cleaned)
+        self.assertNotIn('widget_search', cleaned)
+        self.assertNotIn('search-toggle-wrapper', cleaned)
+        self.assertNotIn('toggle search-toggle', cleaned)
+        self.assertNotIn('search-modal', cleaned)
+        self.assertIn('<form action="/2010/"><input name="search"', cleaned)
+        self.assertIn('<p>kept</p>', cleaned)
+
+
+class SiteLinks(unittest.TestCase):
+    def test_own_endpoints_only(self):
+        page = (
+            '<body>'
+            '<a href="https://EXAMPLE.ORG/2010/feed/">own feed</a>'
+            '<a href="/2010/feed">own feed, no slash</a>'
+            '<a href="https://example.org/2010/news/wp-login.php?action=login">login</a>'
+            '<a href="https://example.org/2010/wp-json/wp/v2/posts">api</a>'
+            '<a href="https://example.org/2010/wp-admin/">admin</a>'
+            '<a href="https://other.example/2010/feed/">another site</a>'
+            '<a href="https://example.org/2011/feed/">another path</a>'
+            '<a href="https://example.org/2010/news/">a page</a>'
+            '<img src="/2010/feed/icon.png">'
+            '</body>'
+        )
+        cleaned = clean.site_links(page, 'example.org', '/2010/')
+        for gone in (
+            'https://EXAMPLE.ORG/2010/feed/',
+            'href="/2010/feed"',
+            '/2010/news/wp-login.php?action=login',
+            '/2010/wp-json/wp/v2/posts',
+            '/2010/wp-admin/',
+        ):
+            self.assertNotIn(gone, cleaned)
+        self.assertIn('https://other.example/2010/feed/', cleaned)
+        self.assertIn('https://example.org/2011/feed/', cleaned)
+        self.assertIn('https://example.org/2010/news/', cleaned)
+        self.assertIn('<img src="/2010/feed/icon.png">', cleaned)
+        self.assertEqual(8, cleaned.count('<a'))
+
+
+class Mark(unittest.TestCase):
+    def test_generator_and_note(self):
+        page = (
+            '<html><head>\n'
+            '<meta name="generator" content="WordPress 6.9">\n'
+            '<meta name="generator" content="other">\n'
+            '<link rel="stylesheet" href="style.css"></head><body></body></html>'
+        )
+        mark = (
+            '<!-- archive $1 \\ literal -->\n<meta name="generator" content="archive">'
+        )
+        marked = clean.mark_page(page, mark)
+        self.assertNotIn('WordPress 6.9', marked)
+        self.assertNotIn('content="other"', marked)
+        self.assertEqual(1, marked.count(mark))
+        self.assertTrue(marked.startswith('<html><head>\n' + mark + '\n<link'))
+        self.assertNotIn('<header>', marked)  # only the head element
+
+    def test_only_the_first_head(self):
+        page = '<head><head><script></script></head>'
+        mark = 'MARK'
+        marked = clean.mark_page(page, mark)
+        self.assertEqual(1, marked.count(mark))
+
+
+class ProtectedNote(unittest.TestCase):
+    def test_password_form_becomes_a_note(self):
+        page = (
+            '<p>Before</p><form action="https://example.org/2010/wp-login.php?action=postpass" method="post">'
+            '<input name="post_password"></form><p>After</p>'
+        )
+        cleaned = clean.protected_note(page)
+        self.assertNotIn('postpass', cleaned)
+        self.assertEqual(1, cleaned.count(clean.PROTECTED_NOTE))
+        self.assertIn('<p>Before</p>', cleaned)
+        self.assertIn('<p>After</p>', cleaned)
+
+
+class Order(unittest.TestCase):
+    def test_search_form_before_links_and_mark_last(self):
+        page = (
+            '<html><head><meta name="generator" content="WordPress">'
+            '<link rel="alternate" type="application/rss+xml" href="https://example.org/2010/feed/">'
+            '</head><body>'
+            '<form action="/2010/"><input name="s">'
+            '<a href="https://example.org/2010/feed/">inside the form</a></form>'
+            '<a href="https://example.org/2010/feed/">outside the form</a>'
+            '<a href="https://other.example/2010/feed/">elsewhere</a>'
+            '</body></html>'
+        )
+        mark = '<!-- archive -->\n<meta name="generator" content="archive">'
+        cleaned = clean.mark_page(clean.clean_html(page, 'example.org', '/2010/'), mark)
+        self.assertNotIn('name="s"', cleaned)
+        self.assertNotIn('inside the form', cleaned)
+        self.assertNotIn('href="https://example.org/2010/feed/"', cleaned)
+        self.assertIn('outside the form', cleaned)
+        self.assertIn('https://other.example/2010/feed/', cleaned)
+        self.assertNotIn('content="WordPress"', cleaned)
+        self.assertTrue(cleaned.startswith('<html><head>\n' + mark))
+
+
+class Cli(unittest.TestCase):
+    def test_html_mark_and_protected_note_write_the_site(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            (site / 'sub').mkdir()
+            (site / 'index.html').write_text(
+                '<html><head><meta name="generator" content="WordPress">'
+                '<link rel="alternate" type="application/rss+xml" href="/2010/feed/"></head>'
+                '<body><form><input name="s"></form></body></html>',
+                encoding='utf-8',
+            )
+            (site / 'sub/index.html').write_text(
+                '<html><head></head><body>no search</body></html>', encoding='utf-8'
+            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(
+                    0,
+                    clean.main(
+                        [
+                            'html',
+                            '--site',
+                            str(site),
+                            '--host',
+                            'example.org',
+                            '--path',
+                            '/2010/',
+                        ]
+                    ),
+                )
+            self.assertIn('SEARCH=1', out.getvalue())
+            page = (site / 'index.html').read_text(encoding='utf-8')
+            self.assertNotIn('name="s"', page)
+            self.assertNotIn('rss+xml', page)
+            self.assertEqual(
+                0,
+                clean.main(['mark', '--site', str(site), '--mark', '<!-- archive -->']),
+            )
+            self.assertIn(
+                '<!-- archive -->',
+                (site / 'sub/index.html').read_text(encoding='utf-8'),
+            )
+            protected = site / 'protected.html'
+            protected.write_text(
+                '<form action="/2010/wp-login.php?action=postpass"><input name="post_password"></form>',
+                encoding='utf-8',
+            )
+            self.assertEqual(0, clean.main(['protected-note', str(protected)]))
+            self.assertIn(clean.PROTECTED_NOTE, protected.read_text(encoding='utf-8'))
+
+
+if __name__ == '__main__':
+    unittest.main()
