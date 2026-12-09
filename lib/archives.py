@@ -17,6 +17,8 @@ in place (AGENTS.md). The tool replaces files, so this holds for its own builds.
 
 import contextlib, difflib, glob, os, re, shlex, shutil, subprocess, sys, tempfile, threading, time
 
+import common
+
 LIB = os.path.dirname(os.path.realpath(__file__))
 BUILD = os.path.join(LIB, 'build.sh')
 NGINX_DIR = os.environ.get('NGINX_DIR', '/etc/nginx')
@@ -102,11 +104,7 @@ def run_builds(jobs, done):
                 f'    {"ok" if p.returncode == 0 else "FAILED (exit %d)" % p.returncode}, {took}'
             )
             if p.returncode:
-                tail = (
-                    open(log, encoding='utf-8', errors='replace')
-                    .read()
-                    .splitlines()[-3:]
-                )
+                tail = common.read_text(log, errors='replace').splitlines()[-3:]
                 print('    ' + '\n    '.join(tail))
     finally:
         stop.set()
@@ -182,7 +180,7 @@ def same(a, b):
 
 def lines(p):
     return (
-        len(open(p, encoding='utf-8', errors='replace').read().splitlines())
+        len(common.read_text(p, errors='replace').splitlines())
         if os.path.isfile(p)
         else None
     )
@@ -290,7 +288,9 @@ def compare(sites, snapshots=None, candidates=None, strict=False):
 def fixes_dir(config):
     found = os.environ.get('FIXES_DIR')
     if not found and os.path.isfile(os.path.join(config, 'config')):
-        for line in open(os.path.join(config, 'config'), encoding='utf-8'):
+        for line in common.read_text(
+            os.path.join(config, 'config'), errors='strict'
+        ).splitlines():
             m = re.match(r'\s*FIXES_DIR=(["\']?)(.*)\1\s*$', line)
             if m:
                 found = os.path.expanduser(m.group(2))
@@ -331,7 +331,9 @@ def inventory(sites, config, label=''):
                 )
                 continue
             c = dict(l.split('=', 1) for l in p.stdout.split())
-            text = open(os.path.join(reports, 'inventory.txt'), encoding='utf-8').read()
+            text = common.read_text(
+                os.path.join(reports, 'inventory.txt'), errors='strict'
+            )
         total['files'] += int(c['INV_FILES'])
         total['excluded'] += int(c['INV_EXCLUDED'])
         total['pending'] += int(c['INV_PENDING'])
@@ -366,8 +368,7 @@ def kept_block(site):
     way a deploy does, so the private server serves the site's own rules."""
     snippet = os.path.join(NGINX_DIR, 'snippets', f'static-archive-{site.host}.conf')
     try:
-        with open(snippet, encoding='utf-8', errors='surrogateescape') as fh:
-            return saved_block(fh.read(), site.path)
+        return saved_block(common.read_text(snippet), site.path)
     except FileNotFoundError:
         return None
 
@@ -410,11 +411,11 @@ def restore(base, site):
     snippet = os.path.join(NGINX_DIR, 'snippets', f'static-archive-{site.host}.conf')
     saved = os.path.join(base, os.path.basename(snippet))
 
-    def read(f):
-        with open(f, encoding='utf-8') as fh:
-            return fh.read()
-
-    old_block = saved_block(read(saved), path) if os.path.isfile(saved) else None
+    old_block = (
+        saved_block(common.read_text(saved, errors='strict'), path)
+        if os.path.isfile(saved)
+        else None
+    )
     if old_block is None:
         print(
             f'{n}: no saved nginx block in {saved}; the current one is kept',
@@ -450,7 +451,9 @@ def restore(base, site):
         sys.exit(f'{n}: {msg}; nothing changed')
 
     # 1. The block that will serve the snapshot, before anything is written.
-    current = read(snippet) if os.path.isfile(snippet) else ''
+    current = (
+        common.read_text(snippet, errors='strict') if os.path.isfile(snippet) else ''
+    )
     now = saved_block(current, path)
     if now is None:
         sys.exit(f'{n}: {snippet} has no block for {path} now; nothing changed')
