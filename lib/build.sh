@@ -1280,7 +1280,7 @@ import re, sys
 from urllib.parse import urlsplit
 
 def norm(h):
-    h = h.lower()
+    h = h.lower().rpartition("@")[2]
     name, sep, port = h.rpartition(":")
     if not sep or not (port == "" or port.isdigit()):
         name, port = h, ""
