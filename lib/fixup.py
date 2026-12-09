@@ -267,21 +267,43 @@ def make_ref(target, refdir, frag):
     return r + ('#' + frag if frag else '')
 
 
-def fix_ref(raw, refdir, src, outdir=None):
-    """Return the replacement for one reference, or None to leave it as is.
-    Relative references resolve against refdir; new ones are written for outdir
-    (which differs only for a page that was moved, see `moved`)."""
-    outdir = outdir or refdir
-    r = html.unescape(raw).strip()
-    if (
+_LEAVE = object()
+
+
+class Ref:
+    """One reference and the state the resolvers build up while it is being
+    resolved. The resolvers are tried in order, so one can add a field another
+    reads later without a dozen arguments passing between them."""
+
+    def __init__(self, raw, refdir, src, outdir):
+        self.raw = raw
+        self.r = html.unescape(raw).strip()
+        self.refdir = refdir
+        self.src = src
+        self.outdir = outdir or refdir
+        self.rest = None
+        self.changed = False
+        self.base_dir = refdir
+        self.path = ''
+        self.query = ''
+        self.frag = ''
+        self.local = ''
+        self.file = None
+
+
+def skip_ref(r):
+    """A reference that is not a link to repair at all."""
+    return (
         not r
         or r.startswith('#')
         or re.match(r'^(mailto|tel|javascript|data|about|sms):', r, re.I)
-    ):
-        return None
-    # An e-mail address without mailto:, possibly already turned into a page
-    # name by wget (../name@example.se.html) after the server redirected it.
-    last = r.rsplit('/', 1)[-1]
+    )
+
+
+def repair_email(ref):
+    """An e-mail address without mailto:, possibly already turned into a page
+    name by wget (../name@example.se.html) after the server redirected it."""
+    last = ref.r.rsplit('/', 1)[-1]
     addr = (
         last
         if EMAIL.match(last) and not last.lower().endswith('.html')
@@ -290,187 +312,326 @@ def fix_ref(raw, refdir, src, outdir=None):
         else None
     )
     if addr and (
-        r == last or not os.path.exists(os.path.normpath(os.path.join(refdir, r)))
+        ref.r == last
+        or not os.path.exists(os.path.normpath(os.path.join(ref.refdir, ref.r)))
     ):
-        fixes_log.append(f'{src}: {raw} -> mailto:{addr} (e-mail without mailto:)')
+        fixes_log.append(
+            f'{ref.src}: {ref.raw} -> mailto:{addr} (e-mail without mailto:)'
+        )
         return 'mailto:' + addr
-    rest = site_rest(r, HOST, SUB)
-    if rest is not None:  # absolute link into this archive
-        site_path, changed = rest, True
-        base_dir = SITE
-    elif SCHEME.match(r) or r.startswith('//'):
-        return None  # another site
-    elif r.startswith('/'):
-        if not (r == SUB or r.startswith(SUB + '/') or r.startswith(SUB + '?')):
-            return None  # another part of the domain (e.g. another year)
-        site_path, changed, base_dir = r[len(SUB) :].lstrip('/'), True, SITE
+    return None
+
+
+def locate_ref(ref):
+    """Where the reference points: into the archive (an absolute or root-relative
+    link) or below the page's own folder. Sets path, query, fragment, base_dir and
+    changed. _LEAVE means another site or another part of the domain."""
+    ref.rest = site_rest(ref.r, HOST, SUB)
+    if ref.rest is not None:  # absolute link into this archive
+        site_path, ref.changed, ref.base_dir = ref.rest, True, SITE
+    elif SCHEME.match(ref.r) or ref.r.startswith('//'):
+        return _LEAVE  # another site
+    elif ref.r.startswith('/'):
+        if not (
+            ref.r == SUB or ref.r.startswith(SUB + '/') or ref.r.startswith(SUB + '?')
+        ):
+            return _LEAVE  # another part of the domain (e.g. another year)
+        site_path, ref.changed, ref.base_dir = (
+            ref.r[len(SUB) :].lstrip('/'),
+            True,
+            SITE,
+        )
     else:
-        site_path, changed, base_dir = r, raw != r or outdir != refdir, refdir
+        site_path, ref.changed, ref.base_dir = (
+            ref.r,
+            ref.raw != ref.r or ref.outdir != ref.refdir,
+            ref.refdir,
+        )
     parts = urllib.parse.urlsplit(site_path)
-    path, query, frag = urllib.parse.unquote(parts.path), parts.query, parts.fragment
-    q = dict(urllib.parse.parse_qsl(query))
+    ref.path = urllib.parse.unquote(parts.path)
+    ref.query, ref.frag = parts.query, parts.fragment
+    return None
+
+
+def repair_short_link(ref):
+    """?p=N / ?page_id=N -> the page the install's id map points at."""
+    q = dict(urllib.parse.parse_qsl(ref.query))
     pid = q.get('p') or q.get('page_id')
-    if pid and pid in idmap:  # short link -> the real page
-        target_url = idmap[pid]
-        trest = site_rest(target_url, HOST, SUB)
-        if trest is not None:
-            tparts = urllib.parse.urlsplit(trest)
-            t = file_for(
-                os.path.normpath(os.path.join(SITE, urllib.parse.unquote(tparts.path))),
-                tparts.query,
-            )
-            if t:
-                fixes_log.append(f'{src}: {raw} -> {rel_to_site(t)} (short link)')
-                return make_ref(t, outdir, frag)
-    # wget saved the server's "not found" page for a missing image as
-    # image.png.html, and the build left those pages out (soft404.txt): look
-    # for the image itself.
-    if (
-        path.lower().endswith('.html')
-        and path[:-5].lower().endswith(IMG_EXT)
-        and not os.path.isfile(os.path.normpath(os.path.join(base_dir, path)))
-    ):
-        path, changed = path[:-5], True
-    local = os.path.normpath(os.path.join(base_dir, path))
-    if rel_to_site(local).startswith('..'):
-        return None  # points above the archive
-    t = file_for(local, query)
-    # WordPress answers a post's trackback address with a redirect to the post:
-    # a GET of /post/trackback/ answers 302 /post/. The address is rejected from
-    # the mirror on purpose (it also takes a POST, and some versions answer a
-    # GET with trackback XML), so a link to it has no file here. Give it the
-    # redirect the live site sends, like the other old addresses, rather than
-    # reporting it missing. A page that really is named /trackback/ found above
-    # wins.
-    tb = re.fullmatch(r'(.*?)/trackback/?', path, re.I) if not query else None
-    if not t and tb:
-        parent = os.path.normpath(os.path.join(base_dir, tb.group(1)))
-        target = file_for(parent, '')
-        if target and target.endswith('.html'):
-            old = rel_to_site(local) + ('/' if path.endswith('/') else '')
-            new = rel_to_site(target)
-            if new.endswith('index.html'):
-                new = new[: -len('index.html')]
-            elif new.endswith('.html'):
-                new = new[: -len('.html')] + '/'
-            pair = (SUB + '/' + old, SUB + '/' + new)
-            if pair not in redirects:
-                redirects.append(pair)
-            return None
-    if t:
-        if changed or (not query and local in moved):
-            new = make_ref(t, outdir, frag)
-            # A page that moved to another address at the same depth keeps its
-            # relative references unchanged: rewriting them would give the same
-            # text, so there is nothing to log.
-            if new != raw:
-                fixes_log.append(f'{src}: {raw} -> {rel_to_site(t)} (made relative)')
-            return new
+    if not pid or pid not in idmap:
         return None
-    if rest is None and not r.startswith('/') and BARE_DOMAIN.match(r):
-        fixes_log.append(f'{src}: {raw} -> http://{r} (link without http://)')
-        return 'http://' + r
-    # A domain written without http:// that wget already glued onto the page URL:
-    # .../people/jane-doe/www.example.com
+    trest = site_rest(idmap[pid], HOST, SUB)
+    if trest is None:
+        return None
+    tparts = urllib.parse.urlsplit(trest)
+    t = file_for(
+        os.path.normpath(os.path.join(SITE, urllib.parse.unquote(tparts.path))),
+        tparts.query,
+    )
+    if not t:
+        return None
+    fixes_log.append(f'{ref.src}: {ref.raw} -> {rel_to_site(t)} (short link)')
+    return make_ref(t, ref.outdir, ref.frag)
+
+
+def soft_404_path(ref):
+    """wget saved the server's "not found" page for a missing image as
+    image.png.html, and the build left those pages out (soft404.txt): look for
+    the image itself."""
+    if (
+        ref.path.lower().endswith('.html')
+        and ref.path[:-5].lower().endswith(IMG_EXT)
+        and not os.path.isfile(os.path.normpath(os.path.join(ref.base_dir, ref.path)))
+    ):
+        ref.path, ref.changed = ref.path[:-5], True
+    return None
+
+
+def local_ref(ref):
+    """The file or folder the path names in the archive. _LEAVE when it points
+    above the archive."""
+    ref.local = os.path.normpath(os.path.join(ref.base_dir, ref.path))
+    return _LEAVE if rel_to_site(ref.local).startswith('..') else None
+
+
+def archive_file_ref(ref):
+    """The reference already names a file in the archive. Rewrite it when the
+    reference changed form (absolute to relative, soft 404) or the page moved;
+    otherwise leave it exactly as it was."""
+    ref.file = file_for(ref.local, ref.query)
+    if not ref.file:
+        return None
+    if ref.changed or (not ref.query and ref.local in moved):
+        new = make_ref(ref.file, ref.outdir, ref.frag)
+        # A page that moved to another address at the same depth keeps its
+        # relative references unchanged: rewriting them would give the same
+        # text, so there is nothing to log.
+        if new != ref.raw:
+            fixes_log.append(
+                f'{ref.src}: {ref.raw} -> {rel_to_site(ref.file)} (made relative)'
+            )
+        return new
+    return _LEAVE
+
+
+def trackback_ref(ref):
+    """WordPress answers a post's trackback address with a redirect to the post:
+    a GET of /post/trackback/ answers 302 /post/. The address is rejected from
+    the mirror on purpose (it also takes a POST, and some versions answer a
+    GET with trackback XML), so a link to it has no file here. Give it the
+    redirect the live site sends, like the other old addresses, rather than
+    reporting it missing. A page that really is named /trackback/ found above
+    wins."""
+    tb = re.fullmatch(r'(.*?)/trackback/?', ref.path, re.I) if not ref.query else None
+    if not tb:
+        return None
+    parent = os.path.normpath(os.path.join(ref.base_dir, tb.group(1)))
+    target = file_for(parent, '')
+    if not (target and target.endswith('.html')):
+        return None
+    old = rel_to_site(ref.local) + ('/' if ref.path.endswith('/') else '')
+    new = rel_to_site(target)
+    if new.endswith('index.html'):
+        new = new[: -len('index.html')]
+    elif new.endswith('.html'):
+        new = new[: -len('.html')] + '/'
+    pair = (SUB + '/' + old, SUB + '/' + new)
+    if pair not in redirects:
+        redirects.append(pair)
+    return _LEAVE
+
+
+def bare_domain_ref(ref):
+    """example.net/news written without http://."""
+    if ref.rest is None and not ref.r.startswith('/') and BARE_DOMAIN.match(ref.r):
+        fixes_log.append(
+            f'{ref.src}: {ref.raw} -> http://{ref.r} (link without http://)'
+        )
+        return 'http://' + ref.r
+    return None
+
+
+def glued_domain_ref(ref):
+    """A domain written without http:// that wget already glued onto the page
+    URL: .../people/jane-doe/www.example.com."""
     dm = re.search(
         r'(?:^|/)((?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:'
         + BARE_TLDS
         + r'))(/.*)?$',
-        path,
+        ref.path,
         re.I,
     )
-    if dm and not os.path.exists(local):
-        new = (
-            'http://'
-            + dm.group(1)
-            + (dm.group(2) or '')
-            + ('?' + query if query else '')
-        )
-        fixes_log.append(f'{src}: {raw} -> {new} (link without http://)')
-        return new
-    # Query-variant copies (page@color=dark-green.html) are deleted on sites with
-    # pretty permalinks; point their links at the page itself.
-    base = os.path.basename(local)
-    if '@' in base:
-        t = file_for(os.path.join(os.path.dirname(local), base.split('@')[0]), '')
-        if t:
-            fixes_log.append(
-                f'{src}: {raw} -> {rel_to_site(t)} (query variant -> page)'
-            )
-            return make_ref(t, outdir, frag)
-    # wget writes video.php?x=1 as video.php@x=1 (--restrict-file-names=windows)
-    if path.lower().endswith(CODE) or re.search(r'\.ph(p|tml|ar)(/|@|$)', path, re.I):
-        php.add(re.split(r'[?@]', rel_to_site(local))[0])
+    if not (dm and not os.path.exists(ref.local)):
         return None
-    # Flash video converted to .mp4 by the build (and the .flv/.f4v left out, so it
-    # must not be copied back in from the install).
-    if os.path.splitext(local)[1].lower() in ('.flv', '.f4v'):
-        vd = ci_dir(SITE, os.path.relpath(os.path.dirname(local), SITE))
-        if vd:
-            stem = os.path.splitext(os.path.basename(local))[0].lower()
-            hits = [f for f in os.listdir(vd) if f.lower() == stem + '.mp4']
-            if len(hits) == 1:
-                t = os.path.join(vd, hits[0])
-                fixes_log.append(
-                    f'{src}: {raw} -> {rel_to_site(t)} (Flash video converted to MP4)'
-                )
-                return make_ref(t, outdir, frag)
-    # Static files ignore the query (font.ttf?v=4.2.0), so those can come from the
-    # install too; pages with a query cannot.
-    static = os.path.splitext(local)[1].lower() in IMG_EXT + FONT_EXT + (
+    new = (
+        'http://'
+        + dm.group(1)
+        + (dm.group(2) or '')
+        + ('?' + ref.query if ref.query else '')
+    )
+    fixes_log.append(f'{ref.src}: {ref.raw} -> {new} (link without http://)')
+    return new
+
+
+def query_variant_ref(ref):
+    """Query-variant copies (page@color=dark-green.html) are deleted on sites
+    with pretty permalinks; point their links at the page itself."""
+    base = os.path.basename(ref.local)
+    if '@' not in base:
+        return None
+    t = file_for(os.path.join(os.path.dirname(ref.local), base.split('@')[0]), '')
+    if not t:
+        return None
+    fixes_log.append(
+        f'{ref.src}: {ref.raw} -> {rel_to_site(t)} (query variant -> page)'
+    )
+    return make_ref(t, ref.outdir, ref.frag)
+
+
+def php_ref(ref):
+    """A link to a PHP script that cannot run here: record it and leave it."""
+    if ref.path.lower().endswith(CODE) or re.search(
+        r'\.ph(p|tml|ar)(/|@|$)', ref.path, re.I
+    ):
+        php.add(re.split(r'[?@]', rel_to_site(ref.local))[0])
+        return _LEAVE
+    return None
+
+
+def flash_video_ref(ref):
+    """Flash video converted to .mp4 by the build (and the .flv/.f4v left out,
+    so it must not be copied back in from the install)."""
+    if os.path.splitext(ref.local)[1].lower() not in ('.flv', '.f4v'):
+        return None
+    vd = ci_dir(SITE, os.path.relpath(os.path.dirname(ref.local), SITE))
+    if not vd:
+        return None
+    stem = os.path.splitext(os.path.basename(ref.local))[0].lower()
+    hits = [f for f in os.listdir(vd) if f.lower() == stem + '.mp4']
+    if len(hits) != 1:
+        return None
+    t = os.path.join(vd, hits[0])
+    fixes_log.append(
+        f'{ref.src}: {ref.raw} -> {rel_to_site(t)} (Flash video converted to MP4)'
+    )
+    return make_ref(t, ref.outdir, ref.frag)
+
+
+def static_file(local):
+    """A static file ignores its query, so it may also come from the install."""
+    return os.path.splitext(local)[1].lower() in IMG_EXT + FONT_EXT + (
         '.css',
         '.js',
         '.svg',
     )
-    t = case_or_install(local) if not query or static else None
-    if t:
-        tb, lb = os.path.basename(t), os.path.basename(local)
-        why = (
-            'wrong extension'
-            if os.path.splitext(tb)[1].lower() != os.path.splitext(lb)[1].lower()
-            else 'letter case'
-            if t.lower() == local.lower() and t != local
-            else 'copied from install'
-        )
-        fixes_log.append(f'{src}: {raw} -> {rel_to_site(t)} ({why})')
-        return make_ref(t, outdir, frag)
-    # A relative link written as if every page sat at the site root
-    # (src="wp-content/themes/x/images/a.png" in a sidebar): right on the front
-    # page, broken on deeper ones such as a paged gallery. That was broken on the
-    # live site too; point it where the front page found it. The same for
-    # ../wp-content/... written for a page one level up (a gallery's first page,
-    # copied onto its paginated ones).
-    from_root = re.sub(r'^(?:\.\.?/)+', '', path)
-    if (
-        base_dir == refdir
-        and refdir != SITE
+
+
+def case_or_install_ref(ref):
+    """A file missing only by letter case, extension, or because it was never
+    mirrored: point at the archive copy, or copy it in from the install."""
+    static = static_file(ref.local)
+    t = case_or_install(ref.local) if not ref.query or static else None
+    if not t:
+        return None
+    tb, lb = os.path.basename(t), os.path.basename(ref.local)
+    why = (
+        'wrong extension'
+        if os.path.splitext(tb)[1].lower() != os.path.splitext(lb)[1].lower()
+        else 'letter case'
+        if t.lower() == ref.local.lower() and t != ref.local
+        else 'copied from install'
+    )
+    fixes_log.append(f'{ref.src}: {ref.raw} -> {rel_to_site(t)} ({why})')
+    return make_ref(t, ref.outdir, ref.frag)
+
+
+def root_relative_ref(ref):
+    """A relative link written as if every page sat at the site root
+    (src="wp-content/themes/x/images/a.png" in a sidebar): right on the front
+    page, broken on deeper ones such as a paged gallery. That was broken on the
+    live site too; point it where the front page found it. The same for
+    ../wp-content/... written for a page one level up (a gallery's first page,
+    copied onto its paginated ones)."""
+    from_root = re.sub(r'^(?:\.\.?/)+', '', ref.path)
+    if not (
+        ref.base_dir == ref.refdir
+        and ref.refdir != SITE
         and from_root
         and not from_root.startswith('/')
     ):
-        root = os.path.normpath(os.path.join(SITE, from_root))
-        t = file_for(root, query) or (
-            case_or_install(root) if not query or static else None
-        )
-        if t:
-            fixes_log.append(
-                f'{src}: {raw} -> {rel_to_site(t)} (relative link meant from the site root)'
-            )
-            return make_ref(t, outdir, frag)
-    # A page linked under an old address (/topic/ for a page now at /about/topic/),
-    # which WordPress used to redirect by guessing from the slug: link it if exactly
-    # one saved page has that slug.
-    slug = os.path.basename(
-        local[: -len('/index.html')] if local.endswith('/index.html') else local
+        return None
+    root = os.path.normpath(os.path.join(SITE, from_root))
+    t = file_for(root, ref.query) or (
+        case_or_install(root) if not ref.query or static_file(ref.local) else None
     )
-    if not query and slug and '.' not in slug:
+    if not t:
+        return None
+    fixes_log.append(
+        f'{ref.src}: {ref.raw} -> {rel_to_site(t)} '
+        '(relative link meant from the site root)'
+    )
+    return make_ref(t, ref.outdir, ref.frag)
+
+
+def moved_page_ref(ref):
+    """A page linked under an old address (/topic/ for a page now at
+    /about/topic/), which WordPress used to redirect by guessing from the slug:
+    link it if exactly one saved page has that slug."""
+    slug = os.path.basename(
+        ref.local[: -len('/index.html')]
+        if ref.local.endswith('/index.html')
+        else ref.local
+    )
+    if not ref.query and slug and '.' not in slug:
         hits = page_dirs().get(slug.lower(), [])
         if len(hits) == 1:
             t = os.path.join(hits[0], 'index.html')
             fixes_log.append(
-                f'{src}: {raw} -> {rel_to_site(t)} (page moved, same slug)'
+                f'{ref.src}: {ref.raw} -> {rel_to_site(t)} (page moved, same slug)'
             )
-            return make_ref(t, outdir, frag)
-    missing.add(rel_to_site(local) + ('?' + query if query else ''))
+            return make_ref(t, ref.outdir, ref.frag)
+    return None
+
+
+# The order is behaviour: a short link is not a file, a file in the archive is
+# not a missing page, and a case repair is not an install copy. Change the
+# tuple only with tests for the order of the two kinds involved.
+REF_RESOLVERS = (
+    repair_email,
+    locate_ref,
+    repair_short_link,
+    soft_404_path,
+    local_ref,
+    archive_file_ref,
+    trackback_ref,
+    bare_domain_ref,
+    glued_domain_ref,
+    query_variant_ref,
+    php_ref,
+    flash_video_ref,
+    case_or_install_ref,
+    root_relative_ref,
+    moved_page_ref,
+)
+
+
+def fix_ref(raw, refdir, src, outdir=None):
+    """Return the replacement for one reference, or None to leave it as is.
+    Relative references resolve against refdir; new ones are written for outdir
+    (which differs only for a page that was moved, see `moved`).
+
+    Every kind of repair is one resolver in REF_RESOLVERS; they run in order
+    and the first match wins. A resolver returns the replacement, _LEAVE to
+    keep the reference unchanged, or None to let the next one try."""
+    ref = Ref(raw, refdir, src, outdir)
+    if skip_ref(ref.r):
+        return None
+    for resolve in REF_RESOLVERS:
+        new = resolve(ref)
+        if new is _LEAVE:
+            return None
+        if new is not None:
+            return new
+    missing.add(rel_to_site(ref.local) + ('?' + ref.query if ref.query else ''))
     return None
 
 
