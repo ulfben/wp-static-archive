@@ -315,9 +315,7 @@ class Site:
         self.problem_lines = []
         fl = os.path.join(root, '.archive', 'fix-list.txt')
         self.fixlist = (
-            open(fl, encoding='utf-8', errors='replace').read()
-            if os.path.isfile(fl)
-            else ''
+            common.read_text(fl, errors='replace') if os.path.isfile(fl) else ''
         )
         self.fixnorm = norm(re.sub(r'<[^>]+>', ' ', self.fixlist))
         # the text of each "find:", to recognise lines a fix-list rule changed
@@ -334,7 +332,7 @@ class Site:
         # not their content. Archives from before the setting kept the content.
         rj = os.path.join(root, '.archive', 'report.json')
         try:
-            report = json.load(open(rj, encoding='utf-8'))
+            report = json.loads(common.read_text(rj, errors='strict'))
         except (OSError, ValueError):
             report = {}
         self.protected_skipped = report.get('protected_content') == 'skip'
@@ -342,7 +340,7 @@ class Site:
         self.unreviewed = (report.get('deploy') or {}).get('review') or []
         ie = os.path.join(root, '.archive', 'inventory-excluded.txt')
         self.excluded = (
-            set(open(ie, encoding='utf-8').read().split('\n')) - {''}
+            set(common.read_text(ie, errors='strict').split('\n')) - {''}
             if os.path.isfile(ie)
             else set()
         )
@@ -408,7 +406,7 @@ class Site:
         """Text of a saved page plus its continuation pages (a post split with
         <!--nextpage-->: the-awards/2/, or index.html@page_id=5&page=2.html)."""
         if f not in self.pagecache:
-            text, title = page_text(open(f, encoding='utf-8', errors='replace').read())
+            text, title = page_text(common.read_text(f, errors='replace'))
             folder, name = os.path.split(f)
             for n in range(2, 50):
                 if name == 'index.html':
@@ -421,10 +419,7 @@ class Site:
                     break
                 if not os.path.isfile(nxt):
                     break
-                text += (
-                    ' '
-                    + page_text(open(nxt, encoding='utf-8', errors='replace').read())[0]
-                )
+                text += ' ' + page_text(common.read_text(nxt, errors='replace'))[0]
             self.pagecache[f] = text, title
         return self.pagecache[f]
 
@@ -542,8 +537,7 @@ class Site:
                     self.count('text Flash notices')
                 elif (
                     line == 'view larger map'
-                    and 'class="archive-map"'
-                    in open(f, encoding='utf-8', errors='replace').read()
+                    and 'class="archive-map"' in common.read_text(f, errors='replace')
                 ):
                     # An old Google Maps frame's caption link: the modernizer's
                     # OpenStreetMap figure has a link of its own in its place.

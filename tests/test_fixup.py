@@ -13,7 +13,6 @@ import shutil
 import subprocess
 import sys
 import unittest
-import warnings
 from unittest.mock import patch
 
 from tests.archive_fixture import ArchiveFixture, ROOT, slurp
@@ -395,6 +394,36 @@ class Fixup(ArchiveFixture):
 
 
 class Importable(unittest.TestCase):
+    @staticmethod
+    def fixup_module():
+        spec = importlib.util.spec_from_file_location(
+            'fixup_under_test', str(Path(ROOT) / 'lib' / 'fixup.py')
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_site_rest_takes_its_host_and_path(self):
+        rest = self.fixup_module().site_rest
+        self.assertEqual(
+            'Page', rest('https://example.org/2010/Page', 'example.org', '/2010')
+        )
+        self.assertEqual('', rest('https://example.org/2010', 'example.org', '/2010'))
+        self.assertEqual(
+            'a/B?q=1#top',
+            rest('https://example.org/2010/a/B?q=1#top', 'example.org', '/2010'),
+        )
+        # The archive path is matched without regard to case, as WordPress
+        # does; the part below it keeps the case it was written in.
+        self.assertEqual(
+            'Page', rest('https://example.org/archive/Page', 'example.org', '/Archive')
+        )
+        self.assertIsNone(rest('https://example.org/2011/Page', 'example.org', '/2010'))
+        self.assertIsNone(rest('ftp://example.org/2010/Page', 'example.org', '/2010'))
+        self.assertIsNone(
+            rest('https://other.example/2010/Page', 'example.org', '/2010')
+        )
+
     def test_import_parses_nothing_and_does_no_work(self):
         result = subprocess.run(
             [
@@ -412,11 +441,7 @@ class Importable(unittest.TestCase):
         self.assertEqual(0, result.returncode)
 
     def test_main_twice_starts_clean(self):
-        spec = importlib.util.spec_from_file_location(
-            'fixup_under_test', str(Path(ROOT) / 'lib' / 'fixup.py')
-        )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = self.fixup_module()
         fixture = Fixup(methodName='runTest')
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
@@ -442,9 +467,7 @@ class Importable(unittest.TestCase):
             with (
                 contextlib.redirect_stdout(out),
                 contextlib.redirect_stderr(err),
-                warnings.catch_warnings(),
             ):
-                warnings.simplefilter('ignore', ResourceWarning)
                 self.assertEqual(0, module.main(argv))
             self.assertEqual('', err.getvalue())
             return dict(line.split('=', 1) for line in out.getvalue().splitlines())

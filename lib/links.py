@@ -176,7 +176,9 @@ def external(href):
 
 def load_cache(name):
     try:
-        return json.load(open(os.path.join(a.cache, name), encoding='utf-8'))
+        return json.loads(
+            common.read_text(os.path.join(a.cache, name), errors='strict')
+        )
     except (OSError, ValueError):
         return {}
 
@@ -704,8 +706,8 @@ def run(site, args):
             )
         out.append('')
 
-    open(os.path.join(a.reports, 'external.txt'), 'w', encoding='utf-8').write(
-        '\n'.join(out)
+    common.write_text(
+        os.path.join(a.reports, 'external.txt'), '\n'.join(out), errors='strict'
     )
 
     print(f'EXT_LINKS={len(links)}')

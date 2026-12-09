@@ -7,7 +7,7 @@ UPDATE_EXPECTED=1 python3 -m unittest tests.test_links
 and review the diff.
 """
 
-import contextlib, hashlib, importlib.util, io, json, os, re, shutil, subprocess, sys, tempfile, time, unittest, warnings
+import contextlib, hashlib, importlib.util, io, json, os, re, shutil, subprocess, sys, tempfile, time, unittest
 
 from tests.archive_fixture import ROOT, slurp
 
@@ -457,9 +457,7 @@ class Importable(unittest.TestCase):
             with (
                 contextlib.redirect_stdout(out),
                 contextlib.redirect_stderr(err),
-                warnings.catch_warnings(),
             ):
-                warnings.simplefilter('ignore', ResourceWarning)
                 self.assertEqual(0, module.main(run.argv()))
             self.assertEqual('', err.getvalue())
             return dict(l.split('=', 1) for l in out.getvalue().split())
