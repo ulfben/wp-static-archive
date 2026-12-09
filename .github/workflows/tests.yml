@@ -97,10 +97,13 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
+      - name: Install Apache (the other private server lib/serve.py can run)
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends apache2
       - name: Tests (offline, standard library only)
         run: python -m unittest discover -s tests -t . -v
         env:
           WP_STATIC_ARCHIVE_TEST_NGINX: '1'   # the runner has nginx: lib/serve.py's tests run, not skip
+          WP_STATIC_ARCHIVE_TEST_APACHE: '1'  # and Apache: its serve_apache() tests run too
           PYTHONWARNINGS: error::DeprecationWarning,error::SyntaxWarning   # the tool's own scripts too, so we hear before Python removes something
       - name: Type-check the site list and publish reports
         if: matrix.python == '3.10'
