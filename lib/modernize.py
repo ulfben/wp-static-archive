@@ -1067,7 +1067,9 @@ def load_theme_css(folder):
                 css = re.sub(
                     r'/\*.*?\*/',
                     '',
-                    common.read_text(os.path.join(folder, name)),
+                    common.read_text(
+                        os.path.join(folder, name), errors='surrogateescape'
+                    ),
                     flags=re.S,
                 )
                 out[f'themes/{name[:-4]}/'] = re.sub(r'\s*\n\s*', '', css).strip()
@@ -1123,7 +1125,9 @@ _uses_jq = {}
 
 def file_uses_jquery(path):
     if path not in _uses_jq:
-        _uses_jq[path] = bool(re.search(r'\bjQuery\b', common.read_text(path)))
+        _uses_jq[path] = bool(
+            re.search(r'\bjQuery\b', common.read_text(path, errors='surrogateescape'))
+        )
     return _uses_jq[path]
 
 
@@ -1164,8 +1168,10 @@ def lightbox(page, t, done):
     if not PHOTO_LINK.search(t) or 'archive-lightbox.js' in t or '</head>' not in t:
         return t
     dest = os.path.join(SITE, 'archive-lightbox.js')
-    if not os.path.isfile(dest) or common.read_text(dest) != common.read_text(VIEWER):
-        common.write_text(dest, common.read_text(VIEWER))
+    if not os.path.isfile(dest) or common.read_text(
+        dest, errors='surrogateescape'
+    ) != common.read_text(VIEWER, errors='surrogateescape'):
+        common.write_text(dest, common.read_text(VIEWER, errors='surrogateescape'))
     done.add('photo viewer: archive-lightbox.js')
     return t.replace(
         '</head>', f'<script src="{ref_from(page, dest)}" defer></script>\n</head>', 1
@@ -1289,7 +1295,7 @@ def skipped(name, f):
 
 
 def run_rules(f, rules):
-    t = old = common.read_text(f)
+    t = old = common.read_text(f, errors='surrogateescape')
     done = set()
     for name, rule in rules:
         if not skipped(name, f):

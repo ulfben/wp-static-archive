@@ -12,8 +12,8 @@ every call site.
 """
 
 import os
+import secrets
 import stat
-import tempfile
 from collections.abc import Iterator, Sequence
 from typing import NamedTuple
 
@@ -39,7 +39,7 @@ def _not_a_link(path: str) -> None:
         os.unlink(path)
 
 
-def read_text(path: str | os.PathLike[str], errors: str = 'surrogateescape') -> str:
+def read_text(path: str | os.PathLike[str], *, errors: str) -> str:
     with open(_prepare(path), encoding='utf-8', errors=errors) as fh:
         return fh.read()
 
@@ -58,12 +58,6 @@ def write_bytes(path: str | os.PathLike[str], data: bytes) -> None:
     _not_a_link(path)
     with open(path, 'wb') as fh:
         fh.write(data)
-
-
-def _umask() -> int:
-    mask = os.umask(0)
-    os.umask(mask)
-    return mask
 
 
 def write_atomic(
@@ -86,14 +80,20 @@ def write_atomic(
         kept = stat.S_IMODE(os.stat(path).st_mode)
     except FileNotFoundError:
         kept = None
-    fd, tmp = tempfile.mkstemp(
-        dir=folder, prefix='.' + os.path.basename(path) + '.', suffix='.tmp'
-    )
+    prefix = '.' + os.path.basename(path) + '.'
+    while True:
+        tmp = os.path.join(folder, prefix + secrets.token_hex(8) + '.tmp')
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+        except FileExistsError:
+            continue
+        break
     try:
         with os.fdopen(fd, 'wb') as fh:
             fh.write(data.encode('utf-8', errors) if isinstance(data, str) else data)
         wanted = mode if mode is not None else kept
-        os.chmod(tmp, wanted if wanted is not None else 0o666 & ~_umask())
+        if wanted is not None:
+            os.chmod(tmp, wanted)
         os.replace(tmp, path)
     except BaseException:
         try:

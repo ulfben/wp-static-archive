@@ -9,15 +9,11 @@ and review the diff.
 
 import json, os, re, shutil, subprocess, sys, tempfile, time, unittest
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from tests.archive_fixture import ROOT, slurp
+
 FIX = os.path.join(ROOT, 'tests', 'fixtures', 'links')
 EXPECTED = os.path.join(ROOT, 'tests', 'expected', 'links')
 LINKS = os.path.join(ROOT, 'lib', 'links.py')
-
-
-def slurp(f):
-    with open(f, encoding='utf-8') as fh:
-        return fh.read()
 
 
 class Run:

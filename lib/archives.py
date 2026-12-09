@@ -368,7 +368,9 @@ def kept_block(site):
     way a deploy does, so the private server serves the site's own rules."""
     snippet = os.path.join(NGINX_DIR, 'snippets', f'static-archive-{site.host}.conf')
     try:
-        return saved_block(common.read_text(snippet), site.path)
+        return saved_block(
+            common.read_text(snippet, errors='surrogateescape'), site.path
+        )
     except FileNotFoundError:
         return None
 

@@ -2180,7 +2180,7 @@ def main(argv=None):
         )
     if a.kept and a.server == 'apache':
         ap.error('--kept is an nginx block; Apache is served from .archive/routes.json')
-    kept = common.read_text(a.kept) if a.kept else None
+    kept = common.read_text(a.kept, errors='surrogateescape') if a.kept else None
     return check_archive(
         a.archive,
         public=a.public,

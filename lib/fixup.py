@@ -319,7 +319,7 @@ def apply_text_rules(f):
         ):
             continue
         if text is None:
-            text = new = common.read_text(f)
+            text = new = common.read_text(f, errors='surrogateescape')
         if r.get('regex', '').lower() in ('yes', 'true', '1'):
             new, n = re.subn(r['find'], r['replace'], new)
         else:
@@ -798,7 +798,7 @@ moved_from = {v: k for k, v in moved.items()}
 def process(f):
     outdir, src = os.path.dirname(f), rel_to_site(f)
     refdir = os.path.dirname(moved_from.get(f, f))  # where wget wrote its links for
-    text = common.read_text(f)
+    text = common.read_text(f, errors='surrogateescape')
 
     def sub_css(mo):
         if CSSVAR_BEFORE.search(mo.string, max(0, mo.start() - 200), mo.start()):
@@ -983,7 +983,7 @@ FLASH_NAG = [  # "Get the latest Flash Player" placeholders around a replaced pl
     ),
 ]
 for f in list(all_files(('.html',))):
-    text = common.read_text(f)
+    text = common.read_text(f, errors='surrogateescape')
     new = A_TAG.sub(flash_link, text)
     new = SWF_SCRIPT.sub(swfobject_player, new)
     new = YT_OBJECT.sub(youtube_object, new)
@@ -999,7 +999,7 @@ for f in list(all_files(('.html',))):
 # but crawlers follow it, often to images that never existed.
 LOWSRC = re.compile(r'\s+lowsrc\s*=\s*("[^"]*"|\'[^\']*\'|[^\s>]+)', re.I)
 for f in list(all_files(('.html',))):
-    text = common.read_text(f)
+    text = common.read_text(f, errors='surrogateescape')
     new = LOWSRC.sub('', text)
     if new != text:
         common.write_text(f, new)
@@ -1020,7 +1020,7 @@ def cssvar_url(m, folder):
 
 
 for f in list(all_files(('.html', '.css'))):
-    text = common.read_text(f)
+    text = common.read_text(f, errors='surrogateescape')
     folder = posixpath.dirname(rel_to_site(f))
     new = CSSVAR_URL.sub(lambda m: cssvar_url(m, folder), text)
     if new != text:
@@ -1057,13 +1057,15 @@ VIDEO_JS = """// Static archive: plays video links in a pop-up, as the old Flash
 })();
 """
 video_pages = [
-    f for f in all_files(('.html',)) if 'archive-video' in common.read_text(f)
+    f
+    for f in all_files(('.html',))
+    if 'archive-video' in common.read_text(f, errors='surrogateescape')
 ]
 if video_pages:
     js_path = os.path.join(SITE, 'archive-video.js')
     common.write_text(js_path, VIDEO_JS)
     for f in video_pages:
-        text = common.read_text(f)
+        text = common.read_text(f, errors='surrogateescape')
         if 'archive-video.js' in text or '</head>' not in text:
             continue
         ref = os.path.relpath(js_path, os.path.dirname(f)).replace(os.sep, '/')
