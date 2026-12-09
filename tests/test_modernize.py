@@ -7,8 +7,7 @@ from pathlib import Path
 import re
 import shutil
 
-from tests.archive_fixture import ArchiveFixture
-from tests.test_links import ROOT, slurp
+from tests.archive_fixture import ArchiveFixture, ROOT, slurp
 
 
 class Modernize(ArchiveFixture):
