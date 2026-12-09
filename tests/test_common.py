@@ -26,7 +26,7 @@ class Common(unittest.TestCase):
 
     def test_surrogateescape_round_trip(self):
         path = self.file('page.html', b'caf\xe9')
-        text = common.read_text(path)
+        text = common.read_text(path, errors='surrogateescape')
         self.assertIn('\udce9', text)
         common.write_text(path, text)
         self.assertEqual(path.read_bytes(), b'caf\xe9')
@@ -75,6 +75,14 @@ class Common(unittest.TestCase):
         self.assertEqual(path.read_bytes(), b'\x00\xff')
         common.write_atomic(path, 'caf\udce9')
         self.assertEqual(path.read_bytes(), b'caf\xe9')
+
+    def test_atomic_write_does_not_change_the_umask(self):
+        before = os.umask(0)
+        os.umask(before)
+        common.write_atomic(self.root / 'new.txt', 'new')
+        after = os.umask(0)
+        os.umask(after)
+        self.assertEqual(before, after)
 
     def test_page_walk_skips_archive_folders(self):
         page = self.file('one/index.html')

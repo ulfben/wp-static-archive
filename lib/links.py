@@ -247,7 +247,7 @@ def external(href):
 
 links = []  # (file, url, is_text)
 for f in sorted(common.walk_pages(SITE)):
-    t = SCRIPT.sub('', common.read_text(f))
+    t = SCRIPT.sub('', common.read_text(f, errors='surrogateescape'))
     for m in A_TAG.finditer(t):
         if SNAP_CLASS in m.group(1) or WAS in m.group(1):
             continue
@@ -552,7 +552,7 @@ CSS = (
 STYLE = re.compile(r'<style id="archive-links">.*?</style>\n?', re.S)
 
 for f in sorted({f for f, _, _ in links}):
-    t = old = common.read_text(f)
+    t = old = common.read_text(f, errors='surrogateescape')
     ts = date_of(f)
     masked = {}
 
