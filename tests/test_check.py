@@ -474,6 +474,161 @@ class Pieces(unittest.TestCase):
             self.assertEqual(check.main(['/nowhere']), 2)
         self.assertEqual(err.getvalue(), 'error: bad list\n')
 
+    def test_a_known_result_reads_as_the_same_report(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        out = Path(temporary.name)
+        target = check.Target(
+            SITE,
+            'http://127.0.0.1:1/',
+            True,
+            source='example.org_2010, served privately',
+        )
+        second = check.Target(
+            SITE,
+            'http://127.0.0.1:2/',
+            True,
+            source='example.org_2010, served privately',
+        )
+        results = [
+            {
+                'url': SITE + 'index.html',
+                'page': 'index.html',
+                'reasons': ['front page'],
+                'widths': [
+                    seen(
+                        final_url=SITE,
+                        seconds=1.2,
+                        screenshot='index.desktop.candidate.png',
+                        console=[
+                            {
+                                'text': 'undefinedFunction is not defined',
+                                'where': SITE + 'index.html:7',
+                            }
+                        ],
+                        failed=[
+                            {
+                                'url': SITE + 'missing.jpg',
+                                'kind': 'own',
+                                'why': 'HTTP 404',
+                            }
+                        ],
+                        mixed=['http://img.example.net/a.jpg'],
+                        outside=[
+                            {
+                                'url': 'https://cdn.example.com/lib.js',
+                                'host': 'cdn.example.com',
+                                'type': 'script',
+                                'sent': False,
+                            }
+                        ],
+                        behaviour={
+                            'seconds': 0.4,
+                            'tests': [{'component': 'lightbox', 'ok': True}],
+                        },
+                    )
+                ],
+            },
+            {
+                'url': SITE + 'sub/index.html',
+                'page': 'sub/index.html',
+                'reasons': ['one of each template'],
+                'widths': [
+                    seen(
+                        width='phone',
+                        final_url=SITE,
+                        seconds=2.0,
+                        screenshot='sub.desktop.candidate.png',
+                        timed_out=True,
+                    )
+                ],
+            },
+        ]
+        against = {
+            'kind': 'live',
+            'target': second,
+            'results': [
+                {
+                    'url': SITE + 'index.html',
+                    'page': 'index.html',
+                    'reasons': ['front page'],
+                    'widths': [
+                        seen(
+                            final_url=SITE,
+                            seconds=1.5,
+                            screenshot='index.desktop.live.png',
+                            layout=[layout_item(x=2.0)],
+                        )
+                    ],
+                }
+            ],
+        }
+
+        class Fixed:
+            def astimezone(self):
+                return self
+
+            def isoformat(self, timespec):
+                return '2026-12-09T12:00:00+00:00'
+
+        class FixedDatetime:
+            @staticmethod
+            def now():
+                return Fixed()
+
+        with (
+            patch.object(check.time, 'monotonic', return_value=100.0),
+            patch.object(check.datetime, 'datetime', FixedDatetime),
+        ):
+            data, text = check.write_reports(
+                target,
+                results,
+                str(out),
+                'example.org_2010',
+                95.0,
+                [{'page': 'index.html', 'reasons': ['front page']}],
+                against,
+            )
+
+        self.assertEqual(
+            text,
+            f"""\
+check of https://example.org/2010/ (example.org_2010, served privately), 2026-12-09T12:00:00+00:00
+2 pages in 5 s: 2 errors, 2 warnings, 1 timed out; 1 outside hosts for review, 0 embedded; screenshots in {out}/example.org_2010
+
+Sample for screenshots (desktop and phone):
+  https://example.org/2010/index.html  front page
+https://example.org/2010/index.html  desktop  HTTP 200  1.2 s  index.desktop.candidate.png | index.desktop.live.png
+  error    script: undefinedFunction is not defined (https://example.org/2010/index.html:7)
+  error    did not load: https://example.org/2010/missing.jpg (HTTP 404)
+  warning  mixed content (http on an https site): http://img.example.net/a.jpg
+  behaviour  lightbox ok  0.4 s
+https://example.org/2010/sub/index.html  phone  HTTP 200  2.0 s  sub.desktop.candidate.png
+  warning  timed out after 2.0 s; what was seen so far is listed
+
+Layout against the live archive (for a person to judge; not a pass or fail):
+  screenshot pairs: {out}/example.org_2010.pairs.html
+  1 of 1 pairs have layout differences; 1 elements compared, 1 differences
+  https://example.org/2010/index.html  desktop  index.desktop.candidate.png | index.desktop.live.png
+    layout  1 of 1 elements differ (1 added)
+    layout  p "text" only in the live archive (2,0 10x10)
+
+Outside requests for review (the page may need them to work or look right: in the archive, or gone?), not sent:
+  cdn.example.com  script 1  on 1 pages  e.g. https://cdn.example.com/lib.js
+""",
+        )
+        self.assertEqual(data['errors'], 2)
+        self.assertEqual(data['warnings'], 2)
+        self.assertEqual(data['against']['elements_different'], 1)
+        self.assertEqual(data['sample'][0]['reasons'], ['front page'])
+        pairs = (out / 'example.org_2010.pairs.html').read_text(encoding='utf-8')
+        first = '<h1>Screenshot pairs: https://example.org/2010/ against the live archive</h1>'
+        section = '<h2>https://example.org/2010/index.html <small>desktop</small></h2>'
+        self.assertIn(first, pairs)
+        self.assertIn(section, pairs)
+        self.assertLess(pairs.index(first), pairs.index(section))
+        self.assertIn('1 of 1 elements differ (1 added)', pairs)
+
 
 class Sample(unittest.TestCase):
     def setUp(self):
