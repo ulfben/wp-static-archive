@@ -1,6 +1,6 @@
 """Every script at least parses: bash, Python and PHP."""
 
-import glob, os, py_compile, re, shutil, subprocess, tempfile, unittest
+import glob, os, py_compile, re, shutil, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PYTHON = [os.path.join(ROOT, 'wp-static-archive')] + glob.glob(
@@ -13,6 +13,26 @@ class Syntax(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             for f in PYTHON:
                 py_compile.compile(f, cfile=os.path.join(tmp, 'x.pyc'), doraise=True)
+
+    def test_helpers_run_isolated(self):
+        # lib/build.sh runs these with python3 -I, which leaves lib/ off the
+        # path: each helper must put its own folder there before importing one.
+        helpers = (
+            'fixup.py',
+            'inventory.py',
+            'links.py',
+            'modernize.py',
+            'report.py',
+            'routes.py',
+            'sites.py',
+        )
+        for name in helpers:
+            p = subprocess.run(
+                [sys.executable, '-I', os.path.join(ROOT, 'lib', name), '--help'],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(p.returncode, 0, f'{name}: {p.stderr}')
 
     @unittest.skipUnless(shutil.which('bash'), 'no bash')
     def test_bash(self):

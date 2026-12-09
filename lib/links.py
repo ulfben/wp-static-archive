@@ -47,6 +47,10 @@ twice changes nothing the second time.
 import argparse, calendar, concurrent.futures, csv, datetime, html, json, os, re, socket, ssl, sys, time
 import urllib.error, urllib.parse, urllib.request
 
+# lib/ itself, which `python3 -I` leaves off the path: common.py is next to this.
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import common  # noqa: E402
+
 ap = argparse.ArgumentParser()
 ap.add_argument(
     '--site', required=True, help='archive root for this path, e.g. WORK/2015'
@@ -103,17 +107,6 @@ WAYBACK_HOSTS = (
     'wayback.archive.org',
 )
 ACTIONS = ('keep', 'annotate', 'wayback')
-
-
-def read(f):
-    return open(f, encoding='utf-8', errors='surrogateescape').read()
-
-
-def put(f, text):
-    if os.path.exists(f) and os.stat(f).st_nlink > 1:
-        os.unlink(f)  # a hard link into the install: never write through it
-    with open(f, 'w', encoding='utf-8', errors='surrogateescape') as fh:
-        fh.write(text)
 
 
 def bare(host):
@@ -238,14 +231,6 @@ SNAP_LINK = re.compile(r'\s?<a class="' + SNAP_CLASS + r'"[^>]*>.*?</a>', re.S)
 SCRIPT = re.compile(r'<script\b.*?</script>|<!--.*?-->', re.I | re.S)
 
 
-def pages():
-    for d, dirs, files in os.walk(SITE):
-        dirs[:] = [x for x in dirs if x != '.archive']
-        for f in files:
-            if f.endswith('.html'):
-                yield os.path.join(d, f)
-
-
 def external(href):
     """The href as an outbound http(s) URL, or None."""
     u = html.unescape(href).strip()
@@ -261,8 +246,8 @@ def external(href):
 
 
 links = []  # (file, url, is_text)
-for f in sorted(pages()):
-    t = SCRIPT.sub('', read(f))
+for f in sorted(common.walk_pages(SITE)):
+    t = SCRIPT.sub('', common.read_text(f))
     for m in A_TAG.finditer(t):
         if SNAP_CLASS in m.group(1) or WAS in m.group(1):
             continue
@@ -569,7 +554,7 @@ CSS = (
 STYLE = re.compile(r'<style id="archive-links">.*?</style>\n?', re.S)
 
 for f in sorted({f for f, _, _ in links}):
-    t = old = read(f)
+    t = old = common.read_text(f)
     ts = date_of(f)
     masked = {}
 
@@ -635,7 +620,7 @@ for f in sorted({f for f, _, _ in links}):
     if SNAP_CLASS in t and '</head>' in t:
         t = t.replace('</head>', f'<style id="archive-links">{CSS}</style>\n</head>', 1)
     if t != old and not a.report_only:
-        put(f, t)
+        common.write_text(f, t)
 
 
 # ------------------------------------------------------------------ report

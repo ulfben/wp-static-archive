@@ -49,7 +49,7 @@ shfmt 3.15.0, Ruff 0.17.6, actionlint 1.7.12, and mypy 2.4.1.
   ruff check
   ruff format --check --output-format=concise
   actionlint -shellcheck= -pyflakes=
-  mypy --python-version 3.10 --strict lib/sites.py lib/report.py
+  mypy --python-version 3.10 --strict lib/common.py lib/sites.py lib/report.py
   PYTHONWARNINGS=error::DeprecationWarning,error::SyntaxWarning \
     python3 -m unittest discover -s tests -t . -v
 )
