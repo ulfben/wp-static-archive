@@ -91,6 +91,12 @@ first_post=$(wp post create --post_status=publish --post_title='First Post' \
   --post_date='2015-05-01 10:00:00' --post_content='The first archive post.' --porcelain)
 wp post create --post_status=publish --post_title='Second Post' \
   --post_date='2015-05-02 10:00:00' --post_content='The second archive post.'
+# A post linking its own trackback address. WordPress redirects a GET of it to
+# the post; the mirror rejects the address (it also takes a POST), so the
+# archive must carry the redirect instead of a broken link.
+wp post create --post_status=publish --post_title='Trackback Post' \
+  --post_name='trackback-post' --post_date='2015-05-03 10:00:00' \
+  --post_content='The trackback post. <a href="/2015/trackback-post/trackback/">Trackbacks</a>.'
 
 # Generate two local images so the gallery exercises actual media files.
 # The dollar-prefixed names below are PHP variables.
@@ -341,6 +347,9 @@ assert r['schema_version'] == 1 and r['deny'] == ['dotfiles', 'php'], r
 assert r['path'] == '/2015/' and r['protected'] == ['/2015/protected/'], r
 assert {x['from'] for x in r['redirects'] if x['source'] == 'redirection'} >= \
     {'/2015/old-about/', '/2015/old-gallery/'}, r['redirects']
+assert [x for x in r['redirects'] if x['from'] == '/2015/trackback-post/trackback/'] == \
+    [{'from': '/2015/trackback-post/trackback/', 'to': '/2015/trackback-post/',
+      'code': 301, 'source': 'moved'}], r['redirects']
 PY
 ./wp-static-archive verify 2015 | tee /tmp/verify.log || {
   cat "${XDG_STATE_HOME:-$HOME/.local/state}/wp-static-archive/verify/example.org_2015.txt" || true
@@ -413,6 +422,15 @@ check_redirect() {
 }
 check_redirect old-about/ 301 about/
 check_redirect old-gallery/ 302 gallery/
+# A trackback address is rejected from the mirror, so it has no file; the
+# redirect WordPress sends is in routes.json, and the link is not broken.
+check_redirect trackback-post/trackback/ 301 trackback-post/
+grep -Fxq 'trackback-post/trackback' "$(live)/.archive/missing.txt" &&
+  fail 'the trackback link is still reported as a broken link'
+[[ ! -e "$(live)/trackback-post/trackback/index.html" ]] ||
+  fail 'the archive gained a page for the trackback address'
+[[ $(curl -fsSL --max-time 5 "${url}trackback-post/trackback/") == *'The trackback post.'* ]] ||
+  fail 'following the trackback link did not reach the post'
 
 echo '=== Rebuild the same archive and preserve a hand-edited nginx rule ==='
 sed -i '/    index index.html;/a\    location = /2015/hand-edited/ { return 204; }' "$snippet"

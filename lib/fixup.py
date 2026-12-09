@@ -637,6 +637,28 @@ def fix_ref(raw, refdir, src, outdir=None):
     if rel_to_site(local).startswith('..'):
         return None  # points above the archive
     t = file_for(local, query)
+    # WordPress answers a post's trackback address with a redirect to the post:
+    # a GET of /post/trackback/ answers 302 /post/. The address is rejected from
+    # the mirror on purpose (it also takes a POST, and some versions answer a
+    # GET with trackback XML), so a link to it has no file here. Give it the
+    # redirect the live site sends, like the other old addresses, rather than
+    # reporting it missing. A page that really is named /trackback/ found above
+    # wins.
+    tb = re.fullmatch(r'(.*?)/trackback/?', path, re.I) if not query else None
+    if not t and tb:
+        parent = os.path.normpath(os.path.join(base_dir, tb.group(1)))
+        target = file_for(parent, '')
+        if target and target.endswith('.html'):
+            old = rel_to_site(local) + ('/' if path.endswith('/') else '')
+            new = rel_to_site(target)
+            if new.endswith('index.html'):
+                new = new[: -len('index.html')]
+            elif new.endswith('.html'):
+                new = new[: -len('.html')] + '/'
+            pair = (SUB + '/' + old, SUB + '/' + new)
+            if pair not in redirects:
+                redirects.append(pair)
+            return None
     if t:
         if changed or (not query and local in moved):
             new = make_ref(t, outdir, frag)
