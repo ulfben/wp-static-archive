@@ -209,11 +209,31 @@ class Modernize(ArchiveFixture):
     def test_fix_list_names_an_unknown_rule(self):
         fixes = self.work / 'fixes.txt'
         fixes.write_text('why: typo\nskip: jqeury\n', encoding='utf-8')
-        with self.assertRaises(SystemExit) as raised:
-            self.run_tool('--cache', self.cache, '--fixes', fixes)
-        self.assertIn(
-            'skip: jqeury is not a modernize rule', str(raised.exception.code)
+        spec = importlib.util.spec_from_file_location(
+            'modernize_under_test', Path(ROOT) / 'lib' / 'modernize.py'
         )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        argv = [
+            '--site',
+            str(self.site),
+            '--sub',
+            '/2010',
+            '--url',
+            'https://example.org/2010/',
+            '--reports',
+            str(self.reports),
+            '--cache',
+            str(self.cache),
+            '--themes',
+            str(self.fixture / 'themes'),
+            '--fixes',
+            str(fixes),
+        ]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(2, module.main(argv))
+        self.assertIn('skip: jqeury is not a modernize rule', err.getvalue())
 
     def test_second_run_reports_no_changes(self):
         self.assertGreater(int(self.modernize()['MODERNIZED']), 0)

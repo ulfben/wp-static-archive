@@ -132,6 +132,15 @@ class Cli(unittest.TestCase):
             self.jobs[-1][-1], os.path.join(self.tmp, 'c', 'example.org', '2015')
         )
 
+    def test_a_broken_list_of_sites_is_a_usage_error(self):
+        path = os.path.join(self.tmp, 'sites')
+        with open(path, 'w', encoding='utf-8') as fh:
+            fh.write('not a site line\n')
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(cli.main(['list']), 2)
+        self.assertIn('expected URL, install, archive folder', err.getvalue())
+
     def test_read_only_commands_refuse_a_site_that_is_not_live(self):
         code, _, _ = self.run_cli('compare', '--snapshot', self.tmp, '2016')
         self.assertIn('not live', code)

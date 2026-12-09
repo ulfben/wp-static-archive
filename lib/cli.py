@@ -732,7 +732,6 @@ def main(argv=None):
         return 0
     if a.command in CHANGES:
         hold_lock(' '.join(argv))  # before the list of sites is read
-    known = sitelist.load()
     run = {
         'build': do_build,
         'deploy': do_deploy,
@@ -751,6 +750,7 @@ def main(argv=None):
         'check': do_check,
     }
     try:
+        known = sitelist.load()
         return run[a.command](a, known) or 0
     except common.UsageError as e:
         print(f'error: {e}', file=sys.stderr)

@@ -1237,7 +1237,7 @@ def skip_rules(path):
             out.append(cur)
     for r in out:
         if r['skip'] not in NAMES:
-            sys.exit(
+            raise common.UsageError(
                 f'{path}:{r["line"]}: skip: {r["skip"]} is not a modernize rule '
                 f'(the rules: {", ".join(NAMES)})'
             )
@@ -1344,7 +1344,11 @@ def main(argv=None):
     )
     args = ap.parse_args(argv)
     site = common.Site(os.path.abspath(args.site), args.url, args.sub.rstrip('/'))
-    run(site, args)
+    try:
+        run(site, args)
+    except common.UsageError as e:
+        print(f'error: {e}', file=sys.stderr)
+        return 2
     return 0
 
 

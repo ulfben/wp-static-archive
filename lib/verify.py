@@ -777,7 +777,7 @@ def main(chosen, live, tag=''):
             fh.write('\n')
         sites.append(s)
     if not sites:
-        sys.exit('no archives matched')
+        raise common.UsageError('no archives matched')
     w = max(len(s.name) for s in sites)
     print(f'{"archive":<{w}}  ' + '  '.join(h for _, h in COLS) + '  problems')
     for s in sites:

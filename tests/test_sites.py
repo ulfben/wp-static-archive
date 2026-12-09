@@ -4,6 +4,7 @@ import os, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'lib'))
+import common  # noqa: E402
 import sites  # noqa: E402
 from sites import Site  # noqa: E402
 
@@ -110,9 +111,9 @@ class List(unittest.TestCase):
         self.assertEqual(len(sites.load(self.config)), 1)
         with open(path, 'a', encoding='utf-8') as fh:
             fh.write('https://conf.example/2016/ /srv/wp /srv/static/2016 live\n')
-        with self.assertRaises(SystemExit) as e:
+        with self.assertRaises(common.UsageError) as e:
             sites.load(self.config)
-        self.assertIn('sites:4', str(e.exception.code))
+        self.assertIn('sites:4', str(e.exception))
 
     def test_a_bad_site_url_is_refused_at_the_row(self):
         path = os.path.join(self.config, 'sites')
@@ -120,9 +121,9 @@ class List(unittest.TestCase):
             with self.subTest(url=url):
                 with open(path, 'w', encoding='utf-8') as fh:
                     fh.write(f'# mine\n\n{url}\t/srv/wp\t/srv/static\tlive\n')
-                with self.assertRaises(SystemExit) as exc:
+                with self.assertRaises(common.UsageError) as exc:
                     sites.load(self.config)
-                self.assertIn(f'{path}:3: not a site URL', str(exc.exception.code))
+                self.assertIn(f'{path}:3: not a site URL', str(exc.exception))
 
     def test_a_hand_edited_url_without_a_trailing_slash_is_normalized(self):
         path = os.path.join(self.config, 'sites')

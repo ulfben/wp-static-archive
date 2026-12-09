@@ -12,9 +12,11 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
+import common  # noqa: E402
 from tests.archive_fixture import ArchiveFixture, ROOT, slurp
 
 
@@ -402,6 +404,21 @@ class Importable(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
+
+    def test_parse_fixes_raises_a_usage_error_with_the_line(self):
+        module = self.fixup_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            fixes = Path(tmp) / 'fixes.txt'
+            fixes.write_text(
+                'why: a rule\nfiles: x.html\nnot-a-rule: y\n', encoding='utf-8'
+            )
+            with self.assertRaises(common.UsageError) as e:
+                module.parse_fixes(fixes)
+            self.assertIn('fixes.txt:3: expected why:', str(e.exception))
+            fixes.write_text('files: x.html\nremove: y\n', encoding='utf-8')
+            with self.assertRaises(common.UsageError) as e:
+                module.parse_fixes(fixes)
+            self.assertIn('every rule needs a why', str(e.exception))
 
     def test_site_rest_takes_its_host_and_path(self):
         rest = self.fixup_module().site_rest

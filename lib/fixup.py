@@ -88,7 +88,7 @@ def parse_fixes(path):
             line,
         )
         if not m:
-            sys.exit(
+            raise common.UsageError(
                 f'{path}:{n}: expected why:, files:, find:, replace:, regex:, remove:, allow:, protect:, restore:, from: or skip:, got: {line}'
             )
         cur.setdefault('line', n)
@@ -97,7 +97,7 @@ def parse_fixes(path):
         rules.append(cur)
     for r in rules:
         if not r.get('why'):
-            sys.exit(f'{path}:{r["line"]}: every rule needs a why:')
+            raise common.UsageError(f'{path}:{r["line"]}: every rule needs a why:')
         if not (
             'remove' in r
             or 'allow' in r
@@ -106,7 +106,7 @@ def parse_fixes(path):
             or ('restore' in r and 'from' in r)
             or ('find' in r and 'replace' in r)
         ):
-            sys.exit(
+            raise common.UsageError(
                 f'{path}:{r["line"]}: a rule needs remove:, allow:, protect:, skip:, restore: plus from:, or find: plus replace:'
             )
     return rules
@@ -1193,7 +1193,11 @@ def main(argv=None):
     )
     args = ap.parse_args(argv)
     site = common.Site(os.path.abspath(args.site), args.url, args.sub.rstrip('/'))
-    run(site, args)
+    try:
+        run(site, args)
+    except common.UsageError as e:
+        print(f'error: {e}', file=sys.stderr)
+        return 2
     return 0
 
 
