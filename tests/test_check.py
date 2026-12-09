@@ -25,6 +25,7 @@ from tests.archive_fixture import ROOT, nginx_here, write_archive
 sys.path.insert(0, os.path.join(ROOT, 'lib'))
 import archives  # noqa: E402
 import check  # noqa: E402
+import common  # noqa: E402
 import cli  # noqa: E402
 import sites  # noqa: E402
 
@@ -461,6 +462,17 @@ class Pieces(unittest.TestCase):
         ):
             self.assertEqual(check.main(['/nowhere']), 2)
         self.assertIn('pip install playwright', err.getvalue())
+
+    def test_a_usage_error_maps_to_status_2_with_the_usual_message(self):
+        err = io.StringIO()
+        with (
+            patch.object(
+                check, 'check_archive', side_effect=common.UsageError('bad list')
+            ),
+            contextlib.redirect_stderr(err),
+        ):
+            self.assertEqual(check.main(['/nowhere']), 2)
+        self.assertEqual(err.getvalue(), 'error: bad list\n')
 
 
 class Sample(unittest.TestCase):
@@ -1122,6 +1134,30 @@ class Browser(unittest.TestCase):
                 check.main([str(self.archive), '--public', '--against', 'live'])
         self.assertEqual(exited.exception.code, 2)
         self.assertIn('cannot be used with --public', err.getvalue())
+
+    def test_a_malformed_sites_list_is_a_usage_error(self):
+        config = self.work / 'sites'
+        config.write_text('not a site\n', encoding='utf-8')
+        err = io.StringIO()
+        with (
+            patch.object(check.sites, 'list_file', return_value=str(config)),
+            contextlib.redirect_stderr(err),
+        ):
+            code = check.main(
+                [
+                    str(self.archive),
+                    '--out',
+                    str(self.out),
+                    '--page',
+                    '',
+                    '--against',
+                    'live',
+                ]
+            )
+        self.assertEqual(code, 2)
+        self.assertRegex(
+            err.getvalue(), r'^error: .*sites:1: expected URL, install, archive folder'
+        )
 
     def test_a_page_that_never_yields_is_bounded(self):
         self.put(

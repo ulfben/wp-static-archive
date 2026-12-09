@@ -343,7 +343,12 @@ def apache_rules(r, htpasswd):
 
 
 def apache(a):
-    r = json.load(open(a.routes, encoding='utf-8'))
+    try:
+        r = json.loads(common.read_text(a.routes, errors='strict'))
+    except (OSError, ValueError) as e:
+        raise common.UsageError(
+            f'no .htaccess: cannot read the routes file {a.routes} ({e})'
+        ) from None
     out(apache_rules(r, a.htpasswd))
 
 

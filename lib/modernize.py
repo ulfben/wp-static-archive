@@ -1221,20 +1221,21 @@ def skip_rules(path):
     out, cur = [], {}
     if not path or not os.path.isfile(path):
         return out
-    for n, line in enumerate(open(path, encoding='utf-8'), 1):
-        line = line.rstrip('\n')
-        if line.startswith('#'):
-            continue
-        if not line.strip():
-            cur = {}
-            continue
-        m = re.match(r'^(\w+):\s?(.*)$', line)
-        if not m:
-            continue
-        cur.setdefault('line', n)
-        cur[m.group(1)] = m.group(2).strip()
-        if m.group(1) == 'skip':
-            out.append(cur)
+    with open(path, encoding='utf-8') as fh:
+        for n, line in enumerate(fh, 1):
+            line = line.rstrip('\n')
+            if line.startswith('#'):
+                continue
+            if not line.strip():
+                cur = {}
+                continue
+            m = re.match(r'^(\w+):\s?(.*)$', line)
+            if not m:
+                continue
+            cur.setdefault('line', n)
+            cur[m.group(1)] = m.group(2).strip()
+            if m.group(1) == 'skip':
+                out.append(cur)
     for r in out:
         if r['skip'] not in NAMES:
             raise common.UsageError(

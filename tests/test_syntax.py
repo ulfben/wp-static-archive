@@ -112,11 +112,8 @@ class Syntax(unittest.TestCase):
     def test_nothing_pipes_into_write_root(self):
         # `cmd FILE | write_root FILE` races: tee can empty FILE before cmd reads
         # it (an emptied nginx site config, in CI). replace_root is the way.
-        lines = (
-            open(os.path.join(ROOT, 'lib', 'build.sh'), encoding='utf-8')
-            .read()
-            .splitlines()
-        )
+        with open(os.path.join(ROOT, 'lib', 'build.sh'), encoding='utf-8') as fh:
+            lines = fh.read().splitlines()
         bad = [
             f'build.sh:{n}: {l.strip()}'
             for n, l in enumerate(lines, 1)

@@ -2181,18 +2181,22 @@ def main(argv=None):
     if a.kept and a.server == 'apache':
         ap.error('--kept is an nginx block; Apache is served from .archive/routes.json')
     kept = common.read_text(a.kept, errors='surrogateescape') if a.kept else None
-    return check_archive(
-        a.archive,
-        public=a.public,
-        against=a.against,
-        pages=a.pages,
-        jobs=a.jobs,
-        kept=kept,
-        out=a.out,
-        tag=a.tag,
-        page=a.page,
-        server=a.server,
-    )
+    try:
+        return check_archive(
+            a.archive,
+            public=a.public,
+            against=a.against,
+            pages=a.pages,
+            jobs=a.jobs,
+            kept=kept,
+            out=a.out,
+            tag=a.tag,
+            page=a.page,
+            server=a.server,
+        )
+    except common.UsageError as e:
+        print(f'error: {e}', file=sys.stderr)
+        return 2
 
 
 if __name__ == '__main__':
