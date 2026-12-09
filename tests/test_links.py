@@ -7,7 +7,7 @@ UPDATE_EXPECTED=1 python3 -m unittest tests.test_links
 and review the diff.
 """
 
-import json, os, re, shutil, subprocess, sys, tempfile, time, unittest
+import contextlib, hashlib, importlib.util, io, json, os, re, shutil, subprocess, sys, tempfile, time, unittest, warnings
 
 from tests.archive_fixture import ROOT, slurp
 
@@ -35,10 +35,8 @@ class Run:
         os.makedirs(self.reports)
         self.mode, self.hosts = mode, hosts
 
-    def run(self, *extra):
+    def argv(self, *extra):
         cmd = [
-            sys.executable,
-            LINKS,
             '--site',
             self.site,
             '--sub',
@@ -59,7 +57,15 @@ class Run:
         ]
         if self.hosts:
             cmd += ['--hosts', os.path.join(FIX, 'link-hosts.txt')]
-        p = subprocess.run(cmd, capture_output=True, text=True, encoding='utf-8')
+        return cmd
+
+    def run(self, *extra):
+        p = subprocess.run(
+            [sys.executable, LINKS, *self.argv(*extra)],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+        )
         if p.returncode:
             raise AssertionError(f'links.py failed:\n{p.stderr}')
         if re.search(r'^(checking|looking up) ', p.stderr, re.M):
@@ -409,3 +415,65 @@ class Encoding(unittest.TestCase):
             server.shutdown()
             server.server_close()
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class Importable(unittest.TestCase):
+    def test_import_parses_nothing_and_does_no_work(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                '-c',
+                f'import sys; sys.path.insert(0, {os.path.join(ROOT, "lib")!r}); '
+                'import links',
+            ],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+        )
+        self.assertEqual('', result.stdout)
+        self.assertEqual('', result.stderr)
+        self.assertEqual(0, result.returncode)
+
+    def test_main_twice_starts_clean(self):
+        run = Run('annotate')
+        self.addCleanup(run.close)
+        spec = importlib.util.spec_from_file_location('links_under_test', LINKS)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        def tree():
+            files = {}
+            for d, _, names in os.walk(run.site):
+                for name in names:
+                    path = os.path.join(d, name)
+                    with open(path, 'rb') as fh:
+                        files[os.path.relpath(path, run.site)] = hashlib.sha256(
+                            fh.read()
+                        ).hexdigest()
+            return files
+
+        def build():
+            out, err = io.StringIO(), io.StringIO()
+            with (
+                contextlib.redirect_stdout(out),
+                contextlib.redirect_stderr(err),
+                warnings.catch_warnings(),
+            ):
+                warnings.simplefilter('ignore', ResourceWarning)
+                self.assertEqual(0, module.main(run.argv()))
+            self.assertEqual('', err.getvalue())
+            return dict(l.split('=', 1) for l in out.getvalue().split())
+
+        first = build()
+        self.assertEqual(int(first['EXT_LINKS']), len(module.links))
+        second = build()
+        # The first run rewrote and annotated some links, so the second finds
+        # fewer; what matters is that it does not carry the first run's list.
+        self.assertEqual(int(second['EXT_LINKS']), len(module.links))
+        self.assertEqual(first['EXT_ANNOTATED'], second['EXT_ANNOTATED'])
+        changed = tree()
+        report = run.report()
+        third = build()
+        self.assertEqual(second, third)
+        self.assertEqual(changed, tree())
+        self.assertEqual(report, run.report())
