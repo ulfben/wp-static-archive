@@ -235,6 +235,26 @@ class Routes(unittest.TestCase):
         self.assertEqual(b'', p.stdout)
         self.assertIn(b'php', p.stderr)
 
+    def test_apache_refuses_a_routes_file_it_cannot_read(self):
+        missing = self.routes.parent / 'missing.json'
+        for path, why in ((missing, b'cannot read'), (self.routes, b'cannot read')):
+            if path == self.routes:
+                self.routes.write_text('{not json', encoding='utf-8')
+            p = subprocess.run(
+                [
+                    sys.executable,
+                    '-I',
+                    str(ROUTES),
+                    'apache',
+                    '--routes',
+                    str(path),
+                ],
+                capture_output=True,
+            )
+            self.assertEqual(2, p.returncode)
+            self.assertEqual(b'', p.stdout)
+            self.assertIn(why, p.stderr)
+
     def test_apache_skips_an_optional_rule_it_cannot_express(self):
         self.write()
         r = json.loads(self.routes.read_text(encoding='utf-8'))

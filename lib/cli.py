@@ -9,7 +9,7 @@ import sites as sitelist
 import submit
 
 LIB = os.path.dirname(os.path.realpath(__file__))
-VERSION = open(os.path.join(LIB, '..', 'VERSION'), encoding='utf-8').read().strip()
+VERSION = common.read_text(os.path.join(LIB, '..', 'VERSION'), errors='strict').strip()
 
 OVERVIEW = """\
 wp-static-archive: retire WordPress installs as static HTML archives.

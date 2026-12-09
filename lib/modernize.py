@@ -1221,8 +1221,7 @@ def skip_rules(path):
     out, cur = [], {}
     if not path or not os.path.isfile(path):
         return out
-    for n, line in enumerate(open(path, encoding='utf-8'), 1):
-        line = line.rstrip('\n')
+    for n, line in enumerate(common.read_text(path, errors='strict').splitlines(), 1):
         if line.startswith('#'):
             continue
         if not line.strip():
