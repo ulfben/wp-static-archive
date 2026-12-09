@@ -903,24 +903,14 @@ async def move_mouse_off_fades(page):
             return
 
 
-async def run_behaviour(page, target, seen, left):
-    """The interactions that prove what modernize adds still works: the photo
-    viewer, the CSS crossfades and native video. Only where their own markers
-    are on the page, after the screenshot and the layout measurement. A
-    failure is an error with the component, and is deduplicated against a
-    request that already failed."""
-    started = time.monotonic()
-    tests = []
+async def behaviour_navigated(page):
+    try:
+        return await page.evaluate('() => !!window.__archiveBehaviourNavigated')
+    except Exception:  # noqa: BLE001, the page or context went away
+        return True
 
-    async def wait_ms(seconds=BEHAVIOUR_TIMEOUT):
-        return int(max(250, min(seconds * 1000, (left() - 0.2) * 1000)))
 
-    async def navigated():
-        try:
-            return await page.evaluate('() => !!window.__archiveBehaviourNavigated')
-        except Exception:  # noqa: BLE001, the page or context went away
-            return True
-
+async def behaviour_lightbox(page, tests, wait_ms):
     async def image_shown(timeout):
         await page.wait_for_function(
             """() => {
@@ -931,10 +921,6 @@ async def run_behaviour(page, target, seen, left):
             }""",
             timeout=timeout,
         )
-
-    if seen.get('timed_out') or left() < 1:
-        seen['behaviour'] = {'seconds': 0.0, 'tests': tests}
-        return
 
     # The photo viewer: a photo link opens the dialog, the image loads, next
     # and previous move through its group, and close closes it.
@@ -1012,12 +998,14 @@ async def run_behaviour(page, target, seen, left):
                 )
                 tests.append({'component': 'lightbox', 'ok': True})
             except Exception as e:  # noqa: BLE001
-                away = await navigated()
+                away = await behaviour_navigated(page)
                 why = first_line(e)
                 if away:
                     why = 'the click navigated away instead of opening the viewer'
                 tests.append({'component': 'lightbox', 'ok': False, 'why': why})
 
+
+async def behaviour_slideshow(page, target, seen, tests):
     # A CSS crossfade is running before its interval is waited out: its N
     # children each have the archive-fade-N animation, and their images load.
     try:
@@ -1058,6 +1046,8 @@ async def run_behaviour(page, target, seen, left):
                 }
             )
 
+
+async def behaviour_videos(page, target, tests, wait_ms):
     # Native <video> elements the tool added: their metadata loads. Element
     # handles, not an index: asking for the metadata sets `preload`, which
     # would change what the selector matches.
@@ -1081,6 +1071,8 @@ async def run_behaviour(page, target, seen, left):
             }
         )
 
+
+async def behaviour_video_dialog(page, target, tests, wait_ms):
     # The video link makes a dialog with a <video>; a link that navigates to
     # the file is the usual breakage (the script did not run).
     try:
@@ -1136,7 +1128,7 @@ async def run_behaviour(page, target, seen, left):
                     timeout=timeout,
                 )
             except Exception as e:  # noqa: BLE001
-                away = await navigated()
+                away = await behaviour_navigated(page)
                 why = first_line(e)
                 if away:
                     why = 'the click navigated away instead of opening the dialog'
@@ -1148,6 +1140,28 @@ async def run_behaviour(page, target, seen, left):
                         'url': target.public(link['href']),
                     }
                 )
+
+
+async def run_behaviour(page, target, seen, left):
+    """The interactions that prove what modernize adds still works: the photo
+    viewer, the CSS crossfades and native video. Only where their own markers
+    are on the page, after the screenshot and the layout measurement. A
+    failure is an error with the component, and is deduplicated against a
+    request that already failed."""
+    started = time.monotonic()
+    tests = []
+
+    async def wait_ms(seconds=BEHAVIOUR_TIMEOUT):
+        return int(max(250, min(seconds * 1000, (left() - 0.2) * 1000)))
+
+    if seen.get('timed_out') or left() < 1:
+        seen['behaviour'] = {'seconds': 0.0, 'tests': tests}
+        return
+
+    await behaviour_lightbox(page, tests, wait_ms)
+    await behaviour_slideshow(page, target, seen, tests)
+    await behaviour_videos(page, target, tests, wait_ms)
+    await behaviour_video_dialog(page, target, tests, wait_ms)
 
     seen['behaviour'] = {
         'seconds': round(time.monotonic() - started, 1),
