@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""lib/clean.py: remove what only works while WordPress is running.
+"""lib/clean.py: the rewrites and HTML clean-up build.sh used to do in Perl.
 
-Called by wp-static-archive after the mirror, in the order the Perl edits used:
-head links and scripts (3e), search forms (3e1), links into the site's own
-feeds, API and login (3e2). Later the generator meta is replaced by the archive
-note (3f), and a password-protected page's form by a note (3b2).
+Called by wp-static-archive after the mirror, in the order the old edits ran:
+soft-404 image links (3c2), asset names (3d), head links and scripts (3e),
+search forms (3e1), links into the site's own feeds, API and login (3e2). Later
+the generator meta is replaced by the archive note (3f), and a
+password-protected page's form by a note (3b2).
 
 The patterns are the Perl ones, with Perl's meaning kept: the scripts ran
 without /u, so case folding, \\b and \\s are ASCII, and the dot-all rules use
@@ -27,6 +28,21 @@ import common  # noqa: E402
 # Perl ran these without /u: ignore case and read \b, \s as ASCII only.
 ASCII = re.ASCII | re.IGNORECASE
 SLURP = re.S | ASCII
+
+# 3c2. A missing image the live site answered with an HTML page was saved as
+# photo.jpg.html; the link must point at the real (missing) file name again.
+IMAGE_LINK = re.compile(
+    r'\.(jpe?g|png|gif|bmp|webp|svg|ico|mp4|mov|flv|swf|pdf|zip)\.html([#"\'])',
+    ASCII,
+)
+
+# 3d. Asset references like style.css@ver=6.9.12 -> style.css. The file itself
+# is renamed by build.sh; this is the reference in HTML and CSS.
+ASSET_REF = re.compile(
+    r'\.(css|js|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot|otf|map)'
+    r'@[^"\'\s)>]*',
+    ASCII,
+)
 
 # 3e. <link> and <script> elements for WordPress's own services.
 EDIT_URI = re.compile(
@@ -103,6 +119,16 @@ def head_tags(text):
     return EMBED_IFRAME.sub('', text)
 
 
+def image_links(text):
+    """Point links at photo.jpg again, not the soft 404 page photo.jpg.html."""
+    return IMAGE_LINK.sub(r'.\1\2', text)
+
+
+def asset_refs(text):
+    """Drop the @version suffix from references to assets."""
+    return ASSET_REF.sub(r'.\1', text)
+
+
 def search_forms(text):
     """Drop WordPress search forms, their widgets and the theme's search UI."""
     text = SEARCH_FORM.sub('', text)
@@ -155,6 +181,24 @@ def clean_site(site, host, path):
     return search
 
 
+def image_links_site(site):
+    """Apply image_links to every page."""
+    for name in common.walk_pages(site):
+        text = common.read_text(name, errors='surrogateescape')
+        cleaned = image_links(text)
+        if cleaned != text:
+            common.write_text(name, cleaned)
+
+
+def asset_refs_site(site):
+    """Apply asset_refs to every page and stylesheet."""
+    for name in common.walk_files(site, ('.html', '.css')):
+        text = common.read_text(name, errors='surrogateescape')
+        cleaned = asset_refs(text)
+        if cleaned != text:
+            common.write_text(name, cleaned)
+
+
 def mark_site(site, mark):
     """Apply mark_page to every page."""
     for name in common.walk_pages(site):
@@ -174,7 +218,10 @@ def protected_note_file(name):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument('command', choices=('html', 'mark', 'protected-note'))
+    ap.add_argument(
+        'command',
+        choices=('asset-refs', 'html', 'image-links', 'mark', 'protected-note'),
+    )
     ap.add_argument('--site', help='archive root')
     ap.add_argument('--host', default='', help="the site's host, as in its URL")
     ap.add_argument('--path', default='', help="the site's path, e.g. /2015/")
@@ -186,6 +233,13 @@ def main(argv=None):
             if not args.file:
                 raise common.UsageError('protected-note needs a page')
             protected_note_file(args.file)
+        elif args.command in ('asset-refs', 'image-links'):
+            if not args.site:
+                raise common.UsageError(f'{args.command} needs --site')
+            if args.command == 'asset-refs':
+                asset_refs_site(args.site)
+            else:
+                image_links_site(args.site)
         elif args.command == 'mark':
             if not args.site or not args.mark:
                 raise common.UsageError('mark needs --site and --mark')

@@ -72,7 +72,7 @@ The tool has two halves:
 ## Requirements
 
 - Linux, on the server that runs the WordPress install
-- bash, wget, rsync, curl, perl, python3 (3.10 or newer, standard library only)
+- bash, wget, rsync, curl, python3 (3.10 or newer, standard library only)
 - [wp-cli](https://wp-cli.org/), the `wp` command
 - ffmpeg, only for sites with Flash video (`.flv`, `.f4v`)
 - To deploy: nginx serving the site, and sudo

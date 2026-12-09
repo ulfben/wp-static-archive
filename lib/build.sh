@@ -139,7 +139,7 @@ SITE_NAME=$HOST$SUB        # its name in the list of sites
 [[ $COPY_MODE =~ ^(copy|hardlink)$ ]] || die "COPY_MODE must be copy or hardlink (is: $COPY_MODE)"
 [[ $LINK_LOOKUP_MINUTES =~ ^[0-9]+([.][0-9]+)?$ ]] ||
   die "LINK_LOOKUP_MINUTES must be a number of minutes, 0 for no limit (is: $LINK_LOOKUP_MINUTES)"
-NEEDS=(wp wget rsync curl perl python3)
+NEEDS=(wp wget rsync curl python3)
 [[ $PROMOTE -eq 0 ]] || NEEDS=(curl python3) # nothing is built
 [[ $BUILD_ONLY -eq 1 || -n ${NGINX_TEST:-} ]] || NEEDS+=(nginx)
 MISSING_TOOLS=()
@@ -246,12 +246,13 @@ STATIC_ROOT=${OUT%"$SUB"}
 LIB=$HERE
 CLEAN="$LIB/clean.py"
 FIXUP="$LIB/fixup.py"
+MIRRORTOOL="$LIB/mirror.py"
 MODERNIZE="$LIB/modernize.py"
 HELPER="$LIB/wp-helper.php"
 LINKS="$LIB/links.py"
 ROUTES="$LIB/routes.py"
 INVENTORY="$LIB/inventory.py"
-for f in "$FIXUP" "$MODERNIZE" "$HELPER" "$LINKS" "$ROUTES" "$INVENTORY" "$LIB/viewer.js"; do
+for f in "$CLEAN" "$FIXUP" "$MIRRORTOOL" "$MODERNIZE" "$HELPER" "$LINKS" "$ROUTES" "$INVENTORY" "$LIB/viewer.js"; do
   [[ -f $f ]] || die "$f not found (keep lib/ as it is in the repository)"
 done
 if [[ -n $SUB ]]; then
@@ -1022,20 +1023,16 @@ if [[ -s $WORK/soft404.txt ]]; then
   log "$(grep -c . "$WORK/soft404.txt") soft-404 pages (missing files the live site answered with HTML)"
   tr '\n' '\0' < "$WORK/soft404.txt" | xargs -0 rm -f
   sed -i "s#^$SITE/##" "$WORK/soft404.txt"
-  find "$SITE" -type f -name '*.html' -print0 |
-    xargs -0 -r perl -pi -e "s/\.($IMG)\.html([#\"'])/.\$1\$2/gi"
+  python3 -I "$CLEAN" image-links --site "$SITE" ||
+    die "lib/clean.py image-links failed (see above)"
 fi
 # 3c3. Pages from other sites. wget follows redirects anywhere, so a broken link
 #      that the live server redirects (an e-mail address without mailto:, a dead
 #      gallery page) was saved under this site's name with another site's page in
 #      it. Drop them; their links then show up as broken and get repaired or listed.
-HOSTRE=$(sed 's/^www\.//; s/\./\\./g' <<< "$HOST")
-perl -ne 'print "$2\n" if m{ URL:(\S+) \[[^\]]*\] -> "(.*)" \[\d+\]$} &&
-          $1 !~ m{^https?://(www\.)?'"$HOSTRE"'\Q'"$URLPATH"'\E}' "$WORK/wget.log" |
-  # only files inside this archive that are still there: soft 404s are already
-  # gone, and requisites from other paths on the host never move into the archive
-  (cd "$MIRROR" && while IFS= read -r f; do [[ (-z $SUB || $f == "${SUB#/}/"*) && -f $f ]] && echo "$f"; done) \
-    > "$WORK/offsite.txt" || true
+python3 -I "$MIRRORTOOL" offsite --mirror "$MIRROR" --log "$WORK/wget.log" \
+  --host "$HOST" --path "$URLPATH" --sub "$SUB" > "$WORK/offsite.txt" ||
+  die "lib/mirror.py offsite failed (see above)"
 OFFSITE=$(grep -c . "$WORK/offsite.txt" || true)
 if ((OFFSITE)); then
   log "$OFFSITE pages that redirected to another site"
@@ -1130,8 +1127,9 @@ find "$SITE" -type f -regextype posix-extended -iregex ".*\.($EXT)@.*" -print0 |
     t=${f%%@*}
     if [[ -e $t ]]; then rm -f "$f"; else mv "$f" "$t"; fi
   done
-find "$SITE" -type f \( -name '*.html' -o -name '*.css' \) -print0 |
-  xargs -0 -r perl -pi -e "s/\.($EXT)\@[^\"'\s)>]*/.\$1/gi"
+# The references in HTML and CSS, through the same stage that renames the files.
+python3 -I "$CLEAN" asset-refs --site "$SITE" ||
+  die "lib/clean.py asset-refs failed (see above)"
 # 3e. Head tags and scripts that only make sense with WordPress running, then
 #     3e1: search forms (a static copy just reloads the page), then 3e2: links
 #     into the site's own feeds, API and login (a theme's RSS icon in every

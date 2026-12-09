@@ -44,6 +44,39 @@ class HeadTags(unittest.TestCase):
         self.assertIn('<script src="keep.js"></script>', cleaned)
 
 
+class ImageLinks(unittest.TestCase):
+    def test_soft_404_pages_point_at_the_real_name(self):
+        page = (
+            '<img src="photo.JPG.html#top">'
+            '<a href="movie.mp4.html">a film</a>'
+            '<a href="page.html">a page</a>'
+            '<img src="archive.zip.html">'
+        )
+        cleaned = clean.image_links(page)
+        self.assertIn('src="photo.JPG#top"', cleaned)
+        self.assertIn('href="movie.mp4"', cleaned)
+        self.assertIn('href="page.html"', cleaned)
+        self.assertIn('src="archive.zip"', cleaned)
+        self.assertNotIn('.html#top', cleaned)
+
+
+class AssetRefs(unittest.TestCase):
+    def test_version_suffix_leaves_the_reference(self):
+        page = (
+            '<link rel="stylesheet" href="style.css@ver=6.9.12">'
+            '<script src="app.js@1"></script>'
+            '<a href="photo.jpg@2x.png">a photo</a>'
+            '<link href="font.woff2@x">'
+            '<a href="page.html@v">a page, not an asset</a>'
+        )
+        cleaned = clean.asset_refs(page)
+        self.assertIn('href="style.css"', cleaned)
+        self.assertIn('src="app.js"', cleaned)
+        self.assertIn('href="photo.jpg"', cleaned)
+        self.assertIn('href="font.woff2"', cleaned)
+        self.assertIn('href="page.html@v"', cleaned)
+
+
 class SearchForms(unittest.TestCase):
     def test_forms_widgets_and_themes(self):
         page = (
@@ -212,6 +245,24 @@ class Cli(unittest.TestCase):
             )
             self.assertEqual(0, clean.main(['protected-note', str(protected)]))
             self.assertIn(clean.PROTECTED_NOTE, protected.read_text(encoding='utf-8'))
+
+    def test_image_links_and_asset_refs_write_pages_and_stylesheets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            page = site / 'index.html'
+            page.write_text(
+                '<img src="photo.png.html"><link href="style.css@v=1">',
+                encoding='utf-8',
+            )
+            sheet = site / 'style.css'
+            sheet.write_text('body{background:url("photo.png.html")}', encoding='utf-8')
+            self.assertEqual(0, clean.main(['image-links', '--site', str(site)]))
+            self.assertEqual(
+                '<img src="photo.png"><link href="style.css@v=1">',
+                page.read_text(encoding='utf-8'),
+            )
+            self.assertEqual(0, clean.main(['asset-refs', '--site', str(site)]))
+            self.assertIn('href="style.css"', page.read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':

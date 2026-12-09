@@ -32,9 +32,9 @@ This file adds the rules for changing the tool itself.
 - **Never write through a hard link.** With `COPY_MODE=hardlink` the archive
   hard-links most files to the install (rsync `--link-dest`, step 3c), so writing to an archive file in
   place changes WordPress's copy too. Python code writes archive files only
-  through `put()` (lib/fixup.py) or `save()` (lib/modernize.py), which unlink
-  a linked file first. Shell steps use tools that replace the file (`sed -i`,
-  `perl -pi`, `mv`), never `>` onto an existing archive file.
+  through `common.write_text()` (lib/common.py), which unlinks a linked file
+  first. Shell steps use tools that replace the file (`sed -i`, `mv`), never
+  `>` onto an existing archive file.
 - **Never edit the output by hand.** The next build throws it away. A fix goes
   in a fix list, a theme CSS file or the code (see below).
 - **Keep secrets out.** Password-protected pages are left out by default
