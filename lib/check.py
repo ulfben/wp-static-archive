@@ -1946,6 +1946,47 @@ def write_reports(target, results, out, name, started, chosen=None, against=None
     return data, text
 
 
+def run_sources(target, pages, full, shots, jobs, count, against):
+    """Check TARGET's pages and, when AGAINST is given, the sample from the
+    second source. Returns the first results and the second source's report
+    dict, or None."""
+    results = asyncio.run(
+        check_all(
+            target,
+            pages,
+            set(full),
+            shots,
+            jobs,
+            count,
+            '.candidate' if against else '',
+            against is not None,
+            True,
+        )
+    )
+    if against is None:
+        return results, None
+    kind, second_target = against
+    paired = [p for p in pages if p in set(full)]
+    second = {
+        'kind': kind,
+        'target': second_target,
+        'results': asyncio.run(
+            check_all(
+                second_target,
+                paired,
+                set(full),
+                shots,
+                jobs,
+                count,
+                f'.{kind}',
+                True,
+                False,
+            )
+        ),
+    }
+    return results, second
+
+
 def run(
     target,
     pages,
@@ -1970,8 +2011,7 @@ def run(
     started = time.monotonic()
     # Only the sample is compared, so only the sample is loaded from the
     # second source (and nothing more is asked of a WordPress that answers).
-    paired = [p for p in pages if p in set(full)] if against else []
-    total = len(pages) + len(paired)
+    total = len(pages) + (len([p for p in pages if p in set(full)]) if against else 0)
     done = 0
 
     def count(_done, _total):
@@ -1979,39 +2019,7 @@ def run(
         done += 1
         progress(done, total)
 
-    results = asyncio.run(
-        check_all(
-            target,
-            pages,
-            set(full),
-            shots,
-            jobs,
-            count,
-            '.candidate' if against else '',
-            against is not None,
-            True,
-        )
-    )
-    second = None
-    if against is not None:
-        kind, second_target = against
-        second = {
-            'kind': kind,
-            'target': second_target,
-            'results': asyncio.run(
-                check_all(
-                    second_target,
-                    paired,
-                    set(full),
-                    shots,
-                    jobs,
-                    count,
-                    f'.{kind}',
-                    True,
-                    False,
-                )
-            ),
-        }
+    results, second = run_sources(target, pages, full, shots, jobs, count, against)
     return write_reports(target, results, out, name, started, chosen, second)
 
 
@@ -2026,6 +2034,88 @@ def sample_size(value):
     if number < 1:
         raise argparse.ArgumentTypeError('must be at least 1')
     return number
+
+
+def select_pages(archive, site, size, page):
+    """The pages to check, the sample loaded from the second source, and the
+    sample's reasons; PAGE (when given) is checked whole."""
+    if page:
+        return list(page), list(page), None
+    pages = pages_of(archive)
+    chosen = sample(archive, site, size, pages)
+    return pages, [item['page'] for item in chosen], chosen
+
+
+def live_listing(site, archive):
+    """The site's listed live archive to compare with, or None with the
+    reason printed."""
+    try:
+        listed = sites.find(sites.load(), site)
+    except sites.Unknown as e:
+        print(
+            f'--against live needs the site in the list: {e}',
+            file=sys.stderr,
+        )
+        return None
+    if not listed.archive or not os.path.isdir(listed.archive):
+        print(
+            '--against live: there is no archive to compare with at '
+            + (listed.archive or '(none)'),
+            file=sys.stderr,
+        )
+        return None
+    if os.path.realpath(listed.archive) == os.path.realpath(archive):
+        print(
+            '--against live: this is the live archive itself; '
+            'check the candidate next to it',
+            file=sys.stderr,
+        )
+        return None
+    return listed
+
+
+def wordpress_install(site, archive):
+    """The WordPress install to compare with, or None with the reason
+    printed."""
+    try:
+        install = install_of(archive)
+    except report.Unusable as e:
+        print(f'--against wordpress: {e}', file=sys.stderr)
+        return None
+    if not os.path.isdir(install):
+        print(
+            '--against wordpress: there is no WordPress install to compare '
+            f'with at {install}',
+            file=sys.stderr,
+        )
+        return None
+    try:
+        served = sites.find(sites.load(), site)
+    except sites.Unknown:
+        served = None
+    if served is not None and served.status == 'live':
+        print(
+            f'--against wordpress: {site} is served by its archive now, so '
+            'WordPress no longer answers it there; use --against live',
+            file=sys.stderr,
+        )
+        return None
+    return install
+
+
+def page_progress(tty):
+    """Progress on stderr: every tenth page, and the last one."""
+
+    def progress(done, total):
+        if tty and (done == total or done % 10 == 0):
+            print(
+                f'\rchecked {done} of {total} pages',
+                end='\n' if done == total else '',
+                file=sys.stderr,
+                flush=True,
+            )
+
+    return progress
 
 
 def check_archive(
@@ -2063,72 +2153,18 @@ def check_archive(
     except report.Unusable as e:
         print(f'{archive} is not an archive this tool can read: {e}', file=sys.stderr)
         return 2
-    if page:
-        pages, full, chosen = list(page), list(page), None
-    else:
-        size = pages
-        pages = pages_of(archive)
-        chosen = sample(archive, site, size, pages)
-        full = [item['page'] for item in chosen]
+    pages, full, chosen = select_pages(archive, site, pages, page)
     out, name = out or state_dir(), report_name(site, tag)
     listed = install = None
     if against == 'live':
-        try:
-            listed = sites.find(sites.load(), site)
-        except sites.Unknown as e:
-            print(
-                f'--against live needs the site in the list: {e}',
-                file=sys.stderr,
-            )
-            return 2
-        if not listed.archive or not os.path.isdir(listed.archive):
-            print(
-                '--against live: there is no archive to compare with at '
-                + (listed.archive or '(none)'),
-                file=sys.stderr,
-            )
-            return 2
-        if os.path.realpath(listed.archive) == os.path.realpath(archive):
-            print(
-                '--against live: this is the live archive itself; '
-                'check the candidate next to it',
-                file=sys.stderr,
-            )
+        listed = live_listing(site, archive)
+        if listed is None:
             return 2
     elif against == 'wordpress':
-        try:
-            install = install_of(archive)
-        except report.Unusable as e:
-            print(f'--against wordpress: {e}', file=sys.stderr)
+        install = wordpress_install(site, archive)
+        if install is None:
             return 2
-        if not os.path.isdir(install):
-            print(
-                '--against wordpress: there is no WordPress install to compare '
-                f'with at {install}',
-                file=sys.stderr,
-            )
-            return 2
-        try:
-            served = sites.find(sites.load(), site)
-        except sites.Unknown:
-            served = None
-        if served is not None and served.status == 'live':
-            print(
-                f'--against wordpress: {site} is served by its archive now, so '
-                'WordPress no longer answers it there; use --against live',
-                file=sys.stderr,
-            )
-            return 2
-    tty = sys.stderr.isatty()
-
-    def progress(done, total):
-        if tty and (done == total or done % 10 == 0):
-            print(
-                f'\rchecked {done} of {total} pages',
-                end='\n' if done == total else '',
-                file=sys.stderr,
-                flush=True,
-            )
+    progress = page_progress(sys.stderr.isatty())
 
     def stop(signum, frame):
         raise KeyboardInterrupt
@@ -2212,7 +2248,7 @@ def check_archive(
     return 1 if data['errors'] else 0
 
 
-def main(argv=None):
+def parser():
     ap = argparse.ArgumentParser(
         description="What a browser sees on an archive's pages."
     )
@@ -2267,6 +2303,11 @@ def main(argv=None):
     ap.add_argument(
         '--tag', default='', help='added to the report name, e.g. .candidate'
     )
+    return ap
+
+
+def main(argv=None):
+    ap = parser()
     a = ap.parse_args(argv)
     if a.jobs < 1:
         ap.error('--jobs must be at least 1')
