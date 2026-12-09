@@ -7,7 +7,7 @@ UPDATE_EXPECTED=1 python3 -m unittest tests.test_links
 and review the diff.
 """
 
-import contextlib, hashlib, importlib.util, io, json, os, re, shutil, subprocess, sys, tempfile, time, unittest
+import contextlib, hashlib, importlib.util, io, json, os, re, shutil, subprocess, sys, tempfile, time, types, unittest
 
 from tests.archive_fixture import ROOT, slurp
 
@@ -463,11 +463,12 @@ class Importable(unittest.TestCase):
             return dict(l.split('=', 1) for l in out.getvalue().split())
 
         first = build()
-        self.assertEqual(int(first['EXT_LINKS']), len(module.links))
+        self.assertFalse(hasattr(module, 'links'))
         second = build()
         # The first run rewrote and annotated some links, so the second finds
         # fewer; what matters is that it does not carry the first run's list.
-        self.assertEqual(int(second['EXT_LINKS']), len(module.links))
+        self.assertLess(int(second['EXT_LINKS']), int(first['EXT_LINKS']))
+        self.assertFalse(hasattr(module, 'links'))
         self.assertEqual(first['EXT_ANNOTATED'], second['EXT_ANNOTATED'])
         changed = tree()
         report = run.report()
@@ -487,25 +488,12 @@ class SnapshotNote(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('links_snapshot_note', LINKS)
         self.links = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.links)
-        missed = object()
-        self.missed = missed
-        self.old = {
-            n: getattr(self.links, n, missed) for n in ('SNAPS', 'PENDING', 'need')
-        }
-        self.addCleanup(self.restore)
-
-    def restore(self):
-        for name, value in self.old.items():
-            if value is self.missed:
-                delattr(self.links, name)
-            else:
-                setattr(self.links, name, value)
 
     def note(self, snapshots=None, pending=(), needed=(), did=''):
-        self.links.SNAPS = dict(snapshots or {})
-        self.links.PENDING = set(pending)
-        self.links.need = set(needed)
-        return self.links.snapshot_note(self.URL, self.TS, did)
+        state = types.SimpleNamespace(
+            snaps=dict(snapshots or {}), pending=set(pending), need=set(needed)
+        )
+        return self.links.snapshot_note(state, self.URL, self.TS, did)
 
     def test_every_state(self):
         key = self.links.snap_key(self.URL, self.TS)

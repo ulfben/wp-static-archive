@@ -584,9 +584,10 @@ class Importable(unittest.TestCase):
 
         first = build()
         self.assertNotEqual('0', first['FIXES'])
-        self.assertEqual(int(first['FIXES']), len(module.fixes_log))
         second = build()
         self.assertEqual('0', second['FIXES'])
-        self.assertEqual([], module.fixes_log)
-        self.assertEqual(int(second['MISSING']), len(module.missing))
-        self.assertEqual(int(second['PHPLINKS']), len(module.php))
+        # The run's state lives in one object, so a second run starts from
+        # nothing: no module attribute carried the first run's lists.
+        self.assertFalse(hasattr(module, 'fixes_log'))
+        self.assertFalse(hasattr(module, 'missing'))
+        self.assertFalse(hasattr(module, 'php'))

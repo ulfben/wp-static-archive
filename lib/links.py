@@ -90,11 +90,11 @@ def load_rules(path):
     return rules
 
 
-def rule_for(host):
+def rule_for(run, host):
     """(pattern, action) of the most specific rule for host, or (None, None)."""
     h = host.lower()
     best = (None, None, -1)
-    for pat, act in RULES.items():
+    for pat, act in run.rules.items():
         if pat.startswith('*.'):
             base = pat[2:]
             if h == base or h.endswith('.' + base):
@@ -111,9 +111,9 @@ def rule_for(host):
 
 
 # ------------------------------------------------------------------ page dates
-def page_key(f):
+def page_key(run, f):
     """Archive file -> its address relative to the site: 'news/x/', '?p=12'."""
-    rel = os.path.relpath(f, SITE).replace(os.sep, '/')
+    rel = os.path.relpath(f, run.root).replace(os.sep, '/')
     m = re.match(r'(.*?)index\.html(?:@(.*)\.html)?$', rel)
     if not m:
         return rel
@@ -125,10 +125,10 @@ DATE_LISTING = re.compile(
 )
 
 
-def date_of(f):
-    key = page_key(f)
-    if key in DATES:
-        return DATES[key]
+def date_of(run, f):
+    key = page_key(run, f)
+    if key in run.dates:
+        return run.dates[key]
     m = DATE_LISTING.match(
         key
     )  # 2018/12/, 2018/12/page/2/, ?m=201812: the end of that period
@@ -136,7 +136,7 @@ def date_of(f):
         y, mo = int(m.group(1)), int(m.group(2) or 12)
         day = int(m.group(3)) if m.group(3) else calendar.monthrange(y, mo)[1]
         return f'{y}{mo:02}{day:02}'
-    return DEFAULT_DATE
+    return run.default_date
 
 
 def epoch(ts):
@@ -159,7 +159,7 @@ SNAP_LINK = re.compile(r'\s?<a class="' + SNAP_CLASS + r'"[^>]*>.*?</a>', re.S)
 SCRIPT = re.compile(r'<script\b.*?</script>|<!--.*?-->', re.I | re.S)
 
 
-def external(href):
+def external(run, href):
     """The href as an outbound http(s) URL, or None."""
     u = html.unescape(href).strip()
     if not re.match(r'https?://', u, re.I):
@@ -169,22 +169,24 @@ def external(href):
         host = (s.hostname or '').lower()
     except ValueError:
         return None
-    if not host or common.host_key(s.netloc) == HOST or host in WAYBACK_HOSTS:
+    if not host or common.host_key(s.netloc) == run.host or host in WAYBACK_HOSTS:
         return None
     return u
 
 
-def load_cache(name):
+def load_cache(run, name):
     try:
         return json.loads(
-            common.read_text(os.path.join(a.cache, name), errors='strict')
+            common.read_text(os.path.join(run.args.cache, name), errors='strict')
         )
     except (OSError, ValueError):
         return {}
 
 
-def save_cache(name, data):
-    common.write_atomic(os.path.join(a.cache, name), json.dumps(data), errors='strict')
+def save_cache(run, name, data):
+    common.write_atomic(
+        os.path.join(run.args.cache, name), json.dumps(data), errors='strict'
+    )
 
 
 PARKED = re.compile(
@@ -267,9 +269,9 @@ def check_live(url):
     return url, res
 
 
-def state(url):
+def state(run, url):
     """ok, moved, parked, blocked, dead or error, and a few words of evidence."""
-    r = LIVE.get(url, {})
+    r = run.live.get(url, {})
     if r.get('error'):
         return 'dead', r['error']
     code = r.get('code') or 0
@@ -287,10 +289,10 @@ def state(url):
     return 'ok', r.get('note', '')
 
 
-def gone_for_good(url):
+def gone_for_good(run, url):
     """Dead beyond doubt: the name or the page is gone, or nothing listens.
     A timeout or a server error may be temporary, so they do not count."""
-    r = LIVE.get(url, {})
+    r = run.live.get(url, {})
     return r.get('error') in ('dns', 'refused') or r.get('code') in (404, 410)
 
 
@@ -302,7 +304,7 @@ def snap_key(url, ts):
     return url + ' ' + ts[:6]
 
 
-def lookup(url, ts):
+def lookup(run, url, ts):
     """Closest Wayback capture of url to ts that answered 200: {'ts': ...} or {}."""
     q = urllib.parse.urlencode(
         {
@@ -315,8 +317,8 @@ def lookup(url, ts):
         }
     )
     for wait in (0, 5, 15, 45):
-        if DEADLINE and time.time() + wait > DEADLINE:
-            PENDING.add(snap_key(url, ts))
+        if run.deadline and time.time() + wait > run.deadline:
+            run.pending.add(snap_key(url, ts))
             return snap_key(url, ts), None
         time.sleep(wait)
         try:
@@ -342,19 +344,19 @@ def lookup(url, ts):
 
 
 # Which actions each link gets, and which snapshots that needs.
-def action_for(url):
-    pat, act = rule_for(urllib.parse.urlsplit(url).hostname)
-    return pat, act or a.mode
+def action_for(run, url):
+    pat, act = rule_for(run, urllib.parse.urlsplit(url).hostname)
+    return pat, act or run.args.mode
 
 
-def snapshot(url, ts):
+def snapshot(run, url, ts):
     """(wayback URL, capture ts, why not) for url as of ts."""
-    s = SNAPS.get(snap_key(url, ts))
+    s = run.snaps.get(snap_key(url, ts))
     if s is None:
         return (
             None,
             None,
-            'lookup pending' if snap_key(url, ts) in PENDING else 'lookup failed',
+            'lookup pending' if snap_key(url, ts) in run.pending else 'lookup failed',
         )
     if 'ts' not in s:
         return None, None, 'no snapshot'
@@ -363,21 +365,21 @@ def snapshot(url, ts):
     return f'https://web.archive.org/web/{s["ts"]}/{url}', s['ts'], ''
 
 
-def snapshot_note(url, ts, did=''):
+def snapshot_note(run, url, ts, did=''):
     """What the report says about this link's Wayback snapshot: the snapshot
     date, why there is none, or that it was not looked up. did is what happened
     to the link itself, which decides between two reasons for no snapshot."""
     key = snap_key(url, ts)
-    if key in SNAPS:
-        snap, sts, why = snapshot(url, ts)
+    if key in run.snaps:
+        snap, sts, why = snapshot(run, url, ts)
         if sts and snap:
             return f'snapshot {sts[:8]}'
         if did.startswith('left as it was (') and not snap:
             return 'no usable snapshot'
         return why + (f' ({sts[:8]})' if sts else '')
-    if key in PENDING:
+    if key in run.pending:
         return 'snapshot lookup pending (time budget; next build continues)'
-    if (url, ts) in need:
+    if (url, ts) in run.need:
         return 'snapshot lookup failed (tried again next build)'
     return 'no snapshot looked up (keep)'
 
@@ -418,135 +420,167 @@ STYLE = re.compile(r'<style id="archive-links">.*?</style>\n?', re.S)
 ATTENTION = ('dead', 'parked', 'moved', 'error')
 
 
-def host_summary(items):
+def host_summary(run, items):
     states = {}
     for _, u in items:
-        states.setdefault(state(u)[0], set()).add(u)
+        states.setdefault(state(run, u)[0], set()).add(u)
     return states
 
 
-def run(site, args):
-    global a, SITE, URL, HOST, RULES, DATES, DEFAULT_DATE, JUDGE
-    global LIVE, SNAPS, PENDING, DEADLINE, need, done_by_link, counts, links
-    a, SITE = args, site.root
-    URL = site.url if site.url.endswith('/') else site.url + '/'
-    HOST = site.host
-    RULES = load_rules(a.hosts)
+class Run:
+    """One links run: its settings, the cache and the checks every stage fills."""
 
-    DATES = {}
-    POST_DATES = []  # blog posts only: pages (galleries, archives) are often added years later
-    if a.dates and os.path.isfile(a.dates):
-        with open(a.dates, encoding='utf-8', errors='replace', newline='') as fh:
-            rows = list(csv.reader(fh))
-        base = re.sub(r'^https?://[^/]+', '', URL)
-        for row in rows:
-            # post_date,post_type,url (older files: post_date,url)
-            if len(row) == 2:
-                row = [row[0], '', row[1]]
-            if len(row) < 3:
-                continue
-            d, kind, u = row[:3]
-            m = re.match(r'(\d{4})-(\d\d)-(\d\d)', d)
-            s = re.sub(r'^https?://[^/]+', '', u)
-            if m and s.startswith(base):
-                DATES[s[len(base) :]] = m.group(1) + m.group(2) + m.group(3)
-                if kind == 'post':
-                    POST_DATES.append(DATES[s[len(base) :]])
-    # Pages WordPress has no date for (front page, category listings): the newest
-    # blog post, i.e. when the site was last current.
-    DEFAULT_DATE = max(POST_DATES or DATES.values() or [time.strftime('%Y%m%d')])
+    def __init__(self, site, args):
+        self.args = args
+        self.root = site.root
+        self.url = site.url if site.url.endswith('/') else site.url + '/'
+        self.host = site.host
+        self.rules = {}
+        self.dates = {}
+        self.default_date = None
+        self.live = {}
+        self.snaps = {}
+        self.pending = set()
+        self.deadline = None
+        self.need = set()
+        self.done_by_link = {}
+        self.counts = {}
+        self.links = []
+        self.judge = ()
 
-    links = []  # (file, url, is_text)
-    for f in sorted(common.walk_pages(SITE)):
-        t = SCRIPT.sub('', common.read_text(f, errors='surrogateescape'))
-        for m in A_TAG.finditer(t):
-            if SNAP_CLASS in m.group(1) or WAS in m.group(1):
-                continue
-            h = HREF.search(m.group(1))
-            u = external(h.group(3)) if h else None
-            if u:
-                links.append((f, u, bool(re.sub(r'<[^>]*>|&nbsp;|\s', '', m.group(2)))))
+    def read_settings(self):
+        self.rules = load_rules(self.args.hosts)
+
+        self.dates = {}
+        post_dates = []  # blog posts only: pages (galleries, archives) are often added years later
+        if self.args.dates and os.path.isfile(self.args.dates):
+            with open(
+                self.args.dates, encoding='utf-8', errors='replace', newline=''
+            ) as fh:
+                rows = list(csv.reader(fh))
+            base = re.sub(r'^https?://[^/]+', '', self.url)
+            for row in rows:
+                # post_date,post_type,url (older files: post_date,url)
+                if len(row) == 2:
+                    row = [row[0], '', row[1]]
+                if len(row) < 3:
+                    continue
+                d, kind, u = row[:3]
+                m = re.match(r'(\d{4})-(\d\d)-(\d\d)', d)
+                s = re.sub(r'^https?://[^/]+', '', u)
+                if m and s.startswith(base):
+                    self.dates[s[len(base) :]] = m.group(1) + m.group(2) + m.group(3)
+                    if kind == 'post':
+                        post_dates.append(self.dates[s[len(base) :]])
+        # Pages WordPress has no date for (front page, category listings): the newest
+        # blog post, i.e. when the site was last current.
+        self.default_date = max(
+            post_dates or self.dates.values() or [time.strftime('%Y%m%d')]
+        )
+
+    def find_links(self):
+        self.links = []  # (file, url, is_text)
+        for f in sorted(common.walk_pages(self.root)):
+            t = SCRIPT.sub('', common.read_text(f, errors='surrogateescape'))
+            for m in A_TAG.finditer(t):
+                if SNAP_CLASS in m.group(1) or WAS in m.group(1):
+                    continue
+                h = HREF.search(m.group(1))
+                u = external(self, h.group(3)) if h else None
+                if u:
+                    self.links.append(
+                        (f, u, bool(re.sub(r'<[^>]*>|&nbsp;|\s', '', m.group(2))))
+                    )
 
     # ------------------------------------------------------------------ checks
-    os.makedirs(a.cache, exist_ok=True)
+    def check_links(self):
+        os.makedirs(self.args.cache, exist_ok=True)
 
-    LIVE = load_cache('live.json')
-    SNAPS = load_cache('wayback.json')
+        self.live = load_cache(self, 'live.json')
+        self.snaps = load_cache(self, 'wayback.json')
 
-    urls = sorted({u for _, u, _ in links})
-    OUR_ERRORS = (
-        'UnicodeEncodeError',
-        'UnicodeError',
-        'InvalidURL',
-        'ValueError',
-    )  # the check failed, not the site
-    todo = [
-        u
-        for u in urls
-        if u not in LIVE
-        or stale(LIVE[u], LIVE_TTL)
-        or LIVE[u].get('error') in OUR_ERRORS
-    ]
-    if todo:
-        print(
-            f'checking {len(todo)} outbound links ({len(urls) - len(todo)} cached)',
-            file=sys.stderr,
-        )
-        with concurrent.futures.ThreadPoolExecutor(16) as pool:
-            for u, res in pool.map(check_live, todo):
-                LIVE[u] = res
-        save_cache('live.json', LIVE)
-
-    DEADLINE = time.time() + a.budget * 60 if a.budget > 0 else None
-    PENDING = set()  # lookups the time budget left for the next build
-
-    # Snapshots are looked up only for links whose action uses them (annotate or
-    # wayback, from the mode or a host rule): keep mode stays fast. Dead links
-    # first, since annotate replaces those; then by how often a link appears.
-    need = set()
-    for f, u, _ in links:
-        _, act = action_for(u)
-        if act in ('annotate', 'wayback'):
-            need.add((u, date_of(f)))
-    uses = {}
-    for _, u, _ in links:
-        uses[u] = uses.get(u, 0) + 1
-    todo = sorted(
-        (
-            (u, ts)
-            for u, ts in need
-            if snap_key(u, ts) not in SNAPS
-            or (
-                'ts' not in SNAPS[snap_key(u, ts)]
-                and stale(SNAPS[snap_key(u, ts)], MISS_TTL)
+        urls = sorted({u for _, u, _ in self.links})
+        our_errors = (
+            'UnicodeEncodeError',
+            'UnicodeError',
+            'InvalidURL',
+            'ValueError',
+        )  # the check failed, not the site
+        todo = [
+            u
+            for u in urls
+            if u not in self.live
+            or stale(self.live[u], LIVE_TTL)
+            or self.live[u].get('error') in our_errors
+        ]
+        if todo:
+            print(
+                f'checking {len(todo)} outbound links ({len(urls) - len(todo)} cached)',
+                file=sys.stderr,
             )
-        ),
-        key=lambda x: (not gone_for_good(x[0]), -uses[x[0]], x),
-    )
-    if todo:
-        budget = f', at most {a.budget:g} minutes' if DEADLINE else ''
-        print(
-            f'looking up {len(todo)} Wayback Machine snapshots{budget}', file=sys.stderr
+            with concurrent.futures.ThreadPoolExecutor(16) as pool:
+                for u, res in pool.map(check_live, todo):
+                    self.live[u] = res
+            save_cache(self, 'live.json', self.live)
+
+    def lookup_snapshots(self):
+        self.deadline = (
+            time.time() + self.args.budget * 60 if self.args.budget > 0 else None
         )
-        done = 0
-        with concurrent.futures.ThreadPoolExecutor(
-            2
-        ) as pool:  # archive.org limits the rate
-            for k, res in pool.map(lambda x: lookup(*x), todo):
-                if res is not None:
-                    SNAPS[k] = res
-                done += 1
-                if done % 50 == 0:
-                    save_cache('wayback.json', SNAPS)
-        save_cache('wayback.json', SNAPS)
+        self.pending = set()  # lookups the time budget left for the next build
+
+        # Snapshots are looked up only for links whose action uses them (annotate or
+        # wayback, from the mode or a host rule): keep mode stays fast. Dead links
+        # first, since annotate replaces those; then by how often a link appears.
+        self.need = set()
+        for f, u, _ in self.links:
+            _, act = action_for(self, u)
+            if act in ('annotate', 'wayback'):
+                self.need.add((u, date_of(self, f)))
+        uses = {}
+        for _, u, _ in self.links:
+            uses[u] = uses.get(u, 0) + 1
+        todo = sorted(
+            (
+                (u, ts)
+                for u, ts in self.need
+                if snap_key(u, ts) not in self.snaps
+                or (
+                    'ts' not in self.snaps[snap_key(u, ts)]
+                    and stale(self.snaps[snap_key(u, ts)], MISS_TTL)
+                )
+            ),
+            key=lambda x: (not gone_for_good(self, x[0]), -uses[x[0]], x),
+        )
+        if todo:
+            budget = f', at most {self.args.budget:g} minutes' if self.deadline else ''
+            print(
+                f'looking up {len(todo)} Wayback Machine snapshots{budget}',
+                file=sys.stderr,
+            )
+            done = 0
+            with concurrent.futures.ThreadPoolExecutor(
+                2
+            ) as pool:  # archive.org limits the rate
+                for k, res in pool.map(lambda x: lookup(self, *x), todo):
+                    if res is not None:
+                        self.snaps[k] = res
+                    done += 1
+                    if done % 50 == 0:
+                        save_cache(self, 'wayback.json', self.snaps)
+            save_cache(self, 'wayback.json', self.snaps)
 
     # ------------------------------------------------------------------ apply
-    done_by_link = {}  # (file, url) -> what was done
-    counts = dict(annotated=0, wayback=0, rewritten=0)
+    def apply_links(self):
+        self.done_by_link = {}  # (file, url) -> what was done
+        self.counts = dict(annotated=0, wayback=0, rewritten=0)
 
-    for f in sorted({f for f, _, _ in links}):
+        for f in sorted({f for f, _, _ in self.links}):
+            self.apply_page(f)
+
+    def apply_page(self, f):
         t = old = common.read_text(f, errors='surrogateescape')
-        ts = date_of(f)
+        ts = date_of(self, f)
         masked = {}
 
         def hide(m):
@@ -560,15 +594,15 @@ def run(site, args):
             if SNAP_CLASS in attrs or WAS in attrs:
                 return m.group(0)
             h = HREF.search(attrs)
-            u = external(h.group(3)) if h else None
+            u = external(self, h.group(3)) if h else None
             if not u:
                 return m.group(0)
-            _, act = action_for(u)
+            _, act = action_for(self, u)
             is_text = bool(re.sub(r'<[^>]*>|&nbsp;|\s', '', inner))
             if act.startswith('http'):
                 new = rewritten(u, act)
-                done_by_link[f, u] = 'address changed to ' + new
-                counts['rewritten'] += 1
+                self.done_by_link[f, u] = 'address changed to ' + new
+                self.counts['rewritten'] += 1
                 attrs = (
                     attrs[: h.start(3)]
                     + html.escape(new, quote=True)
@@ -577,17 +611,17 @@ def run(site, args):
                 return f'<a{attrs} {WAS}="{html.escape(u, quote=True)}">{inner}</a>'
             if act == 'keep':
                 return m.group(0)
-            if act == 'annotate' and gone_for_good(u):
+            if act == 'annotate' and gone_for_good(self, u):
                 act = 'wayback'  # an "(archived)" next to a dead link helps less than fixing it
-            snap, sts, why = snapshot(u, ts)
+            snap, sts, why = snapshot(self, u, ts)
             if not snap:
-                done_by_link[f, u] = (
+                self.done_by_link[f, u] = (
                     'left as it was (' + why + (f' {sts[:8]}' if sts else '') + ')'
                 )
                 return m.group(0)
             if act == 'wayback':
-                done_by_link[f, u] = 'pointed at the Wayback Machine'
-                counts['wayback'] += 1
+                self.done_by_link[f, u] = 'pointed at the Wayback Machine'
+                self.counts['wayback'] += 1
                 attrs = (
                     attrs[: h.start(3)]
                     + html.escape(snap, quote=True)
@@ -595,10 +629,10 @@ def run(site, args):
                 )
                 return f'<a{attrs} {WAS}="{html.escape(u, quote=True)}">{inner}</a>'
             if not is_text:
-                done_by_link[f, u] = 'left as it was (image link)'
+                self.done_by_link[f, u] = 'left as it was (image link)'
                 return m.group(0)
-            done_by_link[f, u] = 'archived copy added'
-            counts['annotated'] += 1
+            self.done_by_link[f, u] = 'archived copy added'
+            self.counts['annotated'] += 1
             when = datetime.datetime.strptime(sts[:8], '%Y%m%d').strftime('%B %Y')
             # no space between: the icon never wraps onto a line of its own
             return (
@@ -616,113 +650,128 @@ def run(site, args):
             t = t.replace(
                 '</head>', f'<style id="archive-links">{CSS}</style>\n</head>', 1
             )
-        if t != old and not a.report_only:
+        if t != old and not self.args.report_only:
             common.write_text(f, t)
 
     # ------------------------------------------------------------------ report
-    by_host = {}
-    for f, u, is_text in links:
-        by_host.setdefault(
-            common.host_key(urllib.parse.urlsplit(u).hostname), []
-        ).append((f, u))
+    def write_report(self):
+        by_host = {}
+        for f, u, _ in self.links:
+            by_host.setdefault(
+                common.host_key(urllib.parse.urlsplit(u).hostname), []
+            ).append((f, u))
 
-    # What a person has to judge: a host that moved or looks parked may or may not
-    # still be the same thing. Dead links need a decision only while nothing
-    # handles them (keep mode); annotate and wayback point them at a snapshot.
-    JUDGE = ('parked', 'moved', 'error') + (('dead',) if a.mode == 'keep' else ())
-
-    rows = []
-    for host, items in by_host.items():
-        states = host_summary(items)
-        pat, act = action_for(items[0][1])
-        bad = sum(len(v) for k, v in states.items() if k in ATTENTION)
-        judge = any(k in JUDGE for k in states)
-        rows.append(
-            (pat is None and judge, bad, len(items), host, items, states, pat, act)
+        # What a person has to judge: a host that moved or looks parked may or may not
+        # still be the same thing. Dead links need a decision only while nothing
+        # handles them (keep mode); annotate and wayback point them at a snapshot.
+        self.judge = ('parked', 'moved', 'error') + (
+            ('dead',) if self.args.mode == 'keep' else ()
         )
-    rows.sort(key=lambda r: (not r[0], -r[1], -r[2], r[3]))
 
-    dead_links = sum(1 for _, u, _ in links if state(u)[0] in ATTENTION)
-    undecided = sum(1 for r in rows if r[0])
-    rel = lambda f: os.path.relpath(f, SITE).replace(os.sep, '/')
-
-    out = [
-        f'# Links to other sites: {len(links)} links to {len(by_host)} hosts on '
-        f'{len({f for f, _, _ in links})} pages. Mode: {a.mode}.',
-        f'# Per-host decisions: {a.hosts or "(none)"} ({len(RULES)} rules). See docs/external-links.md.',
-        *(
-            [
-                '# Report only: no page was changed; "done" below is what a build would do.'
-            ]
-            if a.report_only
-            else []
-        ),
-        *(
-            [
-                f'# {len(PENDING)} snapshot lookups did not fit in the {a.budget:g}-minute budget; links that need'
-                f' them were left as they were. The next build continues (cached lookups are free).'
-            ]
-            if PENDING
-            else []
-        ),
-        *(
-            [
-                '# keep mode: links are checked but no Wayback snapshots are looked up. Set EXTERNAL_LINKS=annotate'
-                ' or wayback (or add host rules) to use them.'
-            ]
-            if a.mode == 'keep'
-            else []
-        ),
-        f'# {undecided} hosts need a decision (marked DECIDE, listed first): links that moved to another site,'
-        f' look parked, fail{", or are dead" if a.mode == "keep" else ""}, and no rule for the host yet.',
-        '',
-    ]
-
-    for flag, bad, n, host, items, states, pat, act in rows:
-        pages_n = len({f for f, _ in items})
-        decision = f'{act} (rule {pat})' if pat else f'{act} (mode)'
-        out.append(
-            f'{host}  {n} links on {pages_n} pages  ->  {decision}'
-            + ('   DECIDE' if flag else '')
-        )
-        now = ', '.join(
-            f'{k} {len(v)}'
-            for k, v in sorted(states.items(), key=lambda kv: -len(kv[1]))
-        )
-        out.append(f'  addresses now:  {now}')
-        seen = set()
-        for f, u in sorted(items, key=lambda x: x[1]):
-            if u in seen:
-                continue
-            seen.add(u)
-            st, ev = state(u)
-            r = LIVE.get(u, {})
-            did = done_by_link.get((f, u), '')
-            then = snapshot_note(u, date_of(f), did)
-            title = (
-                f' "{r["title"]}"'
-                if r.get('title') and st in ('ok', 'moved', 'parked')
-                else ''
+        rows = []
+        for host, items in by_host.items():
+            states = host_summary(self, items)
+            pat, act = action_for(self, items[0][1])
+            bad = sum(len(v) for k, v in states.items() if k in ATTENTION)
+            judge = any(k in self.judge for k in states)
+            rows.append(
+                (pat is None and judge, bad, len(items), host, items, states, pat, act)
             )
-            out.append(f'  {u}')
+        rows.sort(key=lambda r: (not r[0], -r[1], -r[2], r[3]))
+
+        dead_links = sum(1 for _, u, _ in self.links if state(self, u)[0] in ATTENTION)
+        undecided = sum(1 for r in rows if r[0])
+        rel = lambda f: os.path.relpath(f, self.root).replace(os.sep, '/')
+
+        out = [
+            f'# Links to other sites: {len(self.links)} links to {len(by_host)} hosts on '
+            f'{len({f for f, _, _ in self.links})} pages. Mode: {self.args.mode}.',
+            f'# Per-host decisions: {self.args.hosts or "(none)"} ({len(self.rules)} rules). See docs/external-links.md.',
+            *(
+                [
+                    '# Report only: no page was changed; "done" below is what a build would do.'
+                ]
+                if self.args.report_only
+                else []
+            ),
+            *(
+                [
+                    f'# {len(self.pending)} snapshot lookups did not fit in the {self.args.budget:g}-minute budget; links that need'
+                    f' them were left as they were. The next build continues (cached lookups are free).'
+                ]
+                if self.pending
+                else []
+            ),
+            *(
+                [
+                    '# keep mode: links are checked but no Wayback snapshots are looked up. Set EXTERNAL_LINKS=annotate'
+                    ' or wayback (or add host rules) to use them.'
+                ]
+                if self.args.mode == 'keep'
+                else []
+            ),
+            f'# {undecided} hosts need a decision (marked DECIDE, listed first): links that moved to another site,'
+            f' look parked, fail{", or are dead" if self.args.mode == "keep" else ""}, and no rule for the host yet.',
+            '',
+        ]
+
+        for flag, bad, n, host, items, states, pat, act in rows:
+            pages_n = len({f for f, _ in items})
+            decision = f'{act} (rule {pat})' if pat else f'{act} (mode)'
             out.append(
-                f'      {st}{" (" + ev + ")" if ev else ""}{title}; {then or "snapshot not looked up"}'
-                f'{"; " + did if did else ""}; on {rel(f)} ({date_of(f)[:4]})'
+                f'{host}  {n} links on {pages_n} pages  ->  {decision}'
+                + ('   DECIDE' if flag else '')
             )
-        out.append('')
+            now = ', '.join(
+                f'{k} {len(v)}'
+                for k, v in sorted(states.items(), key=lambda kv: -len(kv[1]))
+            )
+            out.append(f'  addresses now:  {now}')
+            seen = set()
+            for f, u in sorted(items, key=lambda x: x[1]):
+                if u in seen:
+                    continue
+                seen.add(u)
+                st, ev = state(self, u)
+                r = self.live.get(u, {})
+                did = self.done_by_link.get((f, u), '')
+                then = snapshot_note(self, u, date_of(self, f), did)
+                title = (
+                    f' "{r["title"]}"'
+                    if r.get('title') and st in ('ok', 'moved', 'parked')
+                    else ''
+                )
+                out.append(f'  {u}')
+                out.append(
+                    f'      {st}{" (" + ev + ")" if ev else ""}{title}; {then or "snapshot not looked up"}'
+                    f'{"; " + did if did else ""}; on {rel(f)} ({date_of(self, f)[:4]})'
+                )
+            out.append('')
 
-    common.write_text(
-        os.path.join(a.reports, 'external.txt'), '\n'.join(out), errors='strict'
-    )
+        common.write_text(
+            os.path.join(self.args.reports, 'external.txt'),
+            '\n'.join(out),
+            errors='strict',
+        )
 
-    print(f'EXT_LINKS={len(links)}')
-    print(f'EXT_HOSTS={len(by_host)}')
-    print(f'EXT_BAD={dead_links}')
-    print(f'EXT_UNDECIDED={undecided}')
-    print(f'EXT_ANNOTATED={counts["annotated"]}')
-    print(f'EXT_WAYBACK={counts["wayback"]}')
-    print(f'EXT_REWRITTEN={counts["rewritten"]}')
-    print(f'EXT_PENDING={len(PENDING)}')
+        print(f'EXT_LINKS={len(self.links)}')
+        print(f'EXT_HOSTS={len(by_host)}')
+        print(f'EXT_BAD={dead_links}')
+        print(f'EXT_UNDECIDED={undecided}')
+        print(f'EXT_ANNOTATED={self.counts["annotated"]}')
+        print(f'EXT_WAYBACK={self.counts["wayback"]}')
+        print(f'EXT_REWRITTEN={self.counts["rewritten"]}')
+        print(f'EXT_PENDING={len(self.pending)}')
+
+
+def run(site, args):
+    state = Run(site, args)
+    state.read_settings()
+    state.find_links()
+    state.check_links()
+    state.lookup_snapshots()
+    state.apply_links()
+    state.write_report()
 
 
 def main(argv=None):
