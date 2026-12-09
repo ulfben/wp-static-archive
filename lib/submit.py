@@ -48,40 +48,6 @@ import common
 import report as reports
 import sites as sitelist
 
-ap = argparse.ArgumentParser(
-    prog='wp-static-archive submit',
-    description='Submit live sites to the Wayback Machine (Save Page Now).',
-)
-ap.add_argument(
-    'archives',
-    nargs='*',
-    metavar='SITE',
-    help='a site from the list (default: every live one)',
-)
-ap.add_argument(
-    '--dry-run',
-    action='store_true',
-    help='list what would be submitted, submit nothing',
-)
-ap.add_argument(
-    '--files',
-    action='store_true',
-    help='also submit linked files: photos, video, documents',
-)
-ap.add_argument(
-    '--within',
-    default='30d',
-    help='skip what was captured this recently (Save Page Now syntax)',
-)
-ap.add_argument(
-    '--list',
-    action='store_true',
-    help='with --dry-run: list every address, not the first 20',
-)
-ap.add_argument(
-    '--max', type=int, default=0, help='stop after this many submissions (0: no limit)'
-)
-a = ap.parse_args()
 
 CONFIG = os.environ.get('WP_STATIC_ARCHIVE_CONFIG') or os.path.join(
     os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'),
@@ -115,7 +81,7 @@ def config_value(name, default):
     return default
 
 
-NGINX_DIR = config_value('NGINX_DIR', '/etc/nginx')
+NGINX_DIR = '/etc/nginx'
 
 
 # ------------------------------------------------------------------ what to submit
@@ -179,7 +145,7 @@ def page_url(base, rel):
 HREF = re.compile(r"""<a\b[^>]*?\bhref\s*=\s*(["'])(.*?)\1""", re.I | re.S)
 
 
-def targets(host, path, root, locked):
+def targets(args, host, path, root, locked):
     base = f'https://{host}{path}'
     try:
         locked = locked + [
@@ -206,7 +172,7 @@ def targets(host, path, root, locked):
             if is_locked(u):
                 continue
             pages.append(u)
-            if a.files:
+            if args.files:
                 folder = os.path.dirname(f)
                 for m in HREF.finditer(
                     open(f, encoding='utf-8', errors='replace').read()
@@ -235,63 +201,6 @@ def targets(host, path, root, locked):
     return pages, sorted(files)
 
 
-known = sitelist.load()
-try:
-    chosen = [sitelist.find(known, w) for w in a.archives] or [
-        s for s in known if s.status == 'live'
-    ]
-except sitelist.Unknown as e:
-    sys.exit(f'error: {e}')
-if not chosen:
-    sys.exit(f'no live sites in {sitelist.list_file()}')
-work = []
-for name, host, path, root, locked in archives(chosen):
-    # The deploy verdict (lib/report.py): an archive without a report it can
-    # read is skipped, never taken as having nothing to review.
-    try:
-        review = reports.pending_review(reports.load(root))
-    except reports.Unusable as e:
-        print(f'{name}: skipped, {e}')
-        continue
-    if review:
-        print(
-            f'{name}: skipped, {len(review)} files await review (.archive/inventory.txt)'
-        )
-        continue
-    pages, files = targets(host, path, root, locked)
-    work.append((name, pages, files))
-    print(
-        f'{name}: {len(pages)} pages'
-        + (f', {len(files)} linked files' if a.files else '')
-    )
-# Every archive's pages before any linked file: the files (full-size photos,
-# video) use up most of a day's bandwidth, and the pages matter most.
-queue = [u for _, pages, _ in work for u in pages] + [
-    u for _, _, files in work for u in files
-]
-
-state = {}
-try:
-    state = json.load(open(STATE, encoding='utf-8'))
-except (OSError, ValueError):
-    pass
-done = {u for u, s in state.items() if s.get('status') in ('success', 'recent')}
-queue = [u for u in queue if u not in done]
-print(f'{len(queue)} to submit ({len(done)} already captured, per {STATE})')
-if a.max:
-    queue = queue[: a.max]
-if a.dry_run:
-    show = queue if a.list else queue[:20]
-    for u in show:
-        print('  ' + u)
-    if len(queue) > len(show):
-        print(f'  ... and {len(queue) - len(show)} more (--list shows all)')
-    sys.exit(0)
-if not queue:
-    sys.exit(0)
-
-
-# ------------------------------------------------------------------ keys
 def keys():
     acc = os.environ.get('WAYBACK_ACCESS_KEY')
     sec = os.environ.get('WAYBACK_SECRET_KEY')
@@ -328,15 +237,14 @@ def keys():
                 ini.get('s3', 'secret', fallback=None),
             )
     if not (acc and sec):
-        sys.exit(
+        print(
             'no archive.org keys: set WAYBACK_ACCESS_KEY and WAYBACK_SECRET_KEY in\n'
             f'  {f} (chmod 600), or in the environment.\n'
-            '  Get them at https://archive.org/account/s3.php'
+            '  Get them at https://archive.org/account/s3.php',
+            file=sys.stderr,
         )
+        return None
     return f'LOW {acc}:{sec}'
-
-
-AUTH = keys()
 
 
 # archive.org blocks an address that sends it too many requests, for a few
@@ -413,7 +321,7 @@ def call_patiently(url, data=None):
         time.sleep(wait * SCALE)
 
 
-def save_state():
+def save_state(state):
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     common.write_atomic(STATE, json.dumps(state, indent=0), errors='strict')
 
@@ -422,163 +330,279 @@ GAVE_UP = (
     'archive.org stopped answering for over an hour; run the same command again later'
 )
 
+
 # ------------------------------------------------------------------ submit
-r = call_patiently(SAVE + '/status/user')
-if r is None:
-    sys.exit(GAVE_UP)
-code, user = r
-if code == 401 or code == 403:
-    sys.exit(
-        'archive.org refused the keys (check them at https://archive.org/account/s3.php)'
-    )
-slots = max(1, int(user.get('available') or 1))
-print(
-    f'account: {user.get("daily_captures", "?")} of {user.get("daily_captures_limit", "?")} captures '
-    f'used today (by anything using these keys); {slots} can run at a time'
-)
-print(
-    f'progress is printed every {round(REPORT / 60) or 1} min; stopping and running again is safe',
-    flush=True,
-)
-
-pending = {}  # job id -> [url, when last asked]
-counts = {'captured': 0, 'recent': 0, 'failed': 0}
-stop = None
-started = time.monotonic()
-last_report = 0.0
-i = 0
-# archive.org still counts a capture as running for a little while after it
-# reports it finished. Once it has said "too many running", the next submission
-# waits until a capture finishes (or HOLD passes, for captures this run does
-# not know about, such as a stopped run's) and then SETTLE more seconds.
-HOLD, SETTLE = 120 * SCALE, 20 * SCALE
-hold_until, waiting_for_finish, settle, last_finished = 0.0, False, 0.0, 0.0
-limit_hits = 0
-
-
-def finished_one():
-    global hold_until, waiting_for_finish, last_finished
-    last_finished = time.monotonic()
-    if waiting_for_finish:
-        waiting_for_finish, hold_until = False, last_finished
-
-
-def report():
-    finished = sum(counts.values())
-    line = (
-        f'[{time.strftime("%H:%M:%S")}] {finished} of {len(queue)} done: {counts["captured"]} captured, '
-        f'{counts["recent"]} skipped (captured within {a.within}), {counts["failed"]} failed; '
-        f'{len(pending)} capturing now'
-    )
-    if finished >= 3 and finished < len(queue):
-        left = (time.monotonic() - started) / finished * (len(queue) - finished)
-        line += f'; about {int(left // 3600)} h {int(left % 3600 // 60)} min left'
-    print(line, flush=True)
-
-
-def fail(u, why):
-    state[u] = {'status': 'error', 'why': why, 't': int(time.time())}
-    counts['failed'] += 1
-    print(f'  failed: {u} ({why})', flush=True)
-
-
-while (i < len(queue) and not stop) or pending:
-    now = time.monotonic()
-    due = [job for job, (u, asked) in pending.items() if now - asked >= POLL]
-    if due:  # ask about the capture asked about longest ago
-        job = min(due, key=lambda j: pending[j][1])
-        r = call_patiently(f'{SAVE}/status/{job}')
-        if r is None:
-            stop = GAVE_UP
-            break
-        s = r[1]
-        u = pending[job][0]
-        if s.get('status') == 'pending':
-            pending[job][1] = time.monotonic()
-        elif s.get('status') == 'success':
-            del pending[job]
-            state[u] = {
-                'status': 'success',
-                'ts': s.get('timestamp'),
-                't': int(time.time()),
-            }
-            counts['captured'] += 1
-            finished_one()
-        else:
-            del pending[job]
-            fail(u, s.get('status_ext') or s.get('message') or '?')
-            finished_one()
-    elif (
-        i < len(queue)
-        and not stop
-        and len(pending) < slots
-        and now >= hold_until
-        and now - last_finished >= settle
-    ):
-        u = queue[i]
-        r = call_patiently(
-            SAVE,
-            {
-                'url': u,
-                'if_not_archived_within': a.within,
-                'skip_first_archive': '1',
-                'delay_wb_availability': '1',
-            },
-        )
-        if r is None:
-            stop = GAVE_UP
-            break
-        code, body = r
-        ext, msg = body.get('status_ext', ''), body.get('message', '')
-        # "This URL has been already captured 1 times today" comes with the same
-        # status_ext as the account's daily limit, but only concerns this URL.
-        if re.search(
-            r'same snapshot|archived within|URL has been already captured', msg, re.I
-        ):
-            state[u] = {'status': 'recent', 't': int(time.time())}
-            counts['recent'] += 1
-            i += 1
-        elif body.get('job_id'):
-            pending[body['job_id']] = [u, time.monotonic()]
-            i += 1
-        elif 'bandwidth' in ext or 'bandwidth' in msg:
-            stop = 'the account reached its daily bandwidth limit; run the same command again tomorrow'
-        elif 'daily' in ext or 'daily' in msg:
-            stop = 'the account reached its daily capture limit; run the same command again tomorrow'
-        elif session_limit(body):
-            # archive.org counts more captures running than we do: wait for one
-            # to finish, and from now on leave a little room after each one
-            limit_hits += 1
-            waiting_for_finish, settle = bool(pending), SETTLE
-            hold_until = time.monotonic() + (HOLD * 10 if pending else HOLD)
+def run(args):
+    global AUTH, NGINX_DIR, last_request
+    NGINX_DIR = config_value('NGINX_DIR', '/etc/nginx')
+    last_request = 0.0
+    known = sitelist.load()
+    try:
+        chosen = [sitelist.find(known, w) for w in args.archives] or [
+            s for s in known if s.status == 'live'
+        ]
+    except sitelist.Unknown as e:
+        print(f'error: {e}', file=sys.stderr)
+        return 1
+    if not chosen:
+        print(f'no live sites in {sitelist.list_file()}', file=sys.stderr)
+        return 1
+    work = []
+    for name, host, path, root, locked in archives(chosen):
+        # The deploy verdict (lib/report.py): an archive without a report it can
+        # read is skipped, never taken as having nothing to review.
+        try:
+            review = reports.pending_review(reports.load(root))
+        except reports.Unusable as e:
+            print(f'{name}: skipped, {e}')
+            continue
+        if review:
             print(
-                f'[{time.strftime("%H:%M:%S")}] archive.org: {slots} captures already running; '
-                'waiting for one to finish',
-                flush=True,
+                f'{name}: skipped, {len(review)} files await review (.archive/inventory.txt)'
             )
-        else:
-            fail(u, ext or msg or f'HTTP {code}')
-            i += 1
-    else:
-        time.sleep(min(PACE, POLL))  # captures running, nothing to ask yet
-    save_state()
-    if time.monotonic() - last_report >= REPORT:
-        last_report = time.monotonic()
-        report()
+            continue
+        pages, files = targets(args, host, path, root, locked)
+        work.append((name, pages, files))
+        print(
+            f'{name}: {len(pages)} pages'
+            + (f', {len(files)} linked files' if args.files else '')
+        )
+    # Every archive's pages before any linked file: the files (full-size photos,
+    # video) use up most of a day's bandwidth, and the pages matter most.
+    queue = [u for _, pages, _ in work for u in pages] + [
+        u for _, _, files in work for u in files
+    ]
 
-save_state()
-print(
-    f'done: {counts["captured"]} captured, {counts["recent"]} skipped (captured within {a.within}), '
-    f'{counts["failed"]} failed, {len(queue) - i + len(pending)} not submitted yet'
-    + (f' ({stop})' if stop else '')
-)
-if limit_hits:
+    state = {}
+    try:
+        state = json.load(open(STATE, encoding='utf-8'))
+    except (OSError, ValueError):
+        pass
+    done = {u for u, s in state.items() if s.get('status') in ('success', 'recent')}
+    queue = [u for u in queue if u not in done]
+    print(f'{len(queue)} to submit ({len(done)} already captured, per {STATE})')
+    if args.max:
+        queue = queue[: args.max]
+    if args.dry_run:
+        show = queue if args.list else queue[:20]
+        for u in show:
+            print('  ' + u)
+        if len(queue) > len(show):
+            print(f'  ... and {len(queue) - len(show)} more (--list shows all)')
+        return 0
+    if not queue:
+        return 0
+    AUTH = keys()
+    if AUTH is None:
+        return 1
+
+    r = call_patiently(SAVE + '/status/user')
+    if r is None:
+        print(GAVE_UP, file=sys.stderr)
+        return 1
+    code, user = r
+    if code == 401 or code == 403:
+        print(
+            'archive.org refused the keys (check them at https://archive.org/account/s3.php)',
+            file=sys.stderr,
+        )
+        return 1
+    slots = max(1, int(user.get('available') or 1))
     print(
-        f'archive.org said {limit_hits} times that {slots} captures were already running; '
-        'the run waited for one to finish each time.'
+        f'account: {user.get("daily_captures", "?")} of {user.get("daily_captures_limit", "?")} captures '
+        f'used today (by anything using these keys); {slots} can run at a time'
     )
-if counts['failed']:
-    print(f'Failed addresses are kept in {STATE} and tried again on the next run.')
-print('New captures show up in the Wayback Machine within about a day.')
-if stop == GAVE_UP:
-    sys.exit(1)
+    print(
+        f'progress is printed every {round(REPORT / 60) or 1} min; stopping and running again is safe',
+        flush=True,
+    )
+
+    pending = {}  # job id -> [url, when last asked]
+    counts = {'captured': 0, 'recent': 0, 'failed': 0}
+    stop = None
+    started = time.monotonic()
+    last_report = 0.0
+    i = 0
+    # archive.org still counts a capture as running for a little while after it
+    # reports it finished. Once it has said "too many running", the next submission
+    # waits until a capture finishes (or HOLD passes, for captures this run does
+    # not know about, such as a stopped run's) and then SETTLE more seconds.
+    HOLD, SETTLE = 120 * SCALE, 20 * SCALE
+    hold_until, waiting_for_finish, settle, last_finished = 0.0, False, 0.0, 0.0
+    limit_hits = 0
+
+    def finished_one(last_finished, waiting_for_finish, hold_until):
+        last_finished = time.monotonic()
+        if waiting_for_finish:
+            waiting_for_finish, hold_until = False, last_finished
+        return last_finished, waiting_for_finish, hold_until
+
+    def report():
+        finished = sum(counts.values())
+        line = (
+            f'[{time.strftime("%H:%M:%S")}] {finished} of {len(queue)} done: {counts["captured"]} captured, '
+            f'{counts["recent"]} skipped (captured within {args.within}), {counts["failed"]} failed; '
+            f'{len(pending)} capturing now'
+        )
+        if finished >= 3 and finished < len(queue):
+            left = (time.monotonic() - started) / finished * (len(queue) - finished)
+            line += f'; about {int(left // 3600)} h {int(left % 3600 // 60)} min left'
+        print(line, flush=True)
+
+    def fail(u, why):
+        state[u] = {'status': 'error', 'why': why, 't': int(time.time())}
+        counts['failed'] += 1
+        print(f'  failed: {u} ({why})', flush=True)
+
+    while (i < len(queue) and not stop) or pending:
+        now = time.monotonic()
+        due = [job for job, (u, asked) in pending.items() if now - asked >= POLL]
+        if due:  # ask about the capture asked about longest ago
+            job = min(due, key=lambda j: pending[j][1])
+            r = call_patiently(f'{SAVE}/status/{job}')
+            if r is None:
+                stop = GAVE_UP
+                break
+            s = r[1]
+            u = pending[job][0]
+            if s.get('status') == 'pending':
+                pending[job][1] = time.monotonic()
+            elif s.get('status') == 'success':
+                del pending[job]
+                state[u] = {
+                    'status': 'success',
+                    'ts': s.get('timestamp'),
+                    't': int(time.time()),
+                }
+                counts['captured'] += 1
+                last_finished, waiting_for_finish, hold_until = finished_one(
+                    last_finished, waiting_for_finish, hold_until
+                )
+            else:
+                del pending[job]
+                fail(u, s.get('status_ext') or s.get('message') or '?')
+                last_finished, waiting_for_finish, hold_until = finished_one(
+                    last_finished, waiting_for_finish, hold_until
+                )
+        elif (
+            i < len(queue)
+            and not stop
+            and len(pending) < slots
+            and now >= hold_until
+            and now - last_finished >= settle
+        ):
+            u = queue[i]
+            r = call_patiently(
+                SAVE,
+                {
+                    'url': u,
+                    'if_not_archived_within': args.within,
+                    'skip_first_archive': '1',
+                    'delay_wb_availability': '1',
+                },
+            )
+            if r is None:
+                stop = GAVE_UP
+                break
+            code, body = r
+            ext, msg = body.get('status_ext', ''), body.get('message', '')
+            # "This URL has been already captured 1 times today" comes with the same
+            # status_ext as the account's daily limit, but only concerns this URL.
+            if re.search(
+                r'same snapshot|archived within|URL has been already captured',
+                msg,
+                re.I,
+            ):
+                state[u] = {'status': 'recent', 't': int(time.time())}
+                counts['recent'] += 1
+                i += 1
+            elif body.get('job_id'):
+                pending[body['job_id']] = [u, time.monotonic()]
+                i += 1
+            elif 'bandwidth' in ext or 'bandwidth' in msg:
+                stop = 'the account reached its daily bandwidth limit; run the same command again tomorrow'
+            elif 'daily' in ext or 'daily' in msg:
+                stop = 'the account reached its daily capture limit; run the same command again tomorrow'
+            elif session_limit(body):
+                # archive.org counts more captures running than we do: wait for one
+                # to finish, and from now on leave a little room after each one
+                limit_hits += 1
+                waiting_for_finish, settle = bool(pending), SETTLE
+                hold_until = time.monotonic() + (HOLD * 10 if pending else HOLD)
+                print(
+                    f'[{time.strftime("%H:%M:%S")}] archive.org: {slots} captures already running; '
+                    'waiting for one to finish',
+                    flush=True,
+                )
+            else:
+                fail(u, ext or msg or f'HTTP {code}')
+                i += 1
+        else:
+            time.sleep(min(PACE, POLL))  # captures running, nothing to ask yet
+        save_state(state)
+        if time.monotonic() - last_report >= REPORT:
+            last_report = time.monotonic()
+            report()
+
+    save_state(state)
+    print(
+        f'done: {counts["captured"]} captured, {counts["recent"]} skipped (captured within {args.within}), '
+        f'{counts["failed"]} failed, {len(queue) - i + len(pending)} not submitted yet'
+        + (f' ({stop})' if stop else '')
+    )
+    if limit_hits:
+        print(
+            f'archive.org said {limit_hits} times that {slots} captures were already running; '
+            'the run waited for one to finish each time.'
+        )
+    if counts['failed']:
+        print(f'Failed addresses are kept in {STATE} and tried again on the next run.')
+    print('New captures show up in the Wayback Machine within about a day.')
+    if stop == GAVE_UP:
+        return 1
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(
+        prog='wp-static-archive submit',
+        description='Submit live sites to the Wayback Machine (Save Page Now).',
+    )
+    ap.add_argument(
+        'archives',
+        nargs='*',
+        metavar='SITE',
+        help='a site from the list (default: every live one)',
+    )
+    ap.add_argument(
+        '--dry-run',
+        action='store_true',
+        help='list what would be submitted, submit nothing',
+    )
+    ap.add_argument(
+        '--files',
+        action='store_true',
+        help='also submit linked files: photos, video, documents',
+    )
+    ap.add_argument(
+        '--within',
+        default='30d',
+        help='skip what was captured this recently (Save Page Now syntax)',
+    )
+    ap.add_argument(
+        '--list',
+        action='store_true',
+        help='with --dry-run: list every address, not the first 20',
+    )
+    ap.add_argument(
+        '--max',
+        type=int,
+        default=0,
+        help='stop after this many submissions (0: no limit)',
+    )
+    args = ap.parse_args(argv)
+    return run(args)
+
+
+if __name__ == '__main__':
+    sys.exit(main())
