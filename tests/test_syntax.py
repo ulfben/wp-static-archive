@@ -22,6 +22,7 @@ class Syntax(unittest.TestCase):
             'fixup.py',
             'inventory.py',
             'links.py',
+            'media.py',
             'mirror.py',
             'modernize.py',
             'report.py',

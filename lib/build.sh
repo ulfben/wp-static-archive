@@ -246,13 +246,14 @@ STATIC_ROOT=${OUT%"$SUB"}
 LIB=$HERE
 CLEAN="$LIB/clean.py"
 FIXUP="$LIB/fixup.py"
+MEDIATOOL="$LIB/media.py"
 MIRRORTOOL="$LIB/mirror.py"
 MODERNIZE="$LIB/modernize.py"
 HELPER="$LIB/wp-helper.php"
 LINKS="$LIB/links.py"
 ROUTES="$LIB/routes.py"
 INVENTORY="$LIB/inventory.py"
-for f in "$CLEAN" "$FIXUP" "$MIRRORTOOL" "$MODERNIZE" "$HELPER" "$LINKS" "$ROUTES" "$INVENTORY" "$LIB/viewer.js"; do
+for f in "$CLEAN" "$FIXUP" "$MEDIATOOL" "$MIRRORTOOL" "$MODERNIZE" "$HELPER" "$LINKS" "$ROUTES" "$INVENTORY" "$LIB/viewer.js"; do
   [[ -f $f ]] || die "$f not found (keep lib/ as it is in the repository)"
 done
 if [[ -n $SUB ]]; then
@@ -1055,21 +1056,6 @@ if ((${#FLASHVIDS[@]})) && ! command -v ffmpeg > /dev/null; then
   FLASHVIDS=()
 fi
 CACHE_ROOT="$CACHE_DIR/video/$HOST$SUB"
-moov_first() { # true if the MP4/F4V index (moov) comes before the data (mdat)
-  python3 - "$1" << 'PY'
-import struct, sys
-with open(sys.argv[1], 'rb') as f:
-    while True:
-        h = f.read(8)
-        if len(h) < 8: sys.exit(1)
-        size, kind = struct.unpack('>I4s', h)
-        if kind == b'moov': sys.exit(0)
-        if kind == b'mdat': sys.exit(1)
-        if size == 1: size = struct.unpack('>Q', f.read(8))[0] - 8
-        if size < 8: sys.exit(1)
-        f.seek(size - 8, 1)
-PY
-}
 ((${#FLASHVIDS[@]})) && log "converting ${#FLASHVIDS[@]} Flash videos (.flv/.f4v) to .mp4"
 for src in "${FLASHVIDS[@]}"; do
   rel=${src#"$SITE"/}
@@ -1081,7 +1067,8 @@ for src in "${FLASHVIDS[@]}"; do
   codecs=$(ffprobe -v error -show_entries stream=codec_type,codec_name -of csv=p=0 "$src" 2> /dev/null || true)
   v=$(sed -n 's/^\([^,]*\),video$/\1/p' <<< "$codecs" | head -n1)
   au=$(sed -n 's/^\([^,]*\),audio$/\1/p' <<< "$codecs" | head -n1)
-  if [[ ${src,,} == *.f4v && $v == h264 && (-z $au || $au == aac) ]] && moov_first "$src"; then
+  if [[ ${src,,} == *.f4v && $v == h264 && (-z $au || $au == aac) ]] &&
+    python3 -I "$MEDIATOOL" moov-first "$src"; then
     mv "$src" "$out"
     echo "$rel: renamed (already H.264/AAC)" >> "$WORK/videos.txt"
     VIDEOS=$((VIDEOS + 1)); continue
