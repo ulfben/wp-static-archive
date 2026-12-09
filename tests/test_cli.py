@@ -70,6 +70,34 @@ class Cli(unittest.TestCase):
         code, out, _ = self.run_cli('help', 'candidate')
         self.assertIn('--dir DIR', out)
 
+    def test_the_command_table_and_the_overview_agree(self):
+        names = [c.name for c in cli.COMMANDS]
+        self.assertEqual(names, cli.commands())
+        _, sub = cli.parser()
+        self.assertEqual(names, list(sub.choices))
+        referenced = [name for name, _ in cli._overview_commands()]
+        self.assertEqual(sorted(set(referenced)), sorted(names))
+        for command in cli.COMMANDS:
+            self.assertIn(
+                command.name, referenced, f'{command.name} has no overview line'
+            )
+            if command.own_help:
+                self.assertEqual(
+                    sub.choices[command.name].description,
+                    command.summary
+                    + ('\n\n' + command.detail if command.detail else ''),
+                )
+            for name, block in cli._overview_commands():
+                if name != command.name:
+                    continue
+                lines = command.overview[block]
+                self.assertTrue(
+                    lines[0].startswith(f'  {command.name} '),
+                    f'{command.name} overview starts with {lines[0]!r}',
+                )
+                self.assertIn('\n'.join(lines), cli.OVERVIEW)
+        self.assertEqual(cli.OVERVIEW, cli._render_overview())
+
     def test_an_unknown_command_is_named_not_taken_for_a_site(self):
         code, _, _ = self.run_cli('rebiuld', '2015')
         self.assertIn("unknown command 'rebiuld'; did you mean build?", code)
