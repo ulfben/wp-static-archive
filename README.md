@@ -177,10 +177,11 @@ The details are in [docs/workflow.md](docs/workflow.md#6-rebuilding-later).
 
 The archive is plain files; `.archive/routes.json` lists what the server must
 do on top of serving them (redirects, login-protected paths, query-string
-addresses). `lib/routes.py` turns it into an nginx block, and is the reference
-for doing the same on another server; generators for other servers are a
-welcome contribution. (An output folder whose name ends in the URL path,
-such as `.../2015`, also gets its nginx block printed by `build`.)
+addresses). `lib/routes.py` turns it into an nginx block, or an Apache
+`.htaccess` with `lib/routes.py apache` ([docs/workflow.md](docs/workflow.md#serving-an-archive-with-apache));
+generators for other servers are a welcome contribution. (An output folder
+whose name ends in the URL path, such as `.../2015`, also gets its nginx
+block printed by `build`.)
 
 Never publish the `.archive/` folder itself: it holds the build reports, with
 local paths and your fix list. Copy the archive without it:
