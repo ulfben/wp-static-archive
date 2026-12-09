@@ -174,8 +174,8 @@ def text_lines(markup):
     p = TextOf()
     p.feed(markup)
     p.close()
-    lines = [norm(l) for l in ''.join(p.parts).split('\n')]
-    return [l for l in lines if len(l) >= 8 and len(l.split()) >= 2], norm(
+    lines = [norm(line) for line in ''.join(p.parts).split('\n')]
+    return [line for line in lines if len(line) >= 8 and len(line.split()) >= 2], norm(
         ''.join(p.title)
     )
 
@@ -190,8 +190,8 @@ def page_text(markup):
     p = TextOf()
     p.feed(markup)
     p.close()
-    every = [norm(l) for l in ''.join(p.parts).split('\n')]
-    return ' '.join(l for l in every if l), norm(''.join(p.title))
+    every = [norm(line) for line in ''.join(p.parts).split('\n')]
+    return ' '.join(line for line in every if line), norm(''.join(p.title))
 
 
 # ------------------------------------------------------------------ files
@@ -433,9 +433,9 @@ class Site:
                 capture_output=True,
                 text=True,
             )
-            for l in out.stdout.splitlines():
+            for line in out.stdout.splitlines():
                 try:
-                    items.append(json.loads(l))
+                    items.append(json.loads(line))
                 except ValueError:
                     pass
             if any(i.get('kind') == 'site' for i in items):
@@ -498,12 +498,12 @@ class Site:
             # Some themes never print comments (an old single.php without
             # comments_template()): if none of them is on the page, the live
             # site didn't show them either. Only some missing is a loss.
-            if said and not any(l in text for l in said):
+            if said and not any(line in text for line in said):
                 self.say(
                     f'  {len(p["comments"])} comments not shown by the theme  {label}'
                 )
                 self.count('comments not shown by the theme', len(p['comments']))
-                lines = [l for l in lines if l not in said]
+                lines = [line for line in lines if line not in said]
             for line in dict.fromkeys(lines):
                 self.count('text lines')
                 if line in text:

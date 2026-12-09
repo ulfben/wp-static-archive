@@ -85,7 +85,9 @@ class Pieces(unittest.TestCase):
         self.assertIn('        location ^~ /2010/ {', conf)
         for directive in ('pid', 'error_log', 'access_log', 'client_body_temp_path'):
             line = next(
-                l for l in conf.split('\n') if l.strip().startswith(directive + ' ')
+                line
+                for line in conf.split('\n')
+                if line.strip().startswith(directive + ' ')
             )
             self.assertIn('"/run/x', line)
         self.assertNotIn('user ', conf)
@@ -102,7 +104,9 @@ class Pieces(unittest.TestCase):
         self.assertIn(f'User #{os.getuid()}', conf)
         self.assertIn(f'Group #{os.getgid()}', conf)
         for directive in ('ServerRoot', 'PidFile', 'ErrorLog', 'DocumentRoot'):
-            line = next(l for l in conf.split('\n') if l.startswith(directive + ' '))
+            line = next(
+                line for line in conf.split('\n') if line.startswith(directive + ' ')
+            )
             self.assertIn('"/run/x', line)
 
 

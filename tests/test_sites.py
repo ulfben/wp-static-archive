@@ -185,9 +185,10 @@ class Overlap(unittest.TestCase):
             ),
             Site('https://new.example/', '/srv/new', '', 'built'),
         ]
-        names = lambda url, folder: [
-            s.name for s in sites.overlapping(known, url, folder)
-        ]
+
+        def names(url, folder):
+            return [s.name for s in sites.overlapping(known, url, folder)]
+
         self.assertEqual(
             names('https://example.org/2015/', '/srv/static/2015'), []
         )  # its own

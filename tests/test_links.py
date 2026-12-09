@@ -85,7 +85,7 @@ class Run:
             raise AssertionError(
                 f'links.py went to the network; the fixture cache is incomplete:\n{p.stderr}'
             )
-        return dict(l.split('=', 1) for l in p.stdout.split())
+        return dict(line.split('=', 1) for line in p.stdout.split())
 
     def page(self, rel):
         return slurp(os.path.join(self.site, rel))
@@ -474,7 +474,7 @@ class Importable(unittest.TestCase):
             ):
                 self.assertEqual(0, module.main(run.argv()))
             self.assertEqual('', err.getvalue())
-            return dict(l.split('=', 1) for l in out.getvalue().split())
+            return dict(line.split('=', 1) for line in out.getvalue().split())
 
         first = build()
         self.assertFalse(hasattr(module, 'links'))

@@ -158,15 +158,18 @@ def targets(args, host, path, root, locked):
     base = f'https://{host}{path}'
     try:
         locked = locked + [
-            l.split()[0]
-            for l in open(
+            line.split()[0]
+            for line in open(
                 os.path.join(root, '.archive', 'protected.txt'), encoding='utf-8'
             )
-            if l.strip()
+            if line.strip()
         ]
     except OSError:
         pass
-    is_locked = lambda u: any(u.startswith(p) for p in locked)
+
+    def is_locked(u):
+        return any(u.startswith(p) for p in locked)
+
     pages, files = [], set()
     for d, dirs, names in os.walk(root):
         dirs[:] = sorted(x for x in dirs if not x.startswith('.'))

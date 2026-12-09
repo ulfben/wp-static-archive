@@ -128,10 +128,10 @@ class Syntax(unittest.TestCase):
         with open(os.path.join(ROOT, 'lib', 'build.sh'), encoding='utf-8') as fh:
             lines = fh.read().splitlines()
         bad = [
-            f'build.sh:{n}: {l.strip()}'
-            for n, l in enumerate(lines, 1)
-            if re.search(r'\|\s*(write_root|(\$SUDO\s+|sudo\s+)?tee)\b', l)
-            and not l.lstrip().startswith('#')
+            f'build.sh:{n}: {line.strip()}'
+            for n, line in enumerate(lines, 1)
+            if re.search(r'\|\s*(write_root|(\$SUDO\s+|sudo\s+)?tee)\b', line)
+            and not line.lstrip().startswith('#')
         ]
         self.assertEqual(bad, [])
 

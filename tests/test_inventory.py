@@ -63,7 +63,7 @@ class Inventory(unittest.TestCase):
             text=True,
             check=True,
         )
-        return dict(l.split('=', 1) for l in p.stdout.split())
+        return dict(line.split('=', 1) for line in p.stdout.split())
 
     def lines(self, name):
         with open(os.path.join(self.reports, name), encoding='utf-8') as fh:
@@ -185,7 +185,7 @@ class Links(unittest.TestCase):
             text=True,
             check=True,
         )
-        counts = dict(l.split('=', 1) for l in p.stdout.split())
+        counts = dict(line.split('=', 1) for line in p.stdout.split())
         self.assertEqual(
             (counts['INV_LINKS_COPIED'], counts['INV_LINKS_LEFT_OUT']), ('1', '5')
         )
