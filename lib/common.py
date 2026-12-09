@@ -19,6 +19,15 @@ from collections.abc import Iterator, Sequence
 from typing import NamedTuple
 
 
+class UsageError(Exception):
+    """A command was given arguments it cannot use, or a site it cannot serve.
+
+    cli.main maps it to exit status 2, the status for every usage error, and
+    prints its message the way die() prints a real failure's. Library code
+    raises it; only the command line and each script's main() exit on it.
+    """
+
+
 class Site(NamedTuple):
     """An archive's root folder, its URL and its path below the URL's host."""
 

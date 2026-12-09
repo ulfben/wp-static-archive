@@ -1,6 +1,6 @@
 """Every script at least parses: bash, Python and PHP."""
 
-import glob, os, py_compile, re, shutil, subprocess, sys, tempfile, unittest
+import ast, glob, os, py_compile, re, shutil, subprocess, sys, tempfile, unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PYTHON = [os.path.join(ROOT, 'wp-static-archive')] + glob.glob(
@@ -42,6 +42,72 @@ class Syntax(unittest.TestCase):
             text=True,
         )
         self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_routes_and_archives_raise_instead_of_exiting(self):
+        # Bad input and an archive that cannot be served leave as exceptions
+        # that the CLI maps; only the __main__ guard may call sys.exit.
+        for name in ('routes.py', 'archives.py'):
+            with open(os.path.join(ROOT, 'lib', name), encoding='utf-8') as fh:
+                lines = fh.read().splitlines()
+            guard = next(
+                (
+                    i
+                    for i, line in enumerate(lines)
+                    if line.startswith("if __name__ == '__main__':")
+                ),
+                len(lines),
+            )
+            bad = [
+                f'{name}:{n}: {line.strip()}'
+                for n, line in enumerate(lines[:guard], 1)
+                if 'sys.exit(' in line or 'raise SystemExit' in line
+            ]
+            self.assertEqual(bad, [])
+
+    def test_library_modules_exit_only_from_main_or_the_guard(self):
+        # fixup, modernize, links, verify, sites and submit raise; only each
+        # script's main() and the __main__ guard may call sys.exit.
+        for name in (
+            'fixup.py',
+            'modernize.py',
+            'links.py',
+            'verify.py',
+            'sites.py',
+            'submit.py',
+        ):
+            with self.subTest(module=name):
+                path = os.path.join(ROOT, 'lib', name)
+                with open(path, encoding='utf-8') as fh:
+                    tree = ast.parse(fh.read(), filename=name)
+                allowed = set()
+                for node in tree.body:
+                    if (isinstance(node, ast.FunctionDef) and node.name == 'main') or (
+                        isinstance(node, ast.If)
+                        and '__name__' in ast.unparse(node.test)
+                    ):
+                        allowed |= {
+                            n.lineno for n in ast.walk(node) if hasattr(n, 'lineno')
+                        }
+                bad = [
+                    f'{name}:{n.lineno}'
+                    for n in ast.walk(tree)
+                    if getattr(n, 'lineno', None) not in allowed
+                    and (
+                        (
+                            isinstance(n, ast.Call)
+                            and isinstance(n.func, ast.Attribute)
+                            and n.func.attr == 'exit'
+                            and isinstance(n.func.value, ast.Name)
+                            and n.func.value.id == 'sys'
+                        )
+                        or (
+                            isinstance(n, ast.Raise)
+                            and isinstance(n.exc, ast.Name)
+                            and n.exc.id == 'SystemExit'
+                        )
+                    )
+                ]
+                self.assertEqual(bad, [])
 
     def test_nothing_pipes_into_write_root(self):
         # `cmd FILE | write_root FILE` races: tee can empty FILE before cmd reads

@@ -8,6 +8,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'lib'))
 import archives  # noqa: E402
 import cli  # noqa: E402
+import common  # noqa: E402
 import sites  # noqa: E402
 
 
@@ -131,6 +132,15 @@ class Cli(unittest.TestCase):
             self.jobs[-1][-1], os.path.join(self.tmp, 'c', 'example.org', '2015')
         )
 
+    def test_a_broken_list_of_sites_is_a_usage_error(self):
+        path = os.path.join(self.tmp, 'sites')
+        with open(path, 'w', encoding='utf-8') as fh:
+            fh.write('not a site line\n')
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(cli.main(['list']), 2)
+        self.assertIn('expected URL, install, archive folder', err.getvalue())
+
     def test_read_only_commands_refuse_a_site_that_is_not_live(self):
         code, _, _ = self.run_cli('compare', '--snapshot', self.tmp, '2016')
         self.assertIn('not live', code)
@@ -149,8 +159,8 @@ class Cli(unittest.TestCase):
         a = cli.parser()[0].parse_args(['verify', *argv])
         try:
             return [s.archive for s in cli.archives_for(sites.load(), a)]
-        except SystemExit as e:
-            return str(e.code)
+        except common.UsageError as e:
+            return str(e)
 
     def test_verify_and_inventory_pick_archives_one_way(self):
         live = os.path.join(self.tmp, 'static', '2017')
@@ -363,9 +373,43 @@ class Check(unittest.TestCase):
         code, _, err = self.run_cli('check', '2015', '--candidate')
         self.assertEqual(code, 2)  # no candidate next to it
         self.assertIn('has no candidate', err)
+        code, _, err = self.run_cli('check', '2015', '--jobs', '0')
+        self.assertEqual(code, 2)
+        self.assertIn('--jobs must be at least 1', err)
         with self.fake_check(2):
             code, _, _ = self.run_cli('check', '2015')
         self.assertEqual(code, 2)
+
+    def test_the_way_verify_and_inventory_pick_an_archive_usage_errors_are_2(self):
+        live = self.archive('https://example.org/2017/', '2017')
+        self.site('https://example.org/2017/', live)
+        self.site(
+            'https://example.org/2015/',
+            self.archive('https://example.org/2015/', '2015'),
+        )
+        self.site(
+            'https://example.org/2016/',
+            self.archive('https://example.org/2016/', '2016'),
+        )
+        elsewhere = os.path.join(self.tmp, 'c')
+        self.archive(
+            'https://example.org/2016/', os.path.join('c', 'example.org', '2015')
+        )
+        code, _, err = self.run_cli('verify', '2017', '--candidate')
+        self.assertEqual(code, 2)  # no candidate next to it
+        self.assertIn('has no candidate', err)
+        code, _, err = self.run_cli(
+            'inventory', '2015', '--candidate', '--dir', elsewhere
+        )
+        self.assertEqual(code, 2)  # that folder is another site's archive
+        self.assertIn('is the archive of https://example.org/2016/', err)
+        os.makedirs(os.path.join(elsewhere, 'example.org', '2016'))
+        code, _, err = self.run_cli('verify', '2016', '--candidate', '--dir', elsewhere)
+        self.assertEqual(code, 2)  # the folder holds no report this tool can read
+        self.assertIn('not a candidate this tool can read', err)
+        code, _, err = self.run_cli('verify', '2015', '--dir', elsewhere)
+        self.assertEqual(code, 2)
+        self.assertIn('--dir goes with --candidate', err)
 
     def test_public_loads_the_site_not_the_private_server(self):
         live = self.archive('https://example.org/2015/', '2015')

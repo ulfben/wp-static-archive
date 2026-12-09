@@ -126,14 +126,14 @@ def load(config: str | os.PathLike[str] | None = None) -> list[Site]:
             parts = line.split('\t')
             status = parts[-1]
             if len(parts) != 4 or not _is_status(status):
-                sys.exit(
+                raise common.UsageError(
                     f'{path}:{n}: expected URL, install, archive folder and built|live, separated by tabs'
                 )
             url, install, archive, _ = parts
             try:
                 url = normal_url(url)
             except ValueError as exc:
-                sys.exit(f'{path}:{n}: {exc}')
+                raise common.UsageError(f'{path}:{n}: {exc}') from exc
             sites.append(Site(url, install, archive, status))
     return sites
 
@@ -258,7 +258,7 @@ def from_nginx(nginx_dir: str | os.PathLike[str], scheme: str = 'https') -> list
     return found
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(
         description='Add or update a site in the list (used by lib/build.sh).'
     )
@@ -275,14 +275,19 @@ def main() -> None:
     o.add_argument('--config')
     o.add_argument('url')
     o.add_argument('folder')
-    a = p.parse_args()
-    if a.cmd == 'overlap':
-        others = overlapping(load(a.config), a.url, a.folder)
-        for s in others:
-            print(f'{a.folder} overlaps the archive of {s.name} ({s.archive})')
-        sys.exit(1 if others else 0)
-    record(a.url, a.install, a.archive, a.status, a.config)
+    a = p.parse_args(argv)
+    try:
+        if a.cmd == 'overlap':
+            others = overlapping(load(a.config), a.url, a.folder)
+            for s in others:
+                print(f'{a.folder} overlaps the archive of {s.name} ({s.archive})')
+            return 1 if others else 0
+        record(a.url, a.install, a.archive, a.status, a.config)
+    except common.UsageError as e:
+        print(f'error: {e}', file=sys.stderr)
+        return 2
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

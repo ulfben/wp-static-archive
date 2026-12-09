@@ -7,6 +7,8 @@ from unittest.mock import Mock, patch
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'lib'))
 import archives as regress  # noqa: E402
+import common  # noqa: E402
+import report  # noqa: E402
 import routes  # noqa: E402
 from sites import Site  # noqa: E402
 
@@ -86,7 +88,7 @@ class Regress(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            regress.compare(
+            return regress.compare(
                 list(self.sites.values()),
                 snapshots=None if candidates else self.base,
                 candidates=self.base if candidates else None,
@@ -106,11 +108,19 @@ class Regress(unittest.TestCase):
                 "'static/index.html': Invalid cross-device link\n"
             ),
         )
-        with self.assertRaises(SystemExit) as e:
-            regress.snapshot(self.base, [self.sites['2015']])
-        self.assertIn('Invalid cross-device link', str(e.exception.code))
-        self.assertIn('same filesystem', str(e.exception.code))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = regress.snapshot(self.base, [self.sites['2015']])
+        self.assertEqual(code, 1)
+        self.assertIn('Invalid cross-device link', err.getvalue())
+        self.assertIn('same filesystem', err.getvalue())
         self.assertFalse(os.path.exists(os.path.join(self.base, 'example.org', '2015')))
+
+    def test_snapshot_into_a_non_empty_folder_is_a_usage_error(self):
+        write(os.path.join(self.base, 'keep.txt'), 'x')
+        with self.assertRaises(common.UsageError) as e:
+            regress.snapshot(self.base, [self.sites['2015']])
+        self.assertIn('is not empty', str(e.exception))
 
     def test_saved_block_is_one_path_even_without_a_final_newline(self):
         text = block('/2015/', '/s') + block('/2016/', '/s').rstrip('\n')
@@ -130,24 +140,20 @@ class Regress(unittest.TestCase):
         self.snapshot()
         shutil.rmtree(os.path.join(self.static, '2015', 'about'))
         self.compare()  # reports only
-        with self.assertRaises(SystemExit) as e:
-            self.compare(strict=True)
-        self.assertEqual(e.exception.code, 1)
+        self.assertEqual(self.compare(strict=True), 1)
 
     def test_strict_fails_on_a_report_that_grew(self):
         self.snapshot()
         write(
             os.path.join(self.static, '2016', '.archive', 'missing.txt'), 'gone.png\n'
         )
-        with self.assertRaises(SystemExit):
-            self.compare(strict=True)
+        self.assertEqual(self.compare(strict=True), 1)
 
     def test_strict_fails_without_a_snapshot(self):
         self.snapshot()
         shutil.rmtree(os.path.join(self.base, 'example.org', '2016'))
         self.compare()
-        with self.assertRaises(SystemExit):
-            self.compare(strict=True)
+        self.assertEqual(self.compare(strict=True), 1)
 
     def test_candidates_are_compared_with_the_live_archive(self):
         self.snapshot()  # the candidates: same as live
@@ -165,8 +171,7 @@ class Regress(unittest.TestCase):
     def test_strict_fails_on_a_page_the_candidate_lost(self):
         self.snapshot()
         shutil.rmtree(os.path.join(self.base, 'example.org', '2015', 'about'))
-        with self.assertRaises(SystemExit):
-            self.compare(strict=True, candidates=True)
+        self.assertEqual(self.compare(strict=True, candidates=True), 1)
 
     def test_candidates_next_to_the_live_archives_by_default(self):
         for year in ('2015', '2016'):
@@ -186,9 +191,11 @@ class Regress(unittest.TestCase):
         with (
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(io.StringIO()),
-            self.assertRaises(SystemExit),
         ):
-            regress.compare(list(self.sites.values()), candidates='', strict=True)
+            self.assertEqual(
+                regress.compare(list(self.sites.values()), candidates='', strict=True),
+                1,
+            )
         with open(
             os.path.join(
                 self.tmp, 'wp-static-archive', 'compare', 'example.org_2016.txt'
@@ -261,11 +268,7 @@ class Regress(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            try:
-                regress.restore(self.base, self.sites['2015'])
-                ok = True
-            except SystemExit:
-                ok = False
+            ok = regress.restore(self.base, self.sites['2015']) in (None, 0)
         with open(self.snippet, encoding='utf-8') as sn:
             snippet = sn.read()
         return ok, snippet, before, sorted(os.listdir(self.static))
@@ -386,9 +389,9 @@ class Regress(unittest.TestCase):
             'NGINX_RELOAD': 'true',
             'WP_STATIC_ARCHIVE_CONFIG': os.path.join(self.tmp, 'config'),
         }
-        with patch.dict(os.environ, env), self.assertRaises(SystemExit) as e:
+        with patch.dict(os.environ, env), self.assertRaises(report.Unusable) as e:
             regress.restore(self.base, self.sites['2015'])
-        self.assertIn("without the archive's login", str(e.exception.code))
+        self.assertIn("without the archive's login", str(e.exception))
         with open(self.snippet, encoding='utf-8') as fh:
             self.assertEqual(fh.read(), before)
         self.assertEqual(sorted(os.listdir(self.static)), ['2015', '2016'])
@@ -418,9 +421,9 @@ class Regress(unittest.TestCase):
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            with self.assertRaises(SystemExit) as e:  # no password file: refused
+            with self.assertRaises(report.Unusable) as e:  # no password file: refused
                 regress.restore(self.base, self.sites['2015'])
-            self.assertIn('htpasswd-example.org', str(e.exception.code))
+            self.assertIn('htpasswd-example.org', str(e.exception))
             self.assertEqual(sorted(os.listdir(self.static)), ['2015', '2016'])
             write(os.path.join(self.nginx, 'htpasswd-example.org'), 'user:x\n')
             regress.restore(self.base, self.sites['2015'])
@@ -453,15 +456,15 @@ class Regress(unittest.TestCase):
             with open(self.snippet, encoding='utf-8') as fh:
                 before = fh.read()
             env = {'SUDO': '', 'NGINX_TEST': 'true', 'NGINX_RELOAD': 'true'}
-            with patch.dict(os.environ, env), self.assertRaises(SystemExit) as e:
+            with patch.dict(os.environ, env), self.assertRaises(report.Unusable) as e:
                 regress.restore(self.base, self.sites['2015'])
-            self.assertIn("snapshot's routes", str(e.exception.code))
+            self.assertIn("snapshot's routes", str(e.exception))
             with open(self.snippet, encoding='utf-8') as fh:
                 self.assertEqual(fh.read(), before)
             self.assertEqual(sorted(os.listdir(self.static)), ['2015', '2016'])
 
     def test_restore_without_a_snapshot_changes_nothing(self):
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(common.UsageError):
             regress.restore(self.base, self.sites['2015'])
         self.assertEqual(sorted(os.listdir(self.static)), ['2015', '2016'])
 

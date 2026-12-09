@@ -45,20 +45,21 @@ IMG_EXT = ('.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp')
 FONT_EXT = ('.eot', '.ttf', '.otf', '.woff', '.woff2')
 
 
-def site_rest(url):
+def site_rest(url, host, sub):
     """The part of URL below this archive's path, or None if URL is elsewhere.
 
-    An http(s) or scheme-relative link on this site's host; the archive's
-    path is matched without regard to case, as WordPress does."""
+    An http(s) or scheme-relative link on HOST; the archive's path SUB is
+    matched without regard to case, as WordPress does. Both are passed in so
+    the helper does not depend on a run's module state."""
     u = urllib.parse.urlsplit(url)
     if u.scheme not in ('', 'http', 'https') or not u.netloc:
         return None
-    if common.host_key(u.netloc) != HOST:
+    if common.host_key(u.netloc) != host:
         return None
     path = u.path.lower()
-    if not (path == SUB.lower() or path.startswith(SUB.lower() + '/')):
+    if not (path == sub.lower() or path.startswith(sub.lower() + '/')):
         return None
-    rest = u.path[len(SUB) :].lstrip('/')
+    rest = u.path[len(sub) :].lstrip('/')
     if u.query:
         rest += '?' + u.query
     if u.fragment:
@@ -87,7 +88,7 @@ def parse_fixes(path):
             line,
         )
         if not m:
-            sys.exit(
+            raise common.UsageError(
                 f'{path}:{n}: expected why:, files:, find:, replace:, regex:, remove:, allow:, protect:, restore:, from: or skip:, got: {line}'
             )
         cur.setdefault('line', n)
@@ -96,7 +97,7 @@ def parse_fixes(path):
         rules.append(cur)
     for r in rules:
         if not r.get('why'):
-            sys.exit(f'{path}:{r["line"]}: every rule needs a why:')
+            raise common.UsageError(f'{path}:{r["line"]}: every rule needs a why:')
         if not (
             'remove' in r
             or 'allow' in r
@@ -105,7 +106,7 @@ def parse_fixes(path):
             or ('restore' in r and 'from' in r)
             or ('find' in r and 'replace' in r)
         ):
-            sys.exit(
+            raise common.UsageError(
                 f'{path}:{r["line"]}: a rule needs remove:, allow:, protect:, skip:, restore: plus from:, or find: plus replace:'
             )
     return rules
@@ -293,7 +294,7 @@ def fix_ref(raw, refdir, src, outdir=None):
     ):
         fixes_log.append(f'{src}: {raw} -> mailto:{addr} (e-mail without mailto:)')
         return 'mailto:' + addr
-    rest = site_rest(r)
+    rest = site_rest(r, HOST, SUB)
     if rest is not None:  # absolute link into this archive
         site_path, changed = rest, True
         base_dir = SITE
@@ -311,7 +312,7 @@ def fix_ref(raw, refdir, src, outdir=None):
     pid = q.get('p') or q.get('page_id')
     if pid and pid in idmap:  # short link -> the real page
         target_url = idmap[pid]
-        trest = site_rest(target_url)
+        trest = site_rest(target_url, HOST, SUB)
         if trest is not None:
             tparts = urllib.parse.urlsplit(trest)
             t = file_for(
@@ -813,7 +814,7 @@ def run(site, args):
 
         written = set()
         for url, items in swaps.items():
-            rest = site_rest(url)
+            rest = site_rest(url, HOST, SUB)
             if rest is None:
                 continue
             parts = urllib.parse.urlsplit(rest)
@@ -1019,7 +1020,7 @@ def run(site, args):
                 lm.group(1),
                 os.path.normpath(os.path.join(WORK, lm.group(2))),
             )
-            rest = site_rest(final)
+            rest = site_rest(final, HOST, SUB)
             if (
                 rest is None
                 or '?' in final
@@ -1192,7 +1193,11 @@ def main(argv=None):
     )
     args = ap.parse_args(argv)
     site = common.Site(os.path.abspath(args.site), args.url, args.sub.rstrip('/'))
-    run(site, args)
+    try:
+        run(site, args)
+    except common.UsageError as e:
+        print(f'error: {e}', file=sys.stderr)
+        return 2
     return 0
 
 

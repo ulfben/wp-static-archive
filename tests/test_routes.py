@@ -16,6 +16,11 @@ import unittest
 
 from tests.archive_fixture import ROOT
 
+sys.path.insert(0, os.path.join(ROOT, 'lib'))
+import common  # noqa: E402
+import report  # noqa: E402
+import routes  # noqa: E402
+
 ROUTES = Path(ROOT) / 'lib' / 'routes.py'
 FIXTURE = Path(ROOT) / 'tests' / 'fixtures' / 'routes'
 EXPECTED = Path(ROOT) / 'tests' / 'expected' / 'routes'
@@ -28,6 +33,15 @@ def run(*args):
         capture_output=True,
         check=True,
     )
+
+
+class Exceptions(unittest.TestCase):
+    def test_bad_input_and_an_unservable_archive_raise(self):
+        with self.assertRaises(common.UsageError):
+            routes.apache_rules({'path': '2015', 'deny': ['dotfiles', 'php']}, '/h')
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(report.Unusable):
+                routes.load(tmp)
 
 
 class Routes(unittest.TestCase):
@@ -431,7 +445,7 @@ class Block(unittest.TestCase):
             '    index index.html;\n    location /2015/x/ {\n        root /x;\n    }\n',
         )
         p = self.kept(lambda b: inner)
-        self.assertEqual(3, p.returncode)
+        self.assertEqual(2, p.returncode)
         self.assertIn(b'no root of its own', p.stderr)
 
     def test_kept_block_never_serves_a_protected_page_open(self):
@@ -460,7 +474,7 @@ class Block(unittest.TestCase):
                     )
                 )
             )
-            self.assertEqual(3, p.returncode, body)
+            self.assertEqual(2, p.returncode, body)
             self.assertEqual(b'', p.stdout)
             self.assertIn(b"without the archive's login: location", p.stderr)
         # With its own login, a redirect, or the whole archive behind one: fine.
@@ -526,7 +540,7 @@ class Block(unittest.TestCase):
                     )
                 )
             )
-            self.assertEqual(3, p.returncode, name)
+            self.assertEqual(2, p.returncode, name)
             self.assertEqual(b'', p.stdout, name)
             self.assertIn(b"without the archive's login", p.stderr, name)
         for name, add in {
@@ -542,7 +556,7 @@ class Block(unittest.TestCase):
                     '    index index.html;\n', '    index index.html;\n' + add
                 )
             )
-            self.assertEqual(3, p.returncode, name)
+            self.assertEqual(2, p.returncode, name)
             self.assertIn(b"without the archive's login", p.stderr, name)
         # the archive's own block, and one with ordinary hand edits: fine
         self.assertEqual(0, self.kept(lambda b: b).returncode)

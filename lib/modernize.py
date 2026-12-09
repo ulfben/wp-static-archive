@@ -50,11 +50,10 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import common  # noqa: E402
 
 VIEWER = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'viewer.js')
-log = []
 
 
-def rel(f):
-    return os.path.relpath(f, SITE).replace(os.sep, '/')
+def rel(run, f):
+    return os.path.relpath(f, run.root).replace(os.sep, '/')
 
 
 def ref_from(page, target):
@@ -62,20 +61,20 @@ def ref_from(page, target):
     return os.path.relpath(target, os.path.dirname(page)).replace(os.sep, '/')
 
 
-def local_path(page, ref):
+def local_path(run, page, ref):
     """The archive file an address in `page` points at, or None if it is elsewhere."""
     ref = html.unescape(ref).split('#')[0]
     u = urllib.parse.urlsplit(ref)
     if u.scheme or ref.startswith('//'):
-        if common.host_key(u.netloc) != HOST or not (u.path + '/').startswith(
-            SUB + '/'
+        if common.host_key(u.netloc) != run.host or not (u.path + '/').startswith(
+            run.sub + '/'
         ):
             return None
-        path = os.path.join(SITE, u.path[len(SUB) :].lstrip('/'))
+        path = os.path.join(run.root, u.path[len(run.sub) :].lstrip('/'))
     elif ref.startswith('/'):
-        if not (u.path + '/').startswith(SUB + '/'):
+        if not (u.path + '/').startswith(run.sub + '/'):
             return None
-        path = os.path.join(SITE, u.path[len(SUB) :].lstrip('/'))
+        path = os.path.join(run.root, u.path[len(run.sub) :].lstrip('/'))
     else:
         path = os.path.join(os.path.dirname(page), urllib.parse.unquote(u.path))
     path = os.path.normpath(path)
@@ -85,10 +84,10 @@ def local_path(page, ref):
     return None
 
 
-def root_relative(url):
+def root_relative(run, url):
     """https://host/2021/x.mp4 -> /2021/x.mp4 (works on any copy of the archive)."""
     u = urllib.parse.urlsplit(html.unescape(url))
-    if common.host_key(u.netloc) == HOST:
+    if common.host_key(u.netloc) == run.host:
         return u.path + ('?' + u.query if u.query else '')
     return url
 
@@ -248,7 +247,7 @@ def attr(rx, tag):
     return html.unescape(next(g for g in m.groups() if g is not None)) if m else None
 
 
-def strip_scripts(page, t, done):
+def strip_scripts(run, page, t, done):
     media = MEDIA_EDITOR_SIGN in t
 
     def script(m):
@@ -423,7 +422,7 @@ def share_buttons(t, done):
     return re.sub(r'[ \t]*' + GONE + r'[ \t]*\n?', '', t2)
 
 
-def widgets(page, t, done):
+def widgets(run, page, t, done):
     def fb(m):
         url = attr(ATTR('data-href'), m.group(2))
         if not url:
@@ -547,7 +546,7 @@ HTTP_YOUTUBE_FRAME = re.compile(
 )
 
 
-def https_embeds(page, t, done):
+def https_embeds(run, page, t, done):
     t, n = HTTP_YOUTUBE_FRAME.subn(r'\1https://\2', t)
     if n:
         done.add('YouTube frame (http://, blocked on https pages) -> https://')
@@ -578,7 +577,7 @@ FADE_BASE = (
 )
 
 
-def slideshows(page, t, done):
+def slideshows(run, page, t, done):
     # zeebizzcard: <div class="slideshow"> of <img>s, run by jQuery Cycle
     if ".slideshow').cycle(" in t:
 
@@ -637,7 +636,7 @@ def slideshows(page, t, done):
     return t
 
 
-def theme_widgets(page, t, done):
+def theme_widgets(run, page, t, done):
     """web_studio: jQuery tooltips and a jQuery filter toggle, as HTML and CSS
     (themes/web_studio_3.1.css)."""
     # Tooltips: the script added the top and bottom of the bubble around each
@@ -736,7 +735,7 @@ EVENTUM_SCRIPT = (
 )
 
 
-def eventum(page, t, done):
+def eventum(run, page, t, done):
     if 'themes/eventum/' not in t:
         return t
     new = EVENTUM_JS.sub('', t)
@@ -815,7 +814,7 @@ VC_ARROWS = (
 )
 
 
-def visual_composer(page, t, done):
+def visual_composer(run, page, t, done):
     if 'js_composer' not in t or VC_NEEDS_SCRIPT.search(t):
         return t
 
@@ -850,7 +849,7 @@ def visual_composer(page, t, done):
     return t
 
 
-def video_background(page, t, done):
+def video_background(run, page, t, done):
     m = re.search(r"\$\(\s*'([.#])([\w-]+)'\s*\)\.vidbg\(\s*\{(.*?)\}", t, re.S)
     if not m or 'archive-vidbg' in t:
         return t
@@ -866,12 +865,12 @@ def video_background(page, t, done):
     if not host:
         return t
     sources = ''.join(
-        f'<source src="{html.escape(root_relative(opt[k]))}" type="video/{k}">'
+        f'<source src="{html.escape(root_relative(run, opt[k]))}" type="video/{k}">'
         for k in ('webm', 'mp4')
         if opt.get(k)
     )
     poster = (
-        f' poster="{html.escape(root_relative(opt["poster"]))}"'
+        f' poster="{html.escape(root_relative(run, opt["poster"]))}"'
         if opt.get('poster')
         else ''
     )
@@ -889,12 +888,11 @@ def video_background(page, t, done):
 
 # ------------------------------------------------------------------ fonts
 FONT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36'
-font_files = {}
 
 
-def fetch(url):
-    os.makedirs(a.cache, exist_ok=True)
-    key = os.path.join(a.cache, hashlib.sha1(url.encode()).hexdigest())
+def fetch(run, url):
+    os.makedirs(run.args.cache, exist_ok=True)
+    key = os.path.join(run.args.cache, hashlib.sha1(url.encode()).hexdigest())
     if not os.path.isfile(key):
         req = urllib.request.Request(url, headers={'User-Agent': FONT_UA})
         with urllib.request.urlopen(req, timeout=30) as r:
@@ -902,18 +900,18 @@ def fetch(url):
     return key
 
 
-def local_font_file(url):
+def local_font_file(run, url):
     """Copy one fonts.gstatic.com file into archive-fonts/; return its path."""
     url = 'https:' + url if url.startswith('//') else re.sub(r'^http:', 'https:', url)
-    if url not in font_files:
+    if url not in run.font_files:
         name = re.sub(
             r'[^\w.-]', '_', '/'.join(urllib.parse.urlsplit(url).path.split('/')[-3:])
         )
-        dest = os.path.join(SITE, 'archive-fonts', name)
+        dest = os.path.join(run.root, 'archive-fonts', name)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
-        shutil.copyfile(fetch(url), dest)
-        font_files[url] = dest
-    return font_files[url]
+        shutil.copyfile(fetch(run, url), dest)
+        run.font_files[url] = dest
+    return run.font_files[url]
 
 
 GSTATIC = re.compile(
@@ -921,15 +919,16 @@ GSTATIC = re.compile(
 )
 
 
-def local_font_css(url):
+def local_font_css(run, url):
     """A Google Fonts stylesheet, saved in archive-fonts/ with its font files."""
     url = 'https:' + url if url.startswith('//') else re.sub(r'^http:', 'https:', url)
     name = 'fonts-' + hashlib.sha1(url.encode()).hexdigest()[:10] + '.css'
-    dest = os.path.join(SITE, 'archive-fonts', name)
+    dest = os.path.join(run.root, 'archive-fonts', name)
     if not os.path.isfile(dest):
-        css = common.read_text(fetch(url), errors='strict')
+        css = common.read_text(fetch(run, url), errors='strict')
         css = GSTATIC.sub(
-            lambda m: f'url({os.path.basename(local_font_file(m.group(2)))})', css
+            lambda m: f'url({os.path.basename(local_font_file(run, m.group(2)))})',
+            css,
         )
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         common.write_text(
@@ -939,14 +938,14 @@ def local_font_css(url):
     return dest
 
 
-def fonts(f, t, done, is_css=False):
+def fonts(run, f, t, done, is_css=False):
     def link(m):
         tag = m.group(0)
         href = attr(HREF, tag) or ''
         if not re.match(r'(https?:)?//fonts\.googleapis\.com/css', href):
             return tag
         try:
-            dest = local_font_css(href)
+            dest = local_font_css(run, href)
         except Exception as e:  # offline: at least not blocked as mixed content
             print(f'warning: could not copy {href}: {e}', file=sys.stderr)
             return tag.replace('http://fonts.googleapis', 'https://fonts.googleapis')
@@ -963,7 +962,7 @@ def fonts(f, t, done, is_css=False):
 
     def imp(m):
         try:
-            dest = local_font_css(html.unescape(m.group(2)))
+            dest = local_font_css(run, html.unescape(m.group(2)))
         except Exception as e:
             print(f'warning: could not copy {m.group(2)}: {e}', file=sys.stderr)
             return m.group(0)
@@ -978,7 +977,7 @@ def fonts(f, t, done, is_css=False):
 
     def direct(m):
         try:
-            dest = local_font_file(html.unescape(m.group(2)))
+            dest = local_font_file(run, html.unescape(m.group(2)))
         except Exception as e:
             print(f'warning: could not copy {m.group(2)}: {e}', file=sys.stderr)
             return m.group(0)
@@ -1046,7 +1045,6 @@ def load_theme_css(folder):
     return out
 
 
-THEME_CSS = {}
 ARCHIVE_CSS = {
     'archive-vidbg': (
         '.archive-vidbg-host{position:relative}'
@@ -1069,8 +1067,8 @@ ARCHIVE_CSS = {
 }
 
 
-def styles(page, t, done):
-    css = ''.join(v for k, v in THEME_CSS.items() if k in t)
+def styles(run, page, t, done):
+    css = ''.join(v for k, v in run.theme_css.items() if k in t)
     css += ''.join(
         v for k, v in ARCHIVE_CSS.items() if f'class="{k}' in t or f'class="{k} ' in t
     )
@@ -1078,7 +1076,7 @@ def styles(page, t, done):
     if sizes:
         css += FADE_BASE + ''.join(fade_css(n) for n in sizes)
     t = re.sub(r'<style id="archive-modernize">.*?</style>\n?', '', t, flags=re.S)
-    if any(k in t for k in THEME_CSS):
+    if any(k in t for k in run.theme_css):
         done.add('theme style fixes')
     if css and '</head>' in t:
         t = t.replace(
@@ -1090,18 +1088,17 @@ def styles(page, t, done):
 # ------------------------------------------------------------------ jQuery, lightbox
 JQUERY_CORE = re.compile(r'wp-includes/js/jquery/jquery(-migrate)?(\.min)?\.js', re.I)
 USES_JQ_INLINE = re.compile(r'\bjQuery\b|(?<![\w$])\$\s*[(.]')
-_uses_jq = {}
 
 
-def file_uses_jquery(path):
-    if path not in _uses_jq:
-        _uses_jq[path] = bool(
+def file_uses_jquery(run, path):
+    if path not in run.uses_jq:
+        run.uses_jq[path] = bool(
             re.search(r'\bjQuery\b', common.read_text(path, errors='surrogateescape'))
         )
-    return _uses_jq[path]
+    return run.uses_jq[path]
 
 
-def drop_unused_jquery(page, t, done):
+def drop_unused_jquery(run, page, t, done):
     if not JQUERY_CORE.search(t):
         return t
     for m in SCRIPT.finditer(t):
@@ -1114,8 +1111,8 @@ def drop_unused_jquery(page, t, done):
                 or posixpath.basename(src.split('?')[0]) == 'archive-lightbox.js'
             ):
                 continue
-            path = local_path(page, src)
-            if (path and file_uses_jquery(path)) or (
+            path = local_path(run, page, src)
+            if (path and file_uses_jquery(run, path)) or (
                 not path and 'jquery' in src.lower()
             ):
                 return t
@@ -1134,10 +1131,10 @@ PHOTO_LINK = re.compile(
 )
 
 
-def lightbox(page, t, done):
+def lightbox(run, page, t, done):
     if not PHOTO_LINK.search(t) or 'archive-lightbox.js' in t or '</head>' not in t:
         return t
-    dest = os.path.join(SITE, 'archive-lightbox.js')
+    dest = os.path.join(run.root, 'archive-lightbox.js')
     if not os.path.isfile(dest) or common.read_text(
         dest, errors='surrogateescape'
     ) != common.read_text(VIEWER, errors='surrogateescape'):
@@ -1174,7 +1171,7 @@ STAMPS = [
 ]
 
 
-def render_noise(page, t, done):
+def render_noise(run, page, t, done):
     seen = {}
 
     def renumber(m):
@@ -1198,7 +1195,7 @@ def render_noise(page, t, done):
 
 # ------------------------------------------------------------------ run
 # The rules, in the order they run. A fix list's skip: names them, so keep the
-# names stable. Each takes (file, text, done) and returns the new text.
+# names stable. Each takes (run, file, text, done) and returns the new text.
 RULES = [
     ('slideshows', slideshows),
     ('theme-widgets', theme_widgets),
@@ -1214,7 +1211,7 @@ RULES = [
     ('styles', styles),
     ('render-noise', render_noise),
 ]
-CSS_RULES = [('fonts', lambda f, t, done: fonts(f, t, done, is_css=True))]
+CSS_RULES = [('fonts', lambda run, f, t, done: fonts(run, f, t, done, is_css=True))]
 NAMES = [n for n, _ in RULES]
 
 
@@ -1240,7 +1237,7 @@ def skip_rules(path):
             out.append(cur)
     for r in out:
         if r['skip'] not in NAMES:
-            sys.exit(
+            raise common.UsageError(
                 f'{path}:{r["line"]}: skip: {r["skip"]} is not a modernize rule '
                 f'(the rules: {", ".join(NAMES)})'
             )
@@ -1248,13 +1245,10 @@ def skip_rules(path):
     return out
 
 
-SKIPS = []
-
-
-def skipped(name, f):
+def skipped(run, name, f):
     """Is rule `name` turned off for file f? Counts f for the skip: rule that does it."""
-    rp = rel(f)
-    for r in SKIPS:
+    rp = rel(run, f)
+    for r in run.skips:
         pat = r.get('files', '**/*')
         if r['skip'] == name and (
             fnmatch.fnmatch(rp, pat) or fnmatch.fnmatch(rp, pat.replace('**/', ''))
@@ -1264,45 +1258,58 @@ def skipped(name, f):
     return False
 
 
-def run_rules(f, rules):
+def run_rules(run, f, rules):
     t = old = common.read_text(f, errors='surrogateescape')
     done = set()
     for name, rule in rules:
-        if not skipped(name, f):
-            t = rule(f, t, done)
+        if not skipped(run, name, f):
+            t = rule(run, f, t, done)
     if t == old:
         return 0
     common.write_text(f, t)
-    log.extend(f'{rel(f)}: {d}' for d in sorted(done))
+    run.log.extend(f'{rel(run, f)}: {d}' for d in sorted(done))
     return 1
 
 
+class Run:
+    """One modernize run: its arguments, site and the caches it fills."""
+
+    def __init__(self, site, args):
+        self.args = args
+        self.root = site.root
+        self.sub = site.sub
+        self.host = site.host
+        self.theme_css = load_theme_css(args.themes)
+        self.log = []
+        self.font_files = {}
+        self.uses_jq = {}
+        self.skips = skip_rules(args.fixes)
+
+
 def run(site, args):
-    global a, SITE, SUB, HOST, THEME_CSS, log, SKIPS, font_files, _uses_jq
-    a, SITE, SUB, HOST = args, site.root, site.sub, site.host
-    THEME_CSS = load_theme_css(a.themes)
-    log = []
-    font_files = {}
-    _uses_jq = {}
-    SKIPS = skip_rules(a.fixes)
+    state = Run(site, args)
     changed = 0
-    for f in sorted(common.walk_pages(SITE)):
-        changed += run_rules(f, RULES)
+    for f in sorted(common.walk_pages(state.root)):
+        changed += run_rules(state, f, RULES)
     # Stylesheets that load Google Fonts themselves
-    for d, dirs, files in os.walk(SITE):
+    for d, dirs, files in os.walk(state.root):
         dirs[:] = [x for x in dirs if x not in ('.archive', 'archive-fonts')]
         for name in files:
             if name.endswith('.css'):
-                changed += run_rules(os.path.join(d, name), CSS_RULES)
+                changed += run_rules(state, os.path.join(d, name), CSS_RULES)
 
-    os.makedirs(a.reports, exist_ok=True)
-    with open(os.path.join(a.reports, 'modernize.txt'), 'w', encoding='utf-8') as fh:
-        fh.write(''.join(l + '\n' for l in log))
+    os.makedirs(state.args.reports, exist_ok=True)
+    with open(
+        os.path.join(state.args.reports, 'modernize.txt'), 'w', encoding='utf-8'
+    ) as fh:
+        fh.write(''.join(l + '\n' for l in state.log))
     # For lib/fixup.py, which lists every fix-list rule with how often it applied.
     with open(
-        os.path.join(a.reports, 'modernize-skips.tsv'), 'w', encoding='utf-8'
+        os.path.join(state.args.reports, 'modernize-skips.tsv'),
+        'w',
+        encoding='utf-8',
     ) as fh:
-        fh.write(''.join(f'{r["line"]}\t{r["total"]}\n' for r in SKIPS))
+        fh.write(''.join(f'{r["line"]}\t{r["total"]}\n' for r in state.skips))
     print(f'MODERNIZED={changed}')
 
 
@@ -1337,7 +1344,11 @@ def main(argv=None):
     )
     args = ap.parse_args(argv)
     site = common.Site(os.path.abspath(args.site), args.url, args.sub.rstrip('/'))
-    run(site, args)
+    try:
+        run(site, args)
+    except common.UsageError as e:
+        print(f'error: {e}', file=sys.stderr)
+        return 2
     return 0
 
 

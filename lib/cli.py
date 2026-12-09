@@ -3,6 +3,7 @@
 import argparse, difflib, getpass, os, sys, tempfile
 
 import archives
+import common
 import report
 import sites as sitelist
 import submit
@@ -558,11 +559,11 @@ def archives_for(known, a):
     be that site's (its report.json says so). The one way verify, inventory,
     deploy --candidate and (later) check pick an archive."""
     if a.dir and not a.candidate:
-        die('--dir goes with --candidate')
+        raise common.UsageError('--dir goes with --candidate')
     out = []
     for s in chosen(known, a.sites, every=True):
         if not s.archive:
-            die(
+            raise common.UsageError(
                 f'{s.name} has no archive folder in {sitelist.list_file()}: build it first'
             )
         if not a.candidate:
@@ -570,7 +571,7 @@ def archives_for(known, a):
             continue
         path = candidate_of(s, os.path.abspath(a.dir) if a.dir else None)
         if not os.path.isdir(path):
-            die(
+            raise common.UsageError(
                 f'{s.name} has no candidate in {path} (wp-static-archive candidate {s.name}'
                 + (f' --dir {a.dir}' if a.dir else '')
                 + ' builds one)'
@@ -578,9 +579,11 @@ def archives_for(known, a):
         try:
             owner = report.owner(path)
         except report.Unusable as e:
-            die(f'{path} is not a candidate this tool can read: {e}')
+            raise common.UsageError(
+                f'{path} is not a candidate this tool can read: {e}'
+            ) from e
         if owner != s.url:
-            die(f'{path} is the archive of {owner}, not of {s.url}')
+            raise common.UsageError(f'{path} is the archive of {owner}, not of {s.url}')
         out.append(s._replace(archive=path))
     return out
 
@@ -598,40 +601,28 @@ def do_check(a, known):
     import check
 
     if a.dir and not a.candidate:
-        print('error: --dir goes with --candidate', file=sys.stderr)
-        return 2
+        raise common.UsageError('--dir goes with --candidate')
     if a.public and a.candidate:
-        print(
-            "error: --public loads the site's public address, which serves the "
-            'live archive, not the candidate',
-            file=sys.stderr,
+        raise common.UsageError(
+            "--public loads the site's public address, which serves the "
+            'live archive, not the candidate'
         )
-        return 2
     if a.public and a.against in ('live', 'wordpress'):
-        print(
-            'error: --public loads the site as visitors get it; it cannot be '
-            'combined with --against',
-            file=sys.stderr,
+        raise common.UsageError(
+            '--public loads the site as visitors get it; it cannot be '
+            'combined with --against'
         )
-        return 2
     jobs = {}
     if a.jobs is not None:
         if a.jobs < 1:
-            print('error: --jobs must be at least 1', file=sys.stderr)
-            return 2
+            raise common.UsageError('--jobs must be at least 1')
         jobs['jobs'] = a.jobs
     against = a.against
     if against is None and a.candidate:
         against = 'live'  # the default for --candidate: what a deploy changes
     if against == 'none':
         against = None
-    try:
-        selected = archives_for(known, a)
-    except SystemExit as e:
-        if isinstance(e.code, str):  # a usage error: check's exit status is 2
-            print(e.code, file=sys.stderr)
-            return 2
-        raise
+    selected = archives_for(known, a)
     status = 0
     for s in selected:
         kept = None
@@ -741,7 +732,6 @@ def main(argv=None):
         return 0
     if a.command in CHANGES:
         hold_lock(' '.join(argv))  # before the list of sites is read
-    known = sitelist.load()
     run = {
         'build': do_build,
         'deploy': do_deploy,
@@ -759,4 +749,12 @@ def main(argv=None):
         'verify': do_verify,
         'check': do_check,
     }
-    return run[a.command](a, known) or 0
+    try:
+        known = sitelist.load()
+        return run[a.command](a, known) or 0
+    except common.UsageError as e:
+        print(f'error: {e}', file=sys.stderr)
+        return 2
+    except report.Unusable as e:
+        print(e, file=sys.stderr)
+        return 2

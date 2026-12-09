@@ -49,7 +49,7 @@ reported on stderr, and losing a required one exits non-zero.
 that made it. ROOT is the block's `root`: the folder DIR is in, with the
 URL path below it. With --kept, BLOCKFILE is the block nginx has now (hand
 edits and all): it is printed as it is, serving ROOT, with the rules it
-lacks added before its closing brace; exit 3 if it would serve a protected
+lacks added before its closing brace; exit 2 if it would serve a protected
 page without the login, or has no root of its own to change.
 
 The file is written to .archive/routes.json in the archive. No timestamps:
@@ -57,6 +57,11 @@ an unchanged site gives the same file on every build.
 """
 
 import argparse, datetime, json, os, re, sys
+
+# lib/ itself, which `python3 -I` leaves off the path: common.py is next to this.
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import common  # noqa: E402
+import report  # noqa: E402
 
 ODD = re.compile(r'[\s;{}"]')  # would break out of an nginx directive
 
@@ -187,32 +192,36 @@ def apache_target(url):
 
 
 def apache_rules(r, htpasswd):
-    """The whole .htaccess for routes r, or SystemExit when a required rule is
+    """The whole .htaccess for routes r, or UsageError when a required rule is
     lost. Only what this file can express is written; optional rules that
     cannot be expressed are reported on stderr and left out."""
     path = r.get('path', '')
     if not isinstance(path, str) or not (path.startswith('/') and path.endswith('/')):
-        sys.exit(f'no .htaccess: path must start and end with /, not {path!r}')
+        raise common.UsageError(
+            f'no .htaccess: path must start and end with /, not {path!r}'
+        )
     deny = r.get('deny', [])
     if not isinstance(deny, list):
-        sys.exit('no .htaccess: deny must be a list')
+        raise common.UsageError('no .htaccess: deny must be a list')
     lost = [d for d in deny if d not in ('dotfiles', 'php')]
     missing = [d for d in ('dotfiles', 'php') if d not in deny]
     if lost:
-        sys.exit(
+        raise common.UsageError(
             'no .htaccess: cannot express required deny rule(s) '
             + ', '.join(map(str, lost))
         )
     if missing:
-        sys.exit(
+        raise common.UsageError(
             'no .htaccess: routes.json must deny ' + ' and '.join(missing) + ' too'
         )
     protected = r.get('protected', [])
     if not isinstance(protected, list):
-        sys.exit('no .htaccess: protected must be a list')
+        raise common.UsageError('no .htaccess: protected must be a list')
     for p in protected:
         if not isinstance(p, str) or not p.startswith(path) or '#' in p or '\\' in p:
-            sys.exit(f'no .htaccess: cannot express the required protected path {p!r}')
+            raise common.UsageError(
+                f'no .htaccess: cannot express the required protected path {p!r}'
+            )
     redirects = []
     query_redirects = []
     for x in r.get('redirects', []):
@@ -629,15 +638,17 @@ def merged_block(r, kept, htpasswd, root):
 
 
 def load(archive):
-    """An archive's routes.json, or SystemExit saying why there is no block."""
+    """An archive's routes.json, or Unusable saying why there is no block."""
     arch = os.path.join(archive, '.archive')
     try:
         with open(os.path.join(arch, 'routes.json'), encoding='utf-8') as fh:
             r = json.load(fh)
     except (OSError, ValueError) as e:
-        sys.exit(f'no nginx block: {arch}/routes.json cannot be read ({e})')
+        raise report.Unusable(
+            f'no nginx block: {arch}/routes.json cannot be read ({e})'
+        ) from e
     if not isinstance(r, dict) or r.get('schema_version') != 1:
-        sys.exit(
+        raise report.Unusable(
             f'no nginx block: {arch}/routes.json has schema_version '
             f'{r.get("schema_version") if isinstance(r, dict) else None!r}; this version reads 1'
         )
@@ -653,24 +664,23 @@ def block(a):
         try:
             out(merged_block(r, kept, a.htpasswd, a.root))
         except KeptBlock as e:
-            print(
-                f"the nginx block for {r['path']} can't be kept as it is: {e}",
-                file=sys.stderr,
-            )
-            sys.exit(3)
+            raise KeptBlock(
+                f"the nginx block for {r['path']} can't be kept as it is: {e}"
+            ) from e
         return
     wp = a.wp
     if not wp:
         try:
-            wp = json.load(
-                open(
-                    os.path.join(a.archive, '.archive', 'report.json'), encoding='utf-8'
+            wp = json.loads(
+                common.read_text(
+                    os.path.join(a.archive, '.archive', 'report.json'),
+                    errors='strict',
                 )
             )['install']
         except (OSError, ValueError, KeyError, TypeError) as e:
-            sys.exit(
+            raise report.Unusable(
                 f'no nginx block: {a.archive}/.archive/report.json does not name the install ({e})'
-            )
+            ) from e
     out(new_block(r, a.root, a.htpasswd, wp))
 
 
@@ -713,8 +723,13 @@ def main(argv=None):
         help='the block nginx has now: kept, with the root and missing rules put in',
     )
     a = ap.parse_args(argv)
-    {'write': write, 'nginx': nginx, 'apache': apache, 'block': block}[a.cmd](a)
+    try:
+        {'write': write, 'nginx': nginx, 'apache': apache, 'block': block}[a.cmd](a)
+    except (common.UsageError, report.Unusable, KeptBlock) as e:
+        print(e, file=sys.stderr)
+        return 2
+    return 0
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

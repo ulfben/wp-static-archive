@@ -119,7 +119,7 @@ class ArchiveFixture(unittest.TestCase):
             contextlib.redirect_stderr(stderr),
             warnings.catch_warnings(),
         ):
-            # The scripts use one-shot open(...).read() in several places.
+            # modernize still reads its fix list with a one-shot open().
             warnings.simplefilter('ignore', ResourceWarning)
             try:
                 runpy.run_path(str(script), run_name='__main__')

@@ -4,6 +4,7 @@ from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from unittest import mock
 
 
 VERIFY = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'lib' / 'verify.py'))
@@ -31,6 +32,14 @@ class VerifyReferences(unittest.TestCase):
         for ref in VERIFY['refs'](markup):
             self.site.check_ref(ref, self.base, 'fixture page', cross)
         self.assertEqual(cross, {})
+
+    def test_nothing_to_check_is_a_usage_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(VERIFY['main'].__globals__, {'REPORTS': tmp}):
+                with self.assertRaises(Exception) as e:
+                    VERIFY['main']([], [])
+        self.assertEqual('UsageError', type(e.exception).__name__)
+        self.assertEqual('no archives matched', str(e.exception))
 
     def test_bare_email_is_not_a_file(self):
         self.check_references('<a href="contact@example.org">E-mail the team</a>')
