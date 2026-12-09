@@ -474,6 +474,17 @@ def timeout(e):
     return 'Timeout' in type(e).__name__ or 'timeout' in str(e).lower()
 
 
+async def page_operation(operation, failure):
+    """Await OPERATION, a call to the page. When the page fails it, return
+    FAILURE(exception): the caller records the failure or supplies the value
+    to carry on with. A page that navigates or closes under a call is a
+    finding, not a crash."""
+    try:
+        return await operation()
+    except Exception as e:
+        return failure(e)
+
+
 def media_abort(request):
     """True for an aborted media request. Chromium aborts a range request and
     retries it when it starts or seeks a video, so such an abort is held until
@@ -904,10 +915,10 @@ async def move_mouse_off_fades(page):
 
 
 async def behaviour_navigated(page):
-    try:
-        return await page.evaluate('() => !!window.__archiveBehaviourNavigated')
-    except Exception:  # noqa: BLE001, the page or context went away
-        return True
+    return await page_operation(
+        lambda: page.evaluate('() => !!window.__archiveBehaviourNavigated'),
+        lambda _e: True,
+    )
 
 
 async def behaviour_lightbox(page, tests, wait_ms):
@@ -924,11 +935,12 @@ async def behaviour_lightbox(page, tests, wait_ms):
 
     # The photo viewer: a photo link opens the dialog, the image loads, next
     # and previous move through its group, and close closes it.
-    try:
-        found = await page.evaluate(LIGHTBOX_LINK)
-    except Exception as e:  # noqa: BLE001
-        found = None
-        tests.append({'component': 'lightbox', 'ok': False, 'why': first_line(e)})
+    found = await page_operation(
+        lambda: page.evaluate(LIGHTBOX_LINK),
+        lambda e: tests.append(
+            {'component': 'lightbox', 'ok': False, 'why': first_line(e)}
+        ),
+    )
     if found is not None:
         if not found['href']:
             tests.append(
@@ -997,7 +1009,7 @@ async def behaviour_lightbox(page, tests, wait_ms):
                     timeout=timeout,
                 )
                 tests.append({'component': 'lightbox', 'ok': True})
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 away = await behaviour_navigated(page)
                 why = first_line(e)
                 if away:
@@ -1008,17 +1020,18 @@ async def behaviour_lightbox(page, tests, wait_ms):
 async def behaviour_slideshow(page, target, seen, tests):
     # A CSS crossfade is running before its interval is waited out: its N
     # children each have the archive-fade-N animation, and their images load.
-    try:
-        slides = await page.evaluate(SLIDESHOWS)
-    except Exception as e:  # noqa: BLE001
-        slides = []
-        tests.append({'component': 'slideshow', 'ok': False, 'why': first_line(e)})
+    slides = await page_operation(
+        lambda: page.evaluate(SLIDESHOWS),
+        lambda e: (
+            tests.append({'component': 'slideshow', 'ok': False, 'why': first_line(e)})
+            or []
+        ),
+    )
     if slides:
         await move_mouse_off_fades(page)
-        try:
-            slides = await page.evaluate(SLIDESHOWS)
-        except Exception:  # noqa: BLE001
-            pass
+        slides = await page_operation(
+            lambda: page.evaluate(SLIDESHOWS), lambda _e: slides
+        )
         for slide in slides:
             why = ''
             if not slide['keyframes']:
@@ -1051,17 +1064,19 @@ async def behaviour_videos(page, target, tests, wait_ms):
     # Native <video> elements the tool added: their metadata loads. Element
     # handles, not an index: asking for the metadata sets `preload`, which
     # would change what the selector matches.
-    try:
-        videos = await page.query_selector_all(VIDEO_SELECTOR)
-    except Exception as e:  # noqa: BLE001
-        videos = []
-        tests.append({'component': 'video', 'ok': False, 'why': first_line(e)})
+    videos = await page_operation(
+        lambda: page.query_selector_all(VIDEO_SELECTOR),
+        lambda e: (
+            tests.append({'component': 'video', 'ok': False, 'why': first_line(e)})
+            or []
+        ),
+    )
     for video in videos:
         timeout = await wait_ms()
-        try:
-            result = await video.evaluate(VIDEO_METADATA, timeout)
-        except Exception as e:  # noqa: BLE001
-            result = {'ok': False, 'why': first_line(e)}
+        result = await page_operation(
+            lambda: video.evaluate(VIDEO_METADATA, timeout),
+            lambda e: {'ok': False, 'why': first_line(e)},
+        )
         tests.append(
             {
                 'component': 'video',
@@ -1075,11 +1090,12 @@ async def behaviour_videos(page, target, tests, wait_ms):
 async def behaviour_video_dialog(page, target, tests, wait_ms):
     # The video link makes a dialog with a <video>; a link that navigates to
     # the file is the usual breakage (the script did not run).
-    try:
-        link = await page.evaluate(VIDEO_LINK)
-    except Exception as e:  # noqa: BLE001
-        link = None
-        tests.append({'component': 'video dialog', 'ok': False, 'why': first_line(e)})
+    link = await page_operation(
+        lambda: page.evaluate(VIDEO_LINK),
+        lambda e: tests.append(
+            {'component': 'video dialog', 'ok': False, 'why': first_line(e)}
+        ),
+    )
     if link is not None:
         if not link['href']:
             tests.append(
@@ -1127,7 +1143,7 @@ async def behaviour_video_dialog(page, target, tests, wait_ms):
                     "() => !document.querySelector('dialog.archive-video-dialog[open]')",
                     timeout=timeout,
                 )
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 away = await behaviour_navigated(page)
                 why = first_line(e)
                 if away:
@@ -1239,10 +1255,13 @@ def route_requests(target, seen, blocked):
         if k == 'own':
             return await r.continue_()
         if k == 'site':  # the site's own address: the private server answers it
-            try:
-                resp = await r.fetch(url=target.address(url), max_redirects=0)
-            except Exception as e:  # noqa: BLE001 (Playwright's own errors)
-                seen['failed'].append({'url': url, 'kind': 'own', 'why': first_line(e)})
+            resp = await page_operation(
+                lambda: r.fetch(url=target.address(url), max_redirects=0),
+                lambda e: seen['failed'].append(
+                    {'url': url, 'kind': 'own', 'why': first_line(e)}
+                ),
+            )
+            if resp is None:
                 return await r.abort()
             return await r.fulfill(response=resp)
         record_outside(target, seen, url, req.resource_type)
@@ -1362,7 +1381,7 @@ async def check_width(
             )
             seen['status'] = resp.status if resp else None
             await page.wait_for_load_state('load', timeout=left() * 1000)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             if not timeout(e):
                 seen['failed'].append(
                     {
@@ -1392,7 +1411,7 @@ async def check_width(
             if layout:
                 try:
                     seen['layout'] = await ask(LAYOUT_JS)
-                except Exception as e:  # noqa: BLE001
+                except Exception as e:
                     if timeout(e):
                         seen['timed_out'] = True
                     else:  # don't lose the screenshot over a measurement
@@ -1422,7 +1441,7 @@ async def check_width(
                 seen['screenshot'] = os.path.basename(shot)
             if behaviour:
                 await run_behaviour(page, target, seen, left)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             if timeout(e):
                 seen['timed_out'] = True
             else:  # the page closed itself, navigated away for good, ...

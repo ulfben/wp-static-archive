@@ -4,6 +4,7 @@ without them, except where WP_STATIC_ARCHIVE_TEST_BROWSER=1 (or the CI job's
 WP_STATIC_ARCHIVE_REQUIRE_BROWSER=1) says they must run, and fail if they cannot.
 """
 
+import asyncio
 import base64
 import contextlib
 import io
@@ -473,6 +474,19 @@ class Pieces(unittest.TestCase):
         ):
             self.assertEqual(check.main(['/nowhere']), 2)
         self.assertEqual(err.getvalue(), 'error: bad list\n')
+
+    def test_a_failed_page_operation_is_recorded(self):
+        tests = []
+
+        class Gone:
+            async def query_selector_all(self, selector):
+                raise RuntimeError('the page went away')
+
+        asyncio.run(check.behaviour_videos(Gone(), None, tests, lambda: 1000))
+        self.assertEqual(
+            tests,
+            [{'component': 'video', 'ok': False, 'why': 'the page went away'}],
+        )
 
     def test_a_known_result_reads_as_the_same_report(self):
         temporary = tempfile.TemporaryDirectory()
