@@ -1169,21 +1169,10 @@ async def run_behaviour(page, target, seen, left):
     }
 
 
-async def check_width(
-    browser,
-    target,
-    page_url,
-    width,
-    shots,
-    suffix='',
-    layout=False,
-    behaviour=False,
-):
-    """One page at one width, in a context of its own; a screenshot into the
-    folder SHOTS unless it is None, its name ending in SUFFIX; LAYOUT measures
-    the elements a layout comparison needs. A dict of what was seen."""
+async def new_width_context(browser, target, width):
+    """A fresh browser context for one page at one width, with the target's
+    login when it has one."""
     w, h, phone = WIDTHS[width]
-    started = time.monotonic()
     context = await browser.new_context(
         viewport={'width': w, 'height': h},
         is_mobile=phone,
@@ -1196,7 +1185,12 @@ async def check_width(
         else None,
     )
     context.set_default_timeout(NAV_TIMEOUT * 1000)
-    seen = {
+    return context
+
+
+def new_seen(width):
+    """The empty record for one page at one width."""
+    return {
         'width': width,
         'status': None,
         'final_url': None,
@@ -1212,22 +1206,23 @@ async def check_width(
         'layout_error': None,
         'behaviour': {'seconds': 0.0, 'tests': []},
     }
-    blocked = set()
-    aborted_media, answered_media = [], set()
 
-    def outside(url, resource):
-        url = target.public(
-            url
-        )  # another path on the private server: as on the site's host
-        entry = {
-            'url': url,
-            'host': urllib.parse.urlsplit(url).netloc,
-            'type': resource,
-            'sent': not target.block_outside,
-        }
-        if entry not in seen['outside']:
-            seen['outside'].append(entry)
 
+def record_outside(target, seen, url, resource):
+    url = target.public(
+        url
+    )  # another path on the private server: as on the site's host
+    entry = {
+        'url': url,
+        'host': urllib.parse.urlsplit(url).netloc,
+        'type': resource,
+        'sent': not target.block_outside,
+    }
+    if entry not in seen['outside']:
+        seen['outside'].append(entry)
+
+
+def route_requests(target, seen, blocked):
     async def route(r):
         req = r.request
         url = req.url
@@ -1250,12 +1245,16 @@ async def check_width(
                 seen['failed'].append({'url': url, 'kind': 'own', 'why': first_line(e)})
                 return await r.abort()
             return await r.fulfill(response=resp)
-        outside(url, req.resource_type)
+        record_outside(target, seen, url, req.resource_type)
         if target.block_outside:
             blocked.add(url)
             return await r.abort('blockedbyclient')
         return await r.continue_()
 
+    return route
+
+
+def read_console(target, seen):
     def console(msg):
         if msg.type != 'error' or msg.text.startswith('Failed to load resource'):
             return  # failed loads are listed from the requests themselves
@@ -1268,11 +1267,19 @@ async def check_width(
             }
         )
 
+    return console
+
+
+def read_pageerror(seen):
     def pageerror(err):
         seen['console'].append(
             {'text': f'uncaught {err.name}: {err.message}'.strip(), 'where': ''}
         )
 
+    return pageerror
+
+
+def read_failed(target, seen, blocked, aborted_media):
     def failed(req):
         if req.url in blocked or not req.url.startswith(('http://', 'https://')):
             return
@@ -1284,6 +1291,10 @@ async def check_width(
             {'url': target.public(req.url), 'kind': k, 'why': req.failure or 'failed'}
         )
 
+    return failed
+
+
+def read_response(target, seen, blocked, answered_media):
     def response(resp):
         if resp.request.resource_type == 'media':
             # Any answer, including a 404: that is reported as its own error,
@@ -1299,22 +1310,50 @@ async def check_width(
             if entry not in seen['failed']:
                 seen['failed'].append(entry)
 
-    def left():
-        return max(0.1, PAGE_BUDGET - (time.monotonic() - started))
+    return response
 
+
+def page_ask(page, left):
     async def ask(expr):
         # page.evaluate has no timeout: a script that never yields would hang
         # the run. wait_for_function's timeout is kept outside the page.
         handle = await page.wait_for_function(f'() => [{expr}]', timeout=left() * 1000)
         return (await handle.json_value())[0]
 
+    return ask
+
+
+async def check_width(
+    browser,
+    target,
+    page_url,
+    width,
+    shots,
+    suffix='',
+    layout=False,
+    behaviour=False,
+):
+    """One page at one width, in a context of its own; a screenshot into the
+    folder SHOTS unless it is None, its name ending in SUFFIX; LAYOUT measures
+    the elements a layout comparison needs. A dict of what was seen."""
+    w, h, phone = WIDTHS[width]
+    started = time.monotonic()
+    context = await new_width_context(browser, target, width)
+    seen = new_seen(width)
+    blocked = set()
+    aborted_media, answered_media = [], set()
+
+    def left():
+        return max(0.1, PAGE_BUDGET - (time.monotonic() - started))
+
     try:
-        await context.route('**/*', route)
+        await context.route('**/*', route_requests(target, seen, blocked))
         page = await context.new_page()
-        page.on('console', console)
-        page.on('pageerror', pageerror)
-        page.on('requestfailed', failed)
-        page.on('response', response)
+        page.on('console', read_console(target, seen))
+        page.on('pageerror', read_pageerror(seen))
+        page.on('requestfailed', read_failed(target, seen, blocked, aborted_media))
+        page.on('response', read_response(target, seen, blocked, answered_media))
+        ask = page_ask(page, left)
         try:
             resp = await page.goto(
                 target.address(page_url),
