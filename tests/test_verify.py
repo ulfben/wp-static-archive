@@ -40,6 +40,20 @@ class VerifyReferences(unittest.TestCase):
         self.check_references('<a href="example.net">Visit our other site</a>')
         self.assertEqual(self.site.counts, {})
 
+    def test_own_host_forms_resolve_to_this_site(self):
+        for url in (
+            'https://example.org/2015/about/',
+            'https://EXAMPLE.ORG/2015/about/',
+            'https://www.example.org/2015/about/',
+            'https://example.org./2015/about/',
+            'https://example.org:80/2015/about/',
+            'https://example.org:443/2015/about/',
+            'https://WWW.Example.ORG.:443/2015/about/',
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(('about/', ''), self.site.rel_of(url))
+        self.assertIsNone(self.site.rel_of('https://example.org:8080/2015/about/'))
+
     def test_existing_domain_like_file_is_still_checked(self):
         (self.wp / 'example.net').touch()
         self.check_references('<a href="example.net">Download</a>')

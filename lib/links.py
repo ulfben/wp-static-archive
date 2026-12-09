@@ -93,7 +93,7 @@ if a.mode == 'off':
 
 SITE = os.path.abspath(a.site)
 URL = a.url if a.url.endswith('/') else a.url + '/'
-HOST = urllib.parse.urlsplit(URL).hostname.lower()
+HOST = common.host_key(urllib.parse.urlsplit(URL).netloc)
 UA = 'Mozilla/5.0 (compatible; %s; link check)' % os.environ.get(
     'USER_AGENT', 'wp-static-archive'
 )
@@ -237,10 +237,11 @@ def external(href):
     if not re.match(r'https?://', u, re.I):
         return None
     try:
-        host = urllib.parse.urlsplit(u).hostname
+        s = urllib.parse.urlsplit(u)
+        host = (s.hostname or '').lower()
     except ValueError:
         return None
-    if not host or bare(host) == bare(HOST) or host.lower() in WAYBACK_HOSTS:
+    if not host or common.host_key(s.netloc) == HOST or host in WAYBACK_HOSTS:
         return None
     return u
 

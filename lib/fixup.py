@@ -57,12 +57,8 @@ ap.add_argument(
 a = ap.parse_args()
 
 SITE = os.path.abspath(a.site)
-HOST = urllib.parse.urlsplit(a.url).netloc
+HOST = common.host_key(urllib.parse.urlsplit(a.url).netloc)
 SUB = a.sub.rstrip('/')
-SELF = re.compile(
-    r'^(?:https?:)?//(?:www\.)?' + re.escape(HOST) + re.escape(SUB) + r'(?=/|$|\?|#)',
-    re.I,
-)
 EMAIL = re.compile(r'^[\w.+-]+@[\w-]+(\.[\w-]+)*\.[a-z]{2,}$', re.I)
 BARE_TLDS = 'se|com|org|net|nu|eu|uk|de|fi|no|dk|is|io|tv|me|info|biz|edu|gov|int|jp|fr|nl|ca|us|au'
 BARE_DOMAIN = re.compile(
@@ -74,6 +70,27 @@ IMG_EXT = ('.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp')
 FONT_EXT = ('.eot', '.ttf', '.otf', '.woff', '.woff2')
 
 fixes_log, missing, php = [], set(), set()
+
+
+def site_rest(url):
+    """The part of URL below this archive's path, or None if URL is elsewhere.
+
+    An http(s) or scheme-relative link on this site's host; the archive's
+    path is matched without regard to case, as WordPress does."""
+    u = urllib.parse.urlsplit(url)
+    if u.scheme not in ('', 'http', 'https') or not u.netloc:
+        return None
+    if common.host_key(u.netloc) != HOST:
+        return None
+    path = u.path.lower()
+    if not (path == SUB.lower() or path.startswith(SUB.lower() + '/')):
+        return None
+    rest = u.path[len(SUB) :].lstrip('/')
+    if u.query:
+        rest += '?' + u.query
+    if u.fragment:
+        rest += '#' + u.fragment
+    return rest
 
 
 def rel_to_site(p):
@@ -158,10 +175,10 @@ if a.stage == 'restore' and a.wp and os.path.isfile(helper):
 
     written = set()
     for url, items in swaps.items():
-        m = SELF.match(url)
-        if not m:
+        rest = site_rest(url)
+        if rest is None:
             continue
-        parts = urllib.parse.urlsplit(url[m.end() :].lstrip('/'))
+        parts = urllib.parse.urlsplit(rest)
         folder = os.path.join(SITE, urllib.parse.unquote(parts.path))
         page = os.path.join(
             folder, 'index.html' + ('@' + parts.query + '.html' if parts.query else '')
@@ -400,17 +417,15 @@ if os.path.isfile(wget_log):
         if not lm:
             continue
         final, saved = lm.group(1), os.path.normpath(os.path.join(WORK, lm.group(2)))
-        m = SELF.match(final)
+        rest = site_rest(final)
         if (
-            not m
+            rest is None
             or '?' in final
             or not final.endswith('/')
             or not saved.endswith('.html')
         ):
             continue
-        p = urllib.parse.unquote(urllib.parse.urlsplit(final[m.end() :]).path).strip(
-            '/'
-        )
+        p = urllib.parse.unquote(urllib.parse.urlsplit(rest).path).strip('/')
         want = (
             os.path.join(SITE, p, 'index.html')
             if p
@@ -579,9 +594,9 @@ def fix_ref(raw, refdir, src, outdir=None):
     ):
         fixes_log.append(f'{src}: {raw} -> mailto:{addr} (e-mail without mailto:)')
         return 'mailto:' + addr
-    m = SELF.match(r)
-    if m:  # absolute link into this archive
-        site_path, changed = r[m.end() :].lstrip('/'), True
+    rest = site_rest(r)
+    if rest is not None:  # absolute link into this archive
+        site_path, changed = rest, True
         base_dir = SITE
     elif SCHEME.match(r) or r.startswith('//'):
         return None  # another site
@@ -597,9 +612,9 @@ def fix_ref(raw, refdir, src, outdir=None):
     pid = q.get('p') or q.get('page_id')
     if pid and pid in idmap:  # short link -> the real page
         target_url = idmap[pid]
-        tm = SELF.match(target_url)
-        if tm:
-            tparts = urllib.parse.urlsplit(target_url[tm.end() :].lstrip('/'))
+        trest = site_rest(target_url)
+        if trest is not None:
+            tparts = urllib.parse.urlsplit(trest)
             t = file_for(
                 os.path.normpath(os.path.join(SITE, urllib.parse.unquote(tparts.path))),
                 tparts.query,
@@ -652,7 +667,7 @@ def fix_ref(raw, refdir, src, outdir=None):
                 fixes_log.append(f'{src}: {raw} -> {rel_to_site(t)} (made relative)')
             return new
         return None
-    if not m and not r.startswith('/') and BARE_DOMAIN.match(r):
+    if rest is None and not r.startswith('/') and BARE_DOMAIN.match(r):
         fixes_log.append(f'{src}: {raw} -> http://{r} (link without http://)')
         return 'http://' + r
     # A domain written without http:// that wget already glued onto the page URL:

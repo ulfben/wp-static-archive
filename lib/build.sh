@@ -1280,11 +1280,17 @@ import re, sys
 from urllib.parse import urlsplit
 
 def norm(h):
-    h = h.lower().rstrip(".")
-    name, sep, port = h.partition(":")
-    if sep and port in ("", "80", "443"):
-        h = name
-    return h[4:] if h.startswith("www.") else h
+    h = h.lower().rpartition("@")[2]
+    name, sep, port = h.rpartition(":")
+    if not sep or not (port == "" or port.isdigit()):
+        name, port = h, ""
+    if name.endswith("."):
+        name = name[:-1]
+    if name.startswith("www."):
+        name = name[4:]
+    if port in ("80", "443"):
+        port = ""
+    return name + (":" + port if port else "")
 
 host, base = norm(sys.argv[1]), sys.argv[2]
 attr = re.compile(r"""(?:href|src|action)\s*=\s*["\x27]([^"\x27]*)["\x27]""", re.I)

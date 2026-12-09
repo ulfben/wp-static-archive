@@ -86,7 +86,7 @@ class ArchiveFixture(unittest.TestCase):
         self.expected = Path(ROOT) / 'tests' / 'expected' / self.tool
         self.ownsite = ownsite
 
-    def run_tool(self, *args, wp=None, fetch=None):
+    def run_tool(self, *args, wp=None, fetch=None, url='https://example.org/2010/'):
         def unexpected(*args, **kwargs):
             self.fail(f'unexpected external call: {args!r}')
 
@@ -99,7 +99,7 @@ class ArchiveFixture(unittest.TestCase):
             '--sub',
             '/2010',
             '--url',
-            'https://example.org/2010/',
+            url,
             '--reports',
             str(self.reports),
             *map(str, args),

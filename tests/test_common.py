@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import re
 import stat
 import sys
 import tempfile
@@ -105,3 +106,44 @@ class Common(unittest.TestCase):
             (site.root, site.url, site.sub),
             ('/archive', 'https://example.org/2015/', '/2015'),
         )
+        self.assertEqual('example.org', site.host)
+
+    def test_host_key_table(self):
+        table = {
+            'example.org': 'example.org',
+            'EXAMPLE.ORG': 'example.org',
+            'www.example.org': 'example.org',
+            'WWW.Example.ORG': 'example.org',
+            'example.org.': 'example.org',
+            'example.org:80': 'example.org',
+            'example.org:443': 'example.org',
+            'example.org:8080': 'example.org:8080',
+            'WWW.Example.ORG.:443': 'example.org',
+            'www.example.org:8080': 'example.org:8080',
+            'user@example.org': 'example.org',
+            'user:secret@WWW.example.org:443': 'example.org',
+        }
+        for host, want in table.items():
+            with self.subTest(host=host):
+                self.assertEqual(want, common.host_key(host))
+
+    def test_builds_embedded_host_key_matches(self):
+        text = (Path(ROOT) / 'lib' / 'build.sh').read_text(encoding='utf-8')
+        m = re.search(r'^def norm\(h\):\n(?:.*\n)*?(?=^host, base =)', text, re.M)
+        self.assertIsNotNone(m, 'def norm is gone from lib/build.sh')
+        namespace = {}
+        exec(m.group(0), namespace)
+        for host in (
+            'example.org',
+            'EXAMPLE.ORG',
+            'www.example.org',
+            'WWW.Example.ORG',
+            'example.org.',
+            'example.org:80',
+            'example.org:443',
+            'example.org:8080',
+            'WWW.Example.ORG.:443',
+            'www.example.org:8080',
+        ):
+            with self.subTest(host=host):
+                self.assertEqual(common.host_key(host), namespace['norm'](host))

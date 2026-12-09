@@ -78,7 +78,7 @@ ap.add_argument('--fixes', help="the site's fix list; its skip: rules turn rules
 a = ap.parse_args()
 SITE = os.path.abspath(a.site)
 SUB = a.sub.rstrip('/')
-HOST = urllib.parse.urlsplit(a.url).netloc.lower().removeprefix('www.')
+HOST = common.host_key(urllib.parse.urlsplit(a.url).netloc)
 VIEWER = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'viewer.js')
 log = []
 
@@ -97,9 +97,9 @@ def local_path(page, ref):
     ref = html.unescape(ref).split('#')[0]
     u = urllib.parse.urlsplit(ref)
     if u.scheme or ref.startswith('//'):
-        if u.netloc.lower().removeprefix('www.') != HOST or not (
-            u.path + '/'
-        ).startswith(SUB + '/'):
+        if common.host_key(u.netloc) != HOST or not (u.path + '/').startswith(
+            SUB + '/'
+        ):
             return None
         path = os.path.join(SITE, u.path[len(SUB) :].lstrip('/'))
     elif ref.startswith('/'):
@@ -118,7 +118,7 @@ def local_path(page, ref):
 def root_relative(url):
     """https://host/2021/x.mp4 -> /2021/x.mp4 (works on any copy of the archive)."""
     u = urllib.parse.urlsplit(html.unescape(url))
-    if u.netloc.lower().removeprefix('www.') == HOST:
+    if common.host_key(u.netloc) == HOST:
         return u.path + ('?' + u.query if u.query else '')
     return url
 
