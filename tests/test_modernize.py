@@ -2,10 +2,15 @@
 with UPDATE_EXPECTED=1 python3 -m unittest tests.test_modernize, then review the diff.
 """
 
+import contextlib
 import hashlib
+import importlib.util
+import io
 from pathlib import Path
 import re
 import shutil
+import subprocess
+import sys
 
 from tests.archive_fixture import ArchiveFixture, ROOT, slurp
 
@@ -343,3 +348,48 @@ class Modernize(ArchiveFixture):
             self.assertIn(kept, text)
         self.modernize()
         self.assertEqual(text, slurp(page))
+
+    def test_import_leaves_the_arguments_alone(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                '-c',
+                f'import sys; sys.path.insert(0, {str(Path(ROOT) / "lib")!r}); '
+                'import modernize',
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual('', result.stdout)
+        self.assertEqual('', result.stderr)
+        self.assertEqual(0, result.returncode)
+
+    def test_main_twice_starts_clean(self):
+        spec = importlib.util.spec_from_file_location(
+            'modernize_under_test', Path(ROOT) / 'lib' / 'modernize.py'
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        argv = [
+            '--site',
+            str(self.site),
+            '--sub',
+            '/2010',
+            '--url',
+            'https://example.org/2010/',
+            '--reports',
+            str(self.reports),
+            '--cache',
+            str(self.cache),
+            '--themes',
+            str(self.fixture / 'themes'),
+        ]
+        first = io.StringIO()
+        with contextlib.redirect_stdout(first):
+            self.assertEqual(0, module.main(argv))
+        self.assertNotEqual('MODERNIZED=0', first.getvalue().strip())
+        second = io.StringIO()
+        with contextlib.redirect_stdout(second):
+            self.assertEqual(0, module.main(argv))
+        self.assertEqual('MODERNIZED=0', second.getvalue().strip())
+        self.assertEqual('', slurp(self.reports / 'modernize.txt'))
