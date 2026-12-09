@@ -28,10 +28,10 @@ The last lines on stdout are KEY=VALUE counts for the calling script.
 
 import argparse, fnmatch, html, json, os, posixpath, re, shutil, subprocess, sys, urllib.parse
 
-import common
-
-# lib/ itself, which `python3 -I` leaves off the path: ownsite.py is next to this.
+# lib/ itself, which `python3 -I` leaves off the path: common.py and ownsite.py
+# are next to this.
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import common  # noqa: E402
 from ownsite import open_url  # noqa: E402
 
 ap = argparse.ArgumentParser()
