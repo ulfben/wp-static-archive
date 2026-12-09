@@ -1233,51 +1233,8 @@ HTML=$(find "$SITE" -name '*.html' | wc -l)
 # inert. And only a link into this site's own endpoints is a leftover: a link
 # to another site whose address happens to contain /feed/ is just an outside
 # link, and so is a Wayback snapshot of one.
-LEFT=$(
-  grep -rlE '(href|src|action)=["'"'"'][^"'"'"']*(wp-json|xmlrpc\.php|/feed/|wp-login\.php|wp-admin/)' "$SITE" --include='*.html' |
-    python3 -I -c '
-import re, sys
-from urllib.parse import urlsplit
-
-def norm(h):
-    h = h.lower().rpartition("@")[2]
-    name, sep, port = h.rpartition(":")
-    if not sep or not (port == "" or port.isdigit()):
-        name, port = h, ""
-    if name.endswith("."):
-        name = name[:-1]
-    if name.startswith("www."):
-        name = name[4:]
-    if port in ("80", "443"):
-        port = ""
-    return name + (":" + port if port else "")
-
-host, base = norm(sys.argv[1]), sys.argv[2]
-attr = re.compile(r"""(?:href|src|action)\s*=\s*["\x27]([^"\x27]*)["\x27]""", re.I)
-endpoint = re.compile(r"(?:^|/)(?:feed|wp-json|wp-login\.php|wp-admin|xmlrpc\.php)(?:/|$)", re.I)
-left = 0
-for name in sys.stdin:
-    name = name.rstrip("\n")
-    try:
-        text = open(name, encoding="utf-8", errors="surrogateescape").read()
-    except OSError:
-        continue
-    for url in attr.findall(text):
-        u = url.strip()
-        if u.startswith("#"):
-            continue
-        parts = urlsplit("http:" + u if u.startswith("//") else u)
-        if parts.scheme and parts.scheme.lower() not in ("http", "https"):
-            continue
-        if parts.netloc and norm(parts.netloc) != host:
-            continue
-        path = parts.path if parts.path.startswith("/") else "/" + parts.path
-        if path.startswith(base) and endpoint.search(path[len(base):]):
-            left += 1
-            break
-print(left)
-' "$HOST" "$URLPATH"
-) || LEFT=0
+LEFT=$(python3 -I "$MIRRORTOOL" endpoints-left --site "$SITE" --host "$HOST" --path "$URLPATH") ||
+  die "lib/mirror.py endpoints-left failed (see above)"
 # Any *.html file can lack the note: not only posts and pages, but whatever a
 # plugin uploaded under wp-content/ (it has no <head> to stamp, or is not a page
 # at all). Name them, relative to the archive root and sorted, as unmarked.txt.
@@ -1288,20 +1245,8 @@ print(left)
 UNMARKED=$(wc -l < "$WORK/unmarked.txt")
 # Every post and page WordPress lists as published must exist in the copy,
 # whatever the theme's menus, pagination or archives happen to link to.
-python3 -I - "$WORK/urls.txt" "$MIRROR" > "$WORK/unpublished.txt" << 'PY'
-import os, sys, urllib.parse
-urls, work = sys.argv[1:3]
-for u in open(urls).read().split():
-    s = urllib.parse.urlsplit(u)
-    p = urllib.parse.unquote(s.path).lstrip('/')
-    base = p + 'index.html' if p == '' or p.endswith('/') else p
-    if s.query:
-        cands = [base + '@' + s.query + '.html', base + '@' + s.query]
-    else:
-        cands = [base, base + '.html', p.rstrip('/') + '/index.html']
-    if not any(os.path.isfile(os.path.join(work, c)) for c in cands):
-        print(u)
-PY
+python3 -I "$MIRRORTOOL" unpublished --urls "$WORK/urls.txt" --mirror "$MIRROR" \
+  > "$WORK/unpublished.txt" || die "lib/mirror.py unpublished failed (see above)"
 UNPUBLISHED=$(grep -c . "$WORK/unpublished.txt" || true)
 SOFT404=$(grep -c . "$WORK/soft404.txt" 2> /dev/null || true)
 NOTFOUND=$(grep -c ' ERROR 404' "$WORK/wget.log" || true)
