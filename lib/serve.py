@@ -42,6 +42,7 @@ import tempfile, time, urllib.error, urllib.request
 sys.path.insert(
     0, os.path.dirname(os.path.realpath(__file__))
 )  # run with python3 -I too
+import common  # noqa: E402
 import routes  # noqa: E402
 
 USER = 'check'  # the login made for one run
@@ -561,8 +562,7 @@ def serve_apache(archive, apache=None):
 
 def read(work, name):
     try:
-        with open(os.path.join(work, name), encoding='utf-8', errors='replace') as fh:
-            return fh.read()
+        return common.read_text(os.path.join(work, name), errors='replace')
     except OSError:
         return ''
 

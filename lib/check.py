@@ -90,6 +90,7 @@ import urllib.parse
 sys.path.insert(
     0, os.path.dirname(os.path.realpath(__file__))
 )  # run with python3 -I too
+import common  # noqa: E402
 import report  # noqa: E402
 import serve  # noqa: E402
 import sites  # noqa: E402
@@ -146,8 +147,7 @@ def install_of(archive):
     """The WordPress install an archive's report names, or report.Unusable."""
     path = os.path.join(archive, '.archive', 'report.json')
     try:
-        with open(path, encoding='utf-8') as fh:
-            r = json.load(fh)
+        r = json.loads(common.read_text(path, errors='strict'))
     except (OSError, ValueError) as e:
         raise report.Unusable(f'{path} cannot be read ({e})') from None
     install = r.get('install') if isinstance(r, dict) else None
@@ -175,19 +175,20 @@ def pages_of(archive):
     and any other .html file by its own name (as the archive's links name it).
     Sorted, the front page first; .archive/ and other dotfiles left out."""
     out = []
-    for d, dirs, files in os.walk(archive):
-        dirs[:] = [x for x in dirs if not x.startswith('.')]
-        rel = os.path.relpath(d, archive).replace(os.sep, '/')
-        rel = '' if rel == '.' else urllib.parse.quote(rel) + '/'
-        for f in files:
-            if f.startswith('.') or not f.endswith('.html'):
-                continue
-            if f == 'index.html':
-                out.append(rel)
-            elif f.startswith('index.html@'):
-                out.append(rel + '?' + f[len('index.html@') : -len('.html')])
-            else:
-                out.append(rel + urllib.parse.quote(f))
+    for path in common.walk_pages(archive):
+        rel = os.path.relpath(path, archive).replace(os.sep, '/')
+        parts = rel.split('/')
+        if any(part.startswith('.') for part in parts):
+            continue
+        folder = '/'.join(parts[:-1])
+        prefix = '' if not folder else urllib.parse.quote(folder) + '/'
+        name = parts[-1]
+        if name == 'index.html':
+            out.append(prefix)
+        elif name.startswith('index.html@'):
+            out.append(prefix + '?' + name[len('index.html@') : -len('.html')])
+        else:
+            out.append(prefix + urllib.parse.quote(name))
     return sorted(set(out), key=lambda p: (p != '', p))
 
 
@@ -233,8 +234,9 @@ def page_template(archive, page):
     if not page:
         return 'front'
     try:
-        with open(page_file(archive, page), encoding='utf-8', errors='replace') as fh:
-            head = fh.read(256 * 1024)
+        head = common.read_text(page_file(archive, page), errors='replace')[
+            : 256 * 1024
+        ]
     except OSError:
         head = ''
     body = BODY.search(head)
@@ -336,22 +338,21 @@ def report_pages(archive, site):
     for report_name in REPORT_PAGES:
         path = os.path.join(archive, '.archive', report_name + '.txt')
         try:
-            fh = open(path, encoding='utf-8', errors='replace')
+            text = common.read_text(path, errors='replace')
         except OSError:
             continue
-        with fh:
-            for line in fh:
-                fields = line.split() if report_name == 'protected' else []
-                if fields:
-                    tokens = [fields[0]]
-                else:
-                    left = line.partition(':')[0]
-                    tokens = left.split(' -> ') if ' -> ' in left else [left]
-                for token in tokens:
-                    token = token.split(' (', 1)[0].strip()
-                    page = page_address(token, site)
-                    if page in pages:
-                        out.append((page, report_name))
+        for line in text.splitlines():
+            fields = line.split() if report_name == 'protected' else []
+            if fields:
+                tokens = [fields[0]]
+            else:
+                left = line.partition(':')[0]
+                tokens = left.split(' -> ') if ' -> ' in left else [left]
+            for token in tokens:
+                token = token.split(' (', 1)[0].strip()
+                page = page_address(token, site)
+                if page in pages:
+                    out.append((page, report_name))
     return out
 
 
@@ -1624,8 +1625,7 @@ report</a> · <a href="{html.escape(name + '.json')}">JSON</a></p>
 {''.join(rows)}
 </html>
 """
-    with open(os.path.join(out, filename), 'w', encoding='utf-8') as fh:
-        fh.write(document)
+    common.write_text(os.path.join(out, filename), document, errors='strict')
     return filename
 
 
@@ -1840,11 +1840,12 @@ def write_reports(target, results, out, name, started, chosen=None, against=None
     if not body:
         body = ['', 'Nothing to report.']
     text = '\n'.join(head + ([''] if body[0] else []) + body) + '\n'
-    with open(os.path.join(out, name + '.json'), 'w', encoding='utf-8') as fh:
-        json.dump(data, fh, indent=2, ensure_ascii=False)
-        fh.write('\n')
-    with open(os.path.join(out, name + '.txt'), 'w', encoding='utf-8') as fh:
-        fh.write(text)
+    common.write_text(
+        os.path.join(out, name + '.json'),
+        json.dumps(data, indent=2, ensure_ascii=False) + '\n',
+        errors='strict',
+    )
+    common.write_text(os.path.join(out, name + '.txt'), text, errors='strict')
     return data, text
 
 
@@ -2179,11 +2180,7 @@ def main(argv=None):
         )
     if a.kept and a.server == 'apache':
         ap.error('--kept is an nginx block; Apache is served from .archive/routes.json')
-    kept = (
-        open(a.kept, encoding='utf-8', errors='surrogateescape').read()
-        if a.kept
-        else None
-    )
+    kept = common.read_text(a.kept) if a.kept else None
     return check_archive(
         a.archive,
         public=a.public,

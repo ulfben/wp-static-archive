@@ -52,7 +52,11 @@ REPORTS/inventory-excluded.txt (one path per line, for report.json and the
 regression comparison), and prints INV_*=N lines for the calling script.
 """
 
-import argparse, fnmatch, html, os, re, shutil, urllib.parse
+import argparse, fnmatch, html, os, re, shutil, sys, urllib.parse
+
+# lib/ itself, which `python3 -I` leaves off the path: common.py is next to this.
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import common  # noqa: E402
 
 SENSITIVE_NAME = re.compile(
     r'(^\.env(\..*)?$'  # .env, .env.production
@@ -110,8 +114,7 @@ def parse_rules(path):
     rules, cur = [], {}
     if not path or not os.path.isfile(path):
         return rules
-    for n, line in enumerate(open(path, encoding='utf-8', errors='replace'), 1):
-        line = line.rstrip('\n')
+    for n, line in enumerate(common.read_text(path, errors='replace').splitlines(), 1):
         if not line.strip():
             cur = {}
             continue
@@ -152,7 +155,7 @@ def referenced(site, all_files):
     for rel in all_files:
         if not rel.lower().endswith(TEXT) and '.html@' not in rel:
             continue
-        text = open(os.path.join(site, rel), encoding='utf-8', errors='replace').read()
+        text = common.read_text(os.path.join(site, rel), errors='replace')
         base = posix_dir(rel)
         for m in REF.finditer(text):
             vals = [m.group(2) or m.group(6) or '']
@@ -286,14 +289,16 @@ def main():
     ]
 
     os.makedirs(a.reports, exist_ok=True)
-    with open(
-        os.path.join(a.reports, 'inventory-pending.txt'), 'w', encoding='utf-8'
-    ) as fh:
-        fh.writelines(f'{rel}\n' for rel, *_ in pending)
-    with open(
-        os.path.join(a.reports, 'inventory-excluded.txt'), 'w', encoding='utf-8'
-    ) as fh:
-        fh.writelines(f'{rel}\n' for rel, *_ in excluded)
+    common.write_text(
+        os.path.join(a.reports, 'inventory-pending.txt'),
+        ''.join(f'{rel}\n' for rel, *_ in pending),
+        errors='strict',
+    )
+    common.write_text(
+        os.path.join(a.reports, 'inventory-excluded.txt'),
+        ''.join(f'{rel}\n' for rel, *_ in excluded),
+        errors='strict',
+    )
     w = []
     w.append(
         f'files: {len(all_files)}, linked from no page or stylesheet: {len(unref)}'
@@ -326,7 +331,10 @@ def main():
             w.append(f'allow: {rel}' if ref else f'remove: {rel}')
     lp = os.path.join(a.reports, 'links.txt')
     links = (
-        [l.rstrip('\n').split('\t', 1) for l in open(lp, encoding='utf-8')]
+        [
+            line.split('\t', 1)
+            for line in common.read_text(lp, errors='strict').splitlines()
+        ]
         if os.path.isfile(lp)
         else []
     )
@@ -340,8 +348,9 @@ def main():
     w.append('')
     w.append(f'linked from no page or stylesheet ({len(unref)}):')
     w += [f'  {rel}' for rel, *_ in unref]
-    with open(os.path.join(a.reports, 'inventory.txt'), 'w', encoding='utf-8') as fh:
-        fh.write('\n'.join(w) + '\n')
+    common.write_text(
+        os.path.join(a.reports, 'inventory.txt'), '\n'.join(w) + '\n', errors='strict'
+    )
 
     print(f'INV_FILES={len(all_files)}')
     print(f'INV_UNREFERENCED={len(unref)}')
