@@ -28,6 +28,7 @@ class Syntax(unittest.TestCase):
             'report.py',
             'routes.py',
             'sites.py',
+            'wp.py',
         )
         for name in helpers:
             p = subprocess.run(

@@ -60,6 +60,35 @@ class ImageLinks(unittest.TestCase):
         self.assertNotIn('.html#top', cleaned)
 
 
+class AssetNames(unittest.TestCase):
+    def test_version_suffix_files_are_renamed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            (site / 'style.css@v=1').write_text('body{}', encoding='utf-8')
+            (site / 'PHOTO.PNG@2x').write_text('x', encoding='utf-8')
+            clean.asset_names_site(str(site))
+            self.assertTrue((site / 'style.css').is_file())
+            self.assertTrue((site / 'PHOTO.PNG').is_file())
+            self.assertFalse((site / 'style.css@v=1').exists())
+            self.assertFalse((site / 'PHOTO.PNG@2x').exists())
+
+    def test_an_existing_target_wins(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            (site / 'style.css').write_text('the real file', encoding='utf-8')
+            (site / 'style.css@v=2').write_text('the copy', encoding='utf-8')
+            clean.asset_names_site(str(site))
+            self.assertEqual('the real file', (site / 'style.css').read_text())
+            self.assertFalse((site / 'style.css@v=2').exists())
+
+    def test_a_file_without_the_pattern_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp)
+            (site / 'notes.txt@draft').write_text('keep', encoding='utf-8')
+            clean.asset_names_site(str(site))
+            self.assertTrue((site / 'notes.txt@draft').is_file())
+
+
 class AssetRefs(unittest.TestCase):
     def test_version_suffix_leaves_the_reference(self):
         page = (

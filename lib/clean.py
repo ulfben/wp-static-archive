@@ -36,8 +36,12 @@ IMAGE_LINK = re.compile(
     ASCII,
 )
 
-# 3d. Asset references like style.css@ver=6.9.12 -> style.css. The file itself
-# is renamed by build.sh; this is the reference in HTML and CSS.
+# 3d. Asset names like style.css@ver=6.9.12 -> style.css: the file itself, and
+# the reference in HTML and CSS.
+ASSET_FILE = re.compile(
+    r'\.(css|js|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot|otf|map)@',
+    ASCII,
+)
 ASSET_REF = re.compile(
     r'\.(css|js|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot|otf|map)'
     r'@[^"\'\s)>]*',
@@ -190,6 +194,18 @@ def image_links_site(site):
             common.write_text(name, cleaned)
 
 
+def asset_names_site(site):
+    """Rename every file with an @version suffix to the name its links use."""
+    for name in list(common.walk_files(site)):
+        if os.path.islink(name) or not ASSET_FILE.search(name):
+            continue
+        target = name.split('@', 1)[0]
+        if os.path.exists(target):
+            os.unlink(name)
+        else:
+            os.replace(name, target)
+
+
 def asset_refs_site(site):
     """Apply asset_refs to every page and stylesheet."""
     for name in common.walk_files(site, ('.html', '.css')):
@@ -220,7 +236,14 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument(
         'command',
-        choices=('asset-refs', 'html', 'image-links', 'mark', 'protected-note'),
+        choices=(
+            'asset-names',
+            'asset-refs',
+            'html',
+            'image-links',
+            'mark',
+            'protected-note',
+        ),
     )
     ap.add_argument('--site', help='archive root')
     ap.add_argument('--host', default='', help="the site's host, as in its URL")
@@ -233,10 +256,12 @@ def main(argv=None):
             if not args.file:
                 raise common.UsageError('protected-note needs a page')
             protected_note_file(args.file)
-        elif args.command in ('asset-refs', 'image-links'):
+        elif args.command in ('asset-names', 'asset-refs', 'image-links'):
             if not args.site:
                 raise common.UsageError(f'{args.command} needs --site')
-            if args.command == 'asset-refs':
+            if args.command == 'asset-names':
+                asset_names_site(args.site)
+            elif args.command == 'asset-refs':
                 asset_refs_site(args.site)
             else:
                 image_links_site(args.site)

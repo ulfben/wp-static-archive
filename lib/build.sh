@@ -249,11 +249,12 @@ FIXUP="$LIB/fixup.py"
 MEDIATOOL="$LIB/media.py"
 MIRRORTOOL="$LIB/mirror.py"
 MODERNIZE="$LIB/modernize.py"
+WPTOOL="$LIB/wp.py"
 HELPER="$LIB/wp-helper.php"
 LINKS="$LIB/links.py"
 ROUTES="$LIB/routes.py"
 INVENTORY="$LIB/inventory.py"
-for f in "$CLEAN" "$FIXUP" "$MEDIATOOL" "$MIRRORTOOL" "$MODERNIZE" "$HELPER" "$LINKS" "$ROUTES" "$INVENTORY" "$LIB/viewer.js"; do
+for f in "$CLEAN" "$FIXUP" "$MEDIATOOL" "$MIRRORTOOL" "$MODERNIZE" "$WPTOOL" "$HELPER" "$LINKS" "$ROUTES" "$INVENTORY" "$LIB/viewer.js"; do
   [[ -f $f ]] || die "$f not found (keep lib/ as it is in the repository)"
 done
 if [[ -n $SUB ]]; then
@@ -485,10 +486,9 @@ prepare_publish() {
     echo "$GEN_ROOT exists already; publish again in a second" > "$BK/why"
     GEN=""; return 1
   fi
-  n=$(python3 -I -c 'import json, sys; print(len(json.load(open(sys.argv[1], encoding="utf-8"))["protected"]))' \
-    "$arch/.archive/routes.json" 2> "$BK/why") || {
-      GEN=""; return 1
-    }
+  n=$(python3 -I "$ROUTES" protected-count --routes "$arch/.archive/routes.json" 2> "$BK/why") || {
+    GEN=""; return 1
+  }
   if ((n)) && ! $SUDO test -s "$NGINX_DIR/htpasswd-$HOST"; then
     cat > "$BK/why" << EOF
 $n pages were password-protected in WordPress and need
@@ -896,16 +896,9 @@ fi
 #      page view ([gallery orderby="rand"], sliders). The mirror caught one
 #      order; every rebuild catches another. Listed in .archive/random-order.txt
 #      with the address to edit each, so it can be fixed at the source.
-{ (cd "$WP" && wp eval-file "$HELPER" random-order 2> /dev/null) ||
+RANDOM_ORDER=$({ (cd "$WP" && wp eval-file "$HELPER" random-order 2> /dev/null) ||
   (cd "$WP" && wp eval-file "$HELPER" random-order --skip-themes 2> /dev/null) || true; } |
-  python3 -I -c 'import json, sys
-for l in sys.stdin:
-    try:
-        r = json.loads(l)
-    except ValueError:
-        continue
-    print("%(where)s  %(url)s\n    edit: %(edit)s\n    %(shortcode)s" % r)' > "$WORK/random-order.txt"
-RANDOM_ORDER=$(grep -c '^    edit: ' "$WORK/random-order.txt" || true)
+  python3 -I "$WPTOOL" random-order --out "$WORK/random-order.txt")
 ((RANDOM_ORDER)) && echo "warning: $RANDOM_ORDER shortcodes show things in random order, so each build differs (see .archive/random-order.txt)" >&2
 
 # 3b2. Password-protected pages. The mirror only got WordPress's password box,
@@ -920,11 +913,8 @@ PFIELDS=url
 [[ $PROTECTED_CONTENT == archive ]] && PFIELDS=url,post_password
 (cd "$WP" && wp post list --post_type=any --post_status=publish --has_password=1 \
   --fields="$PFIELDS" --format=json --skip-themes 2> /dev/null) |
-  python3 -c 'import json, sys, urllib.parse
-for p in json.load(sys.stdin) or []:
-    pw = urllib.parse.urlencode({"post_password": p["post_password"]}) if "post_password" in p else "-"
-    print(p["url"] + "\t" + pw)' \
-    > "$WORK/protected.tsv" 2> /dev/null || : > "$WORK/protected.tsv"
+  python3 -I "$WPTOOL" protected-tsv > "$WORK/protected.tsv" 2> /dev/null ||
+  : > "$WORK/protected.tsv"
 PROTECTED=0
 PROTECT_FAILED=0
 PROTECT_SKIPPED=0
@@ -1108,13 +1098,9 @@ done
 
 # 3d. Asset names like style.css@ver=6.9.12 -> style.css
 log "cleaning up"
-EXT='css|js|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot|otf|map'
-find "$SITE" -type f -regextype posix-extended -iregex ".*\.($EXT)@.*" -print0 |
-  while IFS= read -r -d '' f; do
-    t=${f%%@*}
-    if [[ -e $t ]]; then rm -f "$f"; else mv "$f" "$t"; fi
-  done
-# The references in HTML and CSS, through the same stage that renames the files.
+python3 -I "$CLEAN" asset-names --site "$SITE" ||
+  die "lib/clean.py asset-names failed (see above)"
+# The references in HTML and CSS, now that the files have their real names.
 python3 -I "$CLEAN" asset-refs --site "$SITE" ||
   die "lib/clean.py asset-refs failed (see above)"
 # 3e. Head tags and scripts that only make sense with WordPress running, then
@@ -1205,7 +1191,7 @@ eval "$(grep -E '^INV_[A-Z_]+=[0-9]+$' <<< "$INVOUT")"
 STAMP=$(date +%Y-%m-%d)
 WPVER=$(sed -n "s/^\$wp_version = '\(.*\)';/\1/p" "$WP/wp-includes/version.php")
 TOOL="wp-static-archive $VERSION${TOOL_URL:+ ($TOOL_URL)}"
-export MARK="<!-- Static archive of $URL
+MARK="<!-- Static archive of $URL
      Archived${ARCHIVED_BY:+ by $ARCHIVED_BY} on $STAMP
      from WordPress $WPVER using $TOOL.
      Not served by WordPress. -->
