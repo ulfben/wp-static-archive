@@ -111,8 +111,8 @@ look at first:
 | `protected.txt` | Pages that were password-protected in WordPress: left out with a note (`PROTECTED_CONTENT=skip`, the default) or kept behind basic auth (`archive`), plus pages a fix list protects. |
 | `links.txt` | Symbolic links in the install. None is kept (a web server follows them anywhere): a link to an ordinary file the archive has becomes a copy of it; one to a folder, outside the install, or to a file the archive leaves out or holds back (`notes.txt` → `wp-config.php`) is left out. If a page needs one, copy the file into place under that name. |
 | `soft404.txt`, `offsite.txt` | Files and pages dropped because the live site answered them with an error page or a redirect elsewhere. |
-| `redirects.tsv` | Old addresses that need an nginx redirect to the page's real address, including a post's trackback address (WordPress sends it to the post). |
-| `routes.json` | Everything the web server must do beyond serving files: redirects (from the Redirection plugin and from `redirects.tsv`), basic-auth paths, plain-permalink and pagination mapping, Flash links to the `.mp4`. The nginx block is generated from it; another server's configuration could be too. |
+| `redirects.tsv` | Old addresses that need a redirect to the page's real address, including a post's trackback address (WordPress sends it to the post). |
+| `routes.json` | Everything the web server must do beyond serving files: redirects (from the Redirection plugin and from `redirects.tsv`), basic-auth paths, plain-permalink and pagination mapping, Flash links to the `.mp4`. The nginx block and the Apache `.htaccess` are generated from it. |
 | `external.txt` | Links to other sites, grouped by host: what each does today and its Wayback snapshot. Hosts marked `DECIDE` need a rule ([external-links.md](external-links.md)). |
 | `wget.log` | The raw mirror log, for when something above makes no sense. |
 | `report.json` | The summary's counts under stable names, plus the lists above that decide whether a build is ready (`unpublished`, `missing`, `php_links`, `unused_fix_rules`) and `status`: `built`, `refused` (deploy stopped, see the error) or `live`. For scripts and agents. |
@@ -158,7 +158,11 @@ fail on how a page looks. `--pages N|all` sets the sample's size, and
 
 The archive is served by a private nginx as you, with the block a deploy
 would publish (hand edits included), so it needs no sudo and shows the pages
-as production will. On a machine that cannot do that, `wp-static-archive
+as production will. On a machine with Apache 2.4, `--server apache` serves
+it with a private Apache and the `.htaccess` `lib/routes.py` makes from
+`routes.json` instead (see "Serving an archive with Apache" under
+rebuilding); `--kept` is an nginx block and is not used with it. Everything
+the check records is the same; only the server under it changes. On a machine that cannot do that, `wp-static-archive
 check 2015 --public` loads the site's public address instead, outside
 requests included; it cannot be combined with `--against`. Exit status is 0
 when clean, 1 for errors in any archive checked, and 2 for a usage error or
@@ -379,6 +383,40 @@ separate mount, use a folder under the web root instead. Keep backups of your ow
 ```sh
 curl -s https://example.org/2015/ | grep generator
 ```
+
+### Serving an archive with Apache
+
+Apache 2.4 can serve an archive with the same rules as nginx.
+`lib/routes.py apache` reads the archive's `.archive/routes.json` and writes
+an `.htaccess` for the archive's folder:
+
+```sh
+python3 lib/routes.py apache --routes 2015/.archive/routes.json \
+    --htpasswd /etc/apache2/htpasswd-example.org > 2015/.htaccess
+```
+
+Put the file in the archive folder (the one holding `index.html` and
+`.archive/`) and serve that folder at the archive's path, with an `Alias` or
+a `DocumentRoot` laid out the same way. Apache needs:
+
+- 2.4 with `mod_rewrite`, `mod_alias`, `mod_auth_basic`, `mod_authn_file` and
+  `mod_authz_user`;
+- `AllowOverride All` for the folder, since the rules live in `.htaccess`;
+- an htpasswd file for the protected pages. `--htpasswd` names it (the
+  default is `/etc/apache2/.htpasswd`); make the login with
+  `htpasswd -c FILE user`.
+
+The file covers what the nginx block does: dotfiles denied, `.php` not
+executed, plain permalinks and Query Loop pages, redirects, protected paths
+and Flash-to-MP4. A rule Apache cannot express is reported on stderr and left
+out; a required rule that cannot be written makes the command exit non-zero.
+Read its output. A rebuild replaces the generated rules between the file's
+BEGIN and END markers; edits outside them are kept.
+
+On a machine with Apache 2.4, `wp-static-archive check 2015 --server apache`
+runs the whole check against a private Apache serving the archive with that
+`.htaccess`, just as the default runs it against a private nginx. Automated
+`deploy` for Apache is not implemented: publishing is still the nginx path.
 
 ## 7. Retire WordPress
 

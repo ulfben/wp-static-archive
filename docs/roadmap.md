@@ -298,10 +298,9 @@ Each needs a real site that wants it, and after 1.0.
 - **Root installs with others below them.** Exclude the other installs'
   paths, and archives of other paths on the host, from the crawl, the file
   copy and link repair, so their links count as links to another site.
-- Generators for other servers (Apache, Caddy, static hosts) from the routes
-  file. Each also needs a `serve()` of its own (as `lib/serve.py` is for
-  nginx) yielding the address and the run's login, so `check` tests what
-  that server will publish; `check` itself needs no change.
+- Generators for other servers from the routes file. Apache is done:
+  `lib/routes.py apache` writes an `.htaccess`, and `check --server apache`
+  serves it with a private Apache. Caddy and static hosts are not planned.
 - Archiving installs the tool can't reach on the filesystem (no wp-cli).
 - **Old links from elsewhere.** WordPress and the crawl list what the site
   knows; links from other sites may use older addresses: `?p=123`,

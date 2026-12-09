@@ -42,6 +42,17 @@ NEED_NGINX = (
 )
 
 
+def apache_here():
+    try:
+        serve.find_apache()
+        return os.name == 'posix'
+    except serve.Unservable:
+        return False
+
+
+NEED_APACHE = os.environ.get('WP_STATIC_ARCHIVE_TEST_APACHE') == '1'
+
+
 class Pieces(unittest.TestCase):
     def test_htpasswd_line_is_salted_sha1(self):
         user, rest = serve.htpasswd_line('check', 'secret').rstrip('\n').split(':', 1)
@@ -53,6 +64,16 @@ class Pieces(unittest.TestCase):
         self.assertNotEqual(
             serve.htpasswd_line('check', 'secret'),
             serve.htpasswd_line('check', 'secret'),
+        )
+
+    def test_apache_htpasswd_line_is_sha1(self):
+        user, rest = (
+            serve.apache_htpasswd_line('check', 'secret').rstrip('\n').split(':', 1)
+        )
+        self.assertEqual(user, 'check')
+        self.assertTrue(rest.startswith('{SHA}'))
+        self.assertEqual(
+            base64.b64decode(rest[len('{SHA}') :]), hashlib.sha1(b'secret').digest()
         )
 
     def test_own_logins_points_every_login_at_the_runs_file(self):
@@ -76,6 +97,21 @@ class Pieces(unittest.TestCase):
             )
             self.assertIn('"/run/x', line)
         self.assertNotIn('user ', conf)
+
+    def test_apache_config_listens_on_loopback_and_writes_only_in_its_folder(self):
+        conf = serve.apache_config(
+            '/run/x',
+            8123,
+            ['LoadModule rewrite_module /usr/lib/apache2/modules/mod_rewrite.so'],
+            '/etc/mime.types',
+        )
+        self.assertIn('Listen 127.0.0.1:8123', conf)
+        self.assertIn('LoadModule rewrite_module', conf)
+        self.assertIn(f'User #{os.getuid()}', conf)
+        self.assertIn(f'Group #{os.getgid()}', conf)
+        for directive in ('ServerRoot', 'PidFile', 'ErrorLog', 'DocumentRoot'):
+            line = next(l for l in conf.split('\n') if l.startswith(directive + ' '))
+            self.assertIn('"/run/x', line)
 
 
 def write_archive(dest, path='/2010/', protected=('/2010/secret/',)):
@@ -301,6 +337,87 @@ class Served(unittest.TestCase):
 
         self.addCleanup(shutil.rmtree, work, True)  # nothing could remove it
         self.assertTrue(self.gone(pid), 'nginx outlived the run')
+
+
+@unittest.skipUnless(apache_here() or NEED_APACHE, 'needs Apache (POSIX)')
+class ServedByApache(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.archive = Path(temporary.name) / '2010.candidate'
+        write_archive(self.archive)
+
+    def test_serves_as_the_published_rules_would(self):
+        with serve.serve_apache(self.archive) as s:
+            base = s.url
+            self.assertRegex(base, r'^http://127\.0\.0\.1:\d+/2010/$')
+            self.assertEqual(get(base)[:2], (200, 'front page'))
+            self.assertEqual(get(base + '?page_id=5')[:2], (200, 'page five'))
+            self.assertEqual(get(base + 'sub/')[:2], (200, 'sub page'))
+            status, _, location, _ = get(base + 'sub')
+            self.assertEqual(status, 301)
+            self.assertTrue(location.endswith('/2010/sub/'), location)
+            self.assertEqual(get(base + 'style.css')[3], 'text/css')
+            self.assertEqual(get(base + '.archive/report.json')[0], 403)
+            self.assertEqual(get(base + 'x.php')[0], 404)
+            self.assertEqual(get(base + 'missing/')[0], 404)
+            self.assertEqual(
+                get(base + 'old/')[:3:2], (301, 'https://example.org/2010/new/')
+            )
+            self.assertEqual(get(base + 'secret/')[0], 401)
+            self.assertEqual(get(base + 'secret/', ('check', 'wrong'))[0], 401)
+            self.assertEqual(
+                get(base + 'secret/', (s.user, s.password))[:2], (200, 'protected page')
+            )
+            work, process = s.work, s.process
+        self.assertIsNotNone(process.poll(), 'Apache still running')
+        self.assertFalse(os.path.exists(work))
+        self.assertTrue(
+            (self.archive / 'index.html').exists(), 'the archive was touched'
+        )
+
+    def test_query_loop_and_flash(self):
+        routes = self.archive / '.archive' / 'routes.json'
+        r = json.loads(routes.read_text(encoding='utf-8'))
+        r['query_loop_pagination'] = True
+        r['flash_to_mp4'] = True
+        routes.write_text(json.dumps(r), encoding='utf-8')
+        (self.archive / 'news').mkdir()
+        (self.archive / 'news' / 'index.html@query-15-page=2.html').write_text(
+            'page two', encoding='utf-8'
+        )
+        (self.archive / 'movie.mp4').write_text('mp4', encoding='utf-8')
+        with serve.serve_apache(self.archive) as s:
+            self.assertEqual(
+                get(s.url + 'news/?query-15-page=2')[:2], (200, 'page two')
+            )
+            status, _, location, _ = get(s.url + 'movie.flv')
+            self.assertEqual(status, 301)
+            self.assertTrue(location.endswith('/2010/movie.mp4'), location)
+
+    def test_a_root_archive(self):
+        root = self.archive.parent / 'root'
+        write_archive(root, path='/', protected=())
+        with serve.serve_apache(root) as s:
+            self.assertRegex(s.url, r'^http://127\.0\.0\.1:\d+/$')
+            self.assertEqual(get(s.url)[:2], (200, 'front page'))
+            self.assertEqual(get(s.url + '?page_id=5')[:2], (200, 'page five'))
+
+    def test_refusals(self):
+        (self.archive / '.archive' / 'routes.json').write_text(
+            '{"schema_version": 2}', encoding='utf-8'
+        )
+        with self.assertRaisesRegex(serve.Unservable, 'schema_version'):
+            with serve.serve_apache(self.archive):
+                pass
+        bad = self.archive.parent / 'bad'
+        write_archive(bad, path='/../etc/')
+        with self.assertRaisesRegex(serve.Unservable, 'path Apache would not serve'):
+            with serve.serve_apache(bad):
+                pass
+        with self.assertRaisesRegex(serve.Unservable, 'not an Apache'):
+            with serve.serve_apache(self.archive, apache=str(self.archive / 'nope')):
+                pass
 
 
 if __name__ == '__main__':
