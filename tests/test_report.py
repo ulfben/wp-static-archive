@@ -1,7 +1,15 @@
 """lib/report.py, the one deploy verdict, and lib/ownsite.py, which keeps the
 rebuild token on the site's own host."""
 
-import http.server, json, os, shutil, subprocess, sys, tempfile, threading, unittest
+import http.server
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'lib'))

@@ -7,7 +7,20 @@ UPDATE_EXPECTED=1 python3 -m unittest tests.test_links
 and review the diff.
 """
 
-import contextlib, hashlib, importlib.util, io, json, os, re, shutil, subprocess, sys, tempfile, time, types, unittest
+import contextlib
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import types
+import unittest
 
 from tests.archive_fixture import ROOT, slurp
 
@@ -348,7 +361,8 @@ class Encoding(unittest.TestCase):
     """Addresses written with plain non-ASCII characters are checked, not taken for dead."""
 
     def test_non_ascii_address_is_encoded(self):
-        import http.server, threading
+        import http.server
+        import threading
 
         seen = []
 

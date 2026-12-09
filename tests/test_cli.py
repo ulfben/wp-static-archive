@@ -1,7 +1,15 @@
 """wp-static-archive's command line: help, names, and what each command hands to
 lib/build.sh. No builds run: run_builds is replaced by a recorder."""
 
-import contextlib, io, json, os, subprocess, sys, tempfile, types, unittest
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
 from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

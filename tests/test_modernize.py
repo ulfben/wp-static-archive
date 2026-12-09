@@ -6,13 +6,13 @@ import contextlib
 import hashlib
 import importlib.util
 import io
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
-from tests.archive_fixture import ArchiveFixture, ROOT, slurp
+from tests.archive_fixture import ROOT, ArchiveFixture, slurp
 
 
 class Modernize(ArchiveFixture):

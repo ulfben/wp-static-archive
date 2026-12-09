@@ -36,8 +36,22 @@ the same thing. Needs nginx (any version since 1.19.5, for -e); exit 2 if it
 isn't there.
 """
 
-import argparse, base64, contextlib, hashlib, os, re, secrets, shutil, signal, socket, subprocess, sys
-import tempfile, time, urllib.error, urllib.request
+import argparse
+import base64
+import contextlib
+import hashlib
+import os
+import re
+import secrets
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
 
 sys.path.insert(
     0, os.path.dirname(os.path.realpath(__file__))

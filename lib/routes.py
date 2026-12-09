@@ -58,7 +58,12 @@ The file is written to .archive/routes.json in the archive. No timestamps:
 an unchanged site gives the same file on every build.
 """
 
-import argparse, datetime, json, os, re, sys
+import argparse
+import datetime
+import json
+import os
+import re
+import sys
 
 # lib/ itself, which `python3 -I` leaves off the path: common.py is next to this.
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))

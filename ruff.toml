@@ -3,7 +3,7 @@ include = ["*.py", "wp-static-archive"]
 extend-exclude = ["tests/expected", "tests/fixtures"]
 
 [lint]
-select = ["F"]
+select = ["F", "I"]
 
 [format]
 quote-style = "single"

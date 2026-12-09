@@ -23,7 +23,12 @@ host when that matches exactly one site.
                         or is inside it)
 """
 
-import argparse, difflib, glob, os, re, sys
+import argparse
+import difflib
+import glob
+import os
+import re
+import sys
 from collections.abc import Callable, Iterable, Sequence
 from typing import Literal, NamedTuple, TypeGuard
 

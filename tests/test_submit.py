@@ -8,7 +8,16 @@ one of the places protected pages are found). Settings, keys and state are
 kept in a temporary home, so the person's own never take part.
 """
 
-import http.server, json, os, shutil, socket, subprocess, sys, tempfile, threading, unittest
+import http.server
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
 import urllib.parse
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

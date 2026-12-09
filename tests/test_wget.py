@@ -5,7 +5,14 @@ RealWget checks that with wget itself, where installed. The pattern is read
 from the script, so the test follows any change to it.
 """
 
-import http.server, os, re, shutil, subprocess, tempfile, threading, unittest
+import http.server
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import threading
+import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

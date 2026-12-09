@@ -1,9 +1,9 @@
 """Compare the paths and contents produced by two builds of the fixture."""
 
 import difflib
-from pathlib import Path
 import re
 import sys
+from pathlib import Path
 
 
 def contents(root):

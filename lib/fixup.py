@@ -26,7 +26,17 @@ rotation.txt.
 The last lines on stdout are KEY=VALUE counts for the calling script.
 """
 
-import argparse, fnmatch, html, json, os, posixpath, re, shutil, subprocess, sys, urllib.parse
+import argparse
+import fnmatch
+import html
+import json
+import os
+import posixpath
+import re
+import shutil
+import subprocess
+import sys
+import urllib.parse
 
 # lib/ itself, which `python3 -I` leaves off the path: common.py and ownsite.py
 # are next to this.

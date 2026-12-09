@@ -1,11 +1,10 @@
 """Offline regression checks for references in WordPress-rendered content."""
 
-from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
-
 
 VERIFY = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'lib' / 'verify.py'))
 

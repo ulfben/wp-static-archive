@@ -15,7 +15,18 @@ archive is into the install: correct only while nothing writes through a file
 in place (AGENTS.md). The tool replaces files, so this holds for its own builds.
 """
 
-import contextlib, difflib, glob, os, re, shlex, shutil, subprocess, sys, tempfile, threading, time
+import contextlib
+import difflib
+import glob
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
 
 import common
 import report
