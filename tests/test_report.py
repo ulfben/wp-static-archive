@@ -203,18 +203,21 @@ class Archive(unittest.TestCase):
 
     def test_owner_is_the_reports_site(self):
         self.write(pages=3)
-        owner = lambda url: subprocess.run(
-            [
-                sys.executable,
-                '-I',
-                os.path.join(ROOT, 'lib', 'report.py'),
-                'owner',
-                self.dir,
-                url,
-            ],
-            capture_output=True,
-            text=True,
-        )
+
+        def owner(url):
+            return subprocess.run(
+                [
+                    sys.executable,
+                    '-I',
+                    os.path.join(ROOT, 'lib', 'report.py'),
+                    'owner',
+                    self.dir,
+                    url,
+                ],
+                capture_output=True,
+                text=True,
+            )
+
         self.assertEqual(owner(URL).returncode, 0)
         other = owner('https://example.org/2016/')
         self.assertEqual(other.returncode, 1)

@@ -198,8 +198,8 @@ class Modernize(ArchiveFixture):
         self.assertIn('jquery.min', slurp(self.site / 'jquery-data.html'))
         self.assertFalse((self.site / 'archive-lightbox.js').exists())
         counts = dict(
-            l.split('\t')
-            for l in slurp(self.reports / 'modernize-skips.tsv').splitlines()
+            line.split('\t')
+            for line in slurp(self.reports / 'modernize-skips.tsv').splitlines()
         )
         self.assertEqual({'2', '6', '9'}, set(counts))  # each rule by its first line
         self.assertEqual('1', counts['2'])

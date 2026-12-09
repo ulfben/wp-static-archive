@@ -480,7 +480,10 @@ class Fixup(ArchiveFixture):
                 f'restore: wp-content/movie/lost.mp4\nfrom: {source}\n'
             )
         restored = self.site / 'wp-content/movie/lost.mp4'
-        no_shortcodes = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, '', '')
+
+        def no_shortcodes(cmd, **kw):
+            return subprocess.CompletedProcess(cmd, 0, '', '')
+
         for mode, links in (('copy', 1), ('hardlink', 2)):
             with self.subTest(mode=mode), patch.dict(os.environ, {'COPY_MODE': mode}):
                 restored.unlink(missing_ok=True)

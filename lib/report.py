@@ -232,7 +232,7 @@ def write(archive: str | os.PathLike[str]) -> None:
         for k, v in e.items()
         if k.upper().startswith('C_') and v.isdigit()
     }
-    unused = [l.strip() for l in lines('sitefixes.txt') if 'NO MATCH' in l]
+    unused = [line.strip() for line in lines('sitefixes.txt') if 'NO MATCH' in line]
     report = {
         'schema_version': SCHEMA,
         'tool': TOOL,

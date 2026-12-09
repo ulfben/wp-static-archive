@@ -263,14 +263,17 @@ def config(work, port, block, mime):
     """nginx.conf for a run: everything nginx writes is in WORK; one server on
     a loopback port, with the archive's block and nothing else (other paths
     are 404)."""
-    q = lambda *p: '"' + os.path.join(work, *p) + '"'  # noqa: E731
+
+    def q(*p):
+        return '"' + os.path.join(work, *p) + '"'
+
     types = (
         f'include "{mime}";'
         if mime
         else 'types { text/html html; text/css css; application/javascript js; }'
     )
     indented = '\n'.join(
-        ('        ' + l) if l else l for l in block.rstrip('\n').split('\n')
+        ('        ' + line) if line else line for line in block.rstrip('\n').split('\n')
     )
     return f"""# Written by wp-static-archive lib/serve.py for one run; removed after it.
 worker_processes 1;
@@ -329,7 +332,10 @@ def apache_mime_types(work):
 def apache_config(work, port, modules, mime):
     """httpd.conf for a run: everything Apache writes is in WORK; one server
     on a loopback port, serving WORK/served and nothing else."""
-    q = lambda *p: '"' + os.path.join(work, *p) + '"'  # noqa: E731
+
+    def q(*p):
+        return '"' + os.path.join(work, *p) + '"'
+
     loads = '\n'.join(modules)
     return f"""# Written by wp-static-archive lib/serve.py for one run; removed after it.
 ServerRoot {q()}

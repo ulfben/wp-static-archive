@@ -96,7 +96,11 @@ class Submit(Home):
     def listed(self, *args):
         p = self.run_submit('--dry-run', '--list', *args)
         self.assertEqual(p.returncode, 0, p.stderr)
-        return {l.strip() for l in p.stdout.splitlines() if l.startswith('  https://')}
+        return {
+            line.strip()
+            for line in p.stdout.splitlines()
+            if line.startswith('  https://')
+        }
 
     def test_every_archives_pages_before_any_file(self):
         # A second archive (the same files under another host): its pages come
@@ -117,7 +121,11 @@ class Submit(Home):
         self.add_site('https://other.example/2010/')
         p = self.run_submit('--dry-run', '--list', '--files')
         self.assertEqual(p.returncode, 0, p.stderr)
-        order = [l.strip() for l in p.stdout.splitlines() if l.startswith('  https://')]
+        order = [
+            line.strip()
+            for line in p.stdout.splitlines()
+            if line.startswith('  https://')
+        ]
         files = [n for n, u in enumerate(order) if '/wp-content/uploads/' in u]
         self.assertEqual(2 * len(FILES), len(files))
         self.assertEqual(list(range(len(order) - len(files), len(order))), files, order)

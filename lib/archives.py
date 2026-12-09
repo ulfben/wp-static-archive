@@ -243,14 +243,21 @@ def compare_one(s, base, snapshots, what, outdir):
     old, new, added, removed, changed = compare_files(old_dir, new_dir)
     deltas, grew = compare_reports(old_dir, new_dir)
     problems = [f'{s.name}: {p}' for p in grew]
-    pages = lambda fs: [
-        f for f in fs if not f.startswith('.archive/') and f.endswith(('.html', '.htm'))
-    ]
-    rest = lambda fs: [
-        f
-        for f in fs
-        if not f.startswith('.archive/') and not f.endswith(('.html', '.htm'))
-    ]
+
+    def pages(fs):
+        return [
+            f
+            for f in fs
+            if not f.startswith('.archive/') and f.endswith(('.html', '.htm'))
+        ]
+
+    def rest(fs):
+        return [
+            f
+            for f in fs
+            if not f.startswith('.archive/') and not f.endswith(('.html', '.htm'))
+        ]
+
     lost = [f for f in removed if not f.startswith('.archive/')]
     if lost:
         problems.append(f'{s.name}: {len(lost)} files gone, e.g. {lost[0]}')
@@ -376,7 +383,7 @@ def inventory(sites, config, label=''):
                     file=sys.stderr,
                 )
                 continue
-            c = dict(l.split('=', 1) for l in p.stdout.split())
+            c = dict(line.split('=', 1) for line in p.stdout.split())
             text = common.read_text(
                 os.path.join(reports, 'inventory.txt'), errors='strict'
             )

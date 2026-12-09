@@ -435,7 +435,7 @@ location ^~ {path} {{
 
 
 def uncommented(text):
-    return '\n'.join(l for l in text.split('\n') if not re.match(r'\s*#', l))
+    return '\n'.join(line for line in text.split('\n') if not re.match(r'\s*#', line))
 
 
 def code(line):
@@ -492,7 +492,7 @@ def with_root(block, root):
     not in a location inside it) naming ROOT, and the line that says which
     build it serves naming ROOT's folder; the rest as it is."""
     lines = block.split('\n')
-    codes = [code(l) for l in lines]
+    codes = [code(line) for line in lines]
     before = depths(codes)
     top = next(
         (
@@ -535,7 +535,7 @@ def locations(block):
     line, without comments), mod (None, '=', '^~', '~', '~*'), path, own (its
     body without the blocks inside it: what applies to it unconditionally) and
     parent (the index of the location it is in, or None)."""
-    codes = [code(l) for l in block.split('\n')]
+    codes = [code(line) for line in block.split('\n')]
     text = '\n'.join(codes)
     offsets, at = [], 0
     for c in codes:
@@ -602,29 +602,29 @@ def overlaps_path(path, protected):
 def exposed_locations(locs, protected, whole):
     """Why the block's locations could serve a protected path open."""
     why = []
-    for k, l in enumerate(locs[1:], 1):
-        if l['mod'] in ('~', '~*'):
-            if re.search(r"""\bauth_basic\s+(off|"off"|'off')\s*;""", l['own']):
-                why.append(f'{l["line"]} (turns the login off)')
+    for k, loc in enumerate(locs[1:], 1):
+        if loc['mod'] in ('~', '~*'):
+            if re.search(r"""\bauth_basic\s+(off|"off"|'off')\s*;""", loc['own']):
+                why.append(f'{loc["line"]} (turns the login off)')
             continue
-        if not overlaps_path(l['path'], protected):
+        if not overlaps_path(loc['path'], protected):
             continue
         if not location_guarded(locs, k):
             why.append(
-                f'{l["line"]} (no login of its own or to inherit, and no unconditional return or deny all)'
+                f'{loc["line"]} (no login of its own or to inherit, and no unconditional return or deny all)'
             )
-        elif l['mod'] is None and not whole:
+        elif loc['mod'] is None and not whole:
             why.append(
-                f'{l["line"]} (needs ^~, or a regular-expression location can take its requests)'
+                f'{loc["line"]} (needs ^~, or a regular-expression location can take its requests)'
             )
     if not whole:
         for p in protected:
             if not any(
-                l['parent'] == 0
-                and l['mod'] == '^~'
-                and p.startswith(l['path'])
+                loc['parent'] == 0
+                and loc['mod'] == '^~'
+                and p.startswith(loc['path'])
                 and location_guarded(locs, k)
-                for k, l in enumerate(locs)
+                for k, loc in enumerate(locs)
             ):
                 why.append(f'no ^~ location with the login for {p}')
     return why
@@ -633,15 +633,15 @@ def exposed_locations(locs, protected, whole):
 def exposed_text(block, locs, protected):
     """Why the block's own rules could serve a protected path open."""
     why = []
-    text = '\n'.join(code(l) for l in block.split('\n'))
+    text = '\n'.join(code(line) for line in block.split('\n'))
     if re.search(r'\bsatisfy\s+any\s*;', text):
         why.append('satisfy any (an allow rule would skip the login)')
-    for l in locs[1:]:
-        if re.search(r'(^|[;\s])(root|alias)\s', l['own']):
-            why.append(f'{l["line"]} (serves from a folder of its own)')
-        for t in re.findall(r'\btry_files\s+([^;]+);', l['own']):
+    for loc in locs[1:]:
+        if re.search(r'(^|[;\s])(root|alias)\s', loc['own']):
+            why.append(f'{loc["line"]} (serves from a folder of its own)')
+        for t in re.findall(r'\btry_files\s+([^;]+);', loc['own']):
             if any(p.rstrip('/') in arg for arg in t.split()[:-1] for p in protected):
-                why.append(f'{l["line"]} (its try_files serves a protected path)')
+                why.append(f'{loc["line"]} (its try_files serves a protected path)')
     if re.search(r'\brewrite\s[^;]*\sbreak\s*;', text):
         why.append('rewrite ... break (serves another path from the same location)')
     return why
@@ -699,7 +699,7 @@ def merged_block(r, kept, htpasswd, root):
         if key not in have:
             add += rule + '\n'
     lines = kept.split('\n')
-    i = max(n for n, l in enumerate(lines) if l.strip() == '}')
+    i = max(n for n, line in enumerate(lines) if line.strip() == '}')
     merged = '\n'.join(lines[:i]) + '\n' + add + '\n'.join(lines[i:])
     why = exposed(merged, r['protected'])
     if why:

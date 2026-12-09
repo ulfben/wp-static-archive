@@ -695,7 +695,9 @@ class Run:
 
         dead_links = sum(1 for _, u, _ in self.links if state(self, u)[0] in ATTENTION)
         undecided = sum(1 for r in rows if r[0])
-        rel = lambda f: os.path.relpath(f, self.root).replace(os.sep, '/')
+
+        def rel(f):
+            return os.path.relpath(f, self.root).replace(os.sep, '/')
 
         out = [
             f'# Links to other sites: {len(self.links)} links to {len(by_host)} hosts on '

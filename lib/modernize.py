@@ -195,14 +195,22 @@ DROP_CSS = [
         'custom scrollbar styles (native scrolling now)',
     ),
 ]
+
+
 # Stylesheets WordPress and plugins load on every page, dropped from a page
 # where nothing uses them: (stylesheet, what on the page needs it, report).
 # NextGEN loads Font Awesome, its slider's styles and its video and trigger
 # button styles wherever a gallery is; the archive's slideshows are a CSS
 # crossfade and its videos plain <video>. What a page needs is looked for in
 # class attributes (and script addresses), never in the stylesheet's own link.
-CLASS_IN = lambda rx: r'class=["\'][^"\']*(?<![\w-])(?:' + rx + ')'
-SCRIPT_SRC = lambda rx: r'<script\b[^>]*\bsrc=["\'][^"\']*(?:' + rx + ')'
+def CLASS_IN(rx):
+    return r'class=["\'][^"\']*(?<![\w-])(?:' + rx + ')'
+
+
+def SCRIPT_SRC(rx):
+    return r'<script\b[^>]*\bsrc=["\'][^"\']*(?:' + rx + ')'
+
+
 UNUSED_CSS = [
     (
         r'wp-includes/css/dashicons(\.min)?\.css',
@@ -246,9 +254,14 @@ NOT_JS = re.compile(
 )
 SCRIPT = re.compile(r'[ \t]*<script\b([^>]*)>(.*?)</script>[ \t]*\n?', re.I | re.S)
 LINK = re.compile(r'[ \t]*<link\b[^>]*>[ \t]*\n?', re.I)
-ATTR = lambda name: re.compile(
-    r'\b' + name + r"""\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.I
-)
+
+
+def ATTR(name):
+    return re.compile(
+        r'\b' + name + r"""\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", re.I
+    )
+
+
 SRC, HREF, REL_ = ATTR('src'), ATTR('href'), ATTR('rel')
 
 
@@ -507,7 +520,10 @@ def widgets(run, page, t, done):
 
     def old_map(m):
         q = urllib.parse.parse_qs(html.unescape(m.group(2)))
-        one = lambda k: (q.get(k) or [''])[0]
+
+        def one(k):
+            return (q.get(k) or [''])[0]
+
         ll = re.fullmatch(
             r'\s*(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)\s*', one('ll') or one('center')
         )
@@ -566,7 +582,10 @@ def https_embeds(run, page, t, done):
 # ------------------------------------------------------------------ slideshows, video
 def fade_css(n, slot=5, fade=1):
     total = slot * n
-    p = lambda s: f'{100 * s / total:.3f}%'
+
+    def p(s):
+        return f'{100 * s / total:.3f}%'
+
     c = f'archive-fade-{n}'
     css = [
         f'@keyframes {c}{{0%{{opacity:0}}{p(fade)}{{opacity:1}}{p(slot)}{{opacity:1}}{p(slot + fade)}{{opacity:0}}100%{{opacity:0}}}}',
@@ -1313,7 +1332,7 @@ def run(site, args):
     with open(
         os.path.join(state.args.reports, 'modernize.txt'), 'w', encoding='utf-8'
     ) as fh:
-        fh.write(''.join(l + '\n' for l in state.log))
+        fh.write(''.join(line + '\n' for line in state.log))
     # For lib/fixup.py, which lists every fix-list rule with how often it applied.
     with open(
         os.path.join(state.args.reports, 'modernize-skips.tsv'),

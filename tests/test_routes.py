@@ -469,11 +469,11 @@ class Block(unittest.TestCase):
         self.assertIn(b'no root of its own', p.stderr)
 
     def test_kept_block_never_serves_a_protected_page_open(self):
-        hand = lambda body: (
-            lambda b: b.replace(
+        def hand(body):
+            return lambda b: b.replace(
                 '    index index.html;\n', '    index index.html;\n' + body
             )
-        )
+
         # A location of its own for the protected page, by hand, without the login:
         # the merge used to count the page as protected. nginx -t passes it.
         for body in (
@@ -504,10 +504,13 @@ class Block(unittest.TestCase):
             '    location = /2015/protected/old/ { return 301 /2015/protected/; }\n',
         ):
             self.assertEqual(0, self.kept(hand(body)).returncode, body)
-        whole = lambda b: hand(
-            '    auth_basic "All";\n    auth_basic_user_file /etc/nginx/x;\n'
-            '    location ^~ /2015/protected/y/ { expires 1d; }\n'
-        )(b)
+
+        def whole(b):
+            return hand(
+                '    auth_basic "All";\n    auth_basic_user_file /etc/nginx/x;\n'
+                '    location ^~ /2015/protected/y/ { expires 1d; }\n'
+            )(b)
+
         self.assertEqual(0, self.kept(whole).returncode)
 
     def test_kept_block_with_a_login_only_in_part_of_a_location_is_refused(self):

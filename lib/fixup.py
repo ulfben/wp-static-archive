@@ -918,7 +918,10 @@ def orientation_at(d):
             order = {b'II': 'little', b'MM': 'big'}.get(d[t : t + 2])
             if not order:
                 return None
-            num = lambda o, n: int.from_bytes(d[o : o + n], order)
+
+            def num(o, n):
+                return int.from_bytes(d[o : o + n], order)
+
             ifd = t + num(t + 4, 4)
             for k in range(num(ifd, 2) if ifd + 2 <= len(d) else 0):
                 e = ifd + 2 + 12 * k
@@ -980,7 +983,8 @@ class Run:
 
     def write(self, name, lines):
         common.write_text(
-            os.path.join(self.args.reports, name), ''.join(l + '\n' for l in lines)
+            os.path.join(self.args.reports, name),
+            ''.join(line + '\n' for line in lines),
         )
 
     # ------------------------------------------------------------------ 0. lost shortcodes
