@@ -195,6 +195,24 @@ class Submit(Home):
         self.assertNotIn('SENTINEL', p.stdout + p.stderr)
 
 
+class Importable(unittest.TestCase):
+    def test_import_parses_nothing_and_does_no_work(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                '-c',
+                f'import sys; sys.path.insert(0, {os.path.join(ROOT, "lib")!r}); '
+                'import submit',
+            ],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+        )
+        self.assertEqual('', result.stdout)
+        self.assertEqual('', result.stderr)
+        self.assertEqual(0, result.returncode)
+
+
 class FakeSavePageNow:
     """Save Page Now on 127.0.0.1. `hang_up` requests are answered by closing the
     connection, as archive.org does to an address it has blocked; `fails` are

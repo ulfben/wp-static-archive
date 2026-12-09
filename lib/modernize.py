@@ -49,36 +49,6 @@ import argparse, fnmatch, hashlib, html, os, posixpath, re, shutil, sys, urllib.
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import common  # noqa: E402
 
-ap = argparse.ArgumentParser()
-ap.add_argument(
-    '--site', required=True, help='archive root for this path, e.g. WORK/2014'
-)
-ap.add_argument(
-    '--sub', required=True, help='URL path without trailing slash, e.g. /2014'
-)
-ap.add_argument('--url', required=True, help='site URL, e.g. https://host/2014/')
-ap.add_argument('--reports', required=True)
-ap.add_argument(
-    '--cache',
-    help='folder for copied web fonts, kept between builds',
-    default=os.path.join(
-        os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'),
-        'wp-static-archive',
-        'fonts',
-    ),
-)
-ap.add_argument(
-    '--themes',
-    help='folder of theme fixes, <theme-slug>.css',
-    default=os.path.join(
-        os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'themes'
-    ),
-)
-ap.add_argument('--fixes', help="the site's fix list; its skip: rules turn rules off")
-a = ap.parse_args()
-SITE = os.path.abspath(a.site)
-SUB = a.sub.rstrip('/')
-HOST = common.host_key(urllib.parse.urlsplit(a.url).netloc)
 VIEWER = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'viewer.js')
 log = []
 
@@ -1076,7 +1046,7 @@ def load_theme_css(folder):
     return out
 
 
-THEME_CSS = load_theme_css(a.themes)
+THEME_CSS = {}
 ARCHIVE_CSS = {
     'archive-vidbg': (
         '.archive-vidbg-host{position:relative}'
@@ -1278,7 +1248,7 @@ def skip_rules(path):
     return out
 
 
-SKIPS = skip_rules(a.fixes)
+SKIPS = []
 
 
 def skipped(name, f):
@@ -1307,20 +1277,69 @@ def run_rules(f, rules):
     return 1
 
 
-changed = 0
-for f in sorted(common.walk_pages(SITE)):
-    changed += run_rules(f, RULES)
-# Stylesheets that load Google Fonts themselves
-for d, dirs, files in os.walk(SITE):
-    dirs[:] = [x for x in dirs if x not in ('.archive', 'archive-fonts')]
-    for name in files:
-        if name.endswith('.css'):
-            changed += run_rules(os.path.join(d, name), CSS_RULES)
+def run(site, args):
+    global a, SITE, SUB, HOST, THEME_CSS, log, SKIPS, font_files, _uses_jq
+    a, SITE, SUB, HOST = args, site.root, site.sub, site.host
+    THEME_CSS = load_theme_css(a.themes)
+    log = []
+    font_files = {}
+    _uses_jq = {}
+    SKIPS = skip_rules(a.fixes)
+    changed = 0
+    for f in sorted(common.walk_pages(SITE)):
+        changed += run_rules(f, RULES)
+    # Stylesheets that load Google Fonts themselves
+    for d, dirs, files in os.walk(SITE):
+        dirs[:] = [x for x in dirs if x not in ('.archive', 'archive-fonts')]
+        for name in files:
+            if name.endswith('.css'):
+                changed += run_rules(os.path.join(d, name), CSS_RULES)
 
-os.makedirs(a.reports, exist_ok=True)
-with open(os.path.join(a.reports, 'modernize.txt'), 'w', encoding='utf-8') as fh:
-    fh.write(''.join(l + '\n' for l in log))
-# For lib/fixup.py, which lists every fix-list rule with how often it applied.
-with open(os.path.join(a.reports, 'modernize-skips.tsv'), 'w', encoding='utf-8') as fh:
-    fh.write(''.join(f'{r["line"]}\t{r["total"]}\n' for r in SKIPS))
-print(f'MODERNIZED={changed}')
+    os.makedirs(a.reports, exist_ok=True)
+    with open(os.path.join(a.reports, 'modernize.txt'), 'w', encoding='utf-8') as fh:
+        fh.write(''.join(l + '\n' for l in log))
+    # For lib/fixup.py, which lists every fix-list rule with how often it applied.
+    with open(
+        os.path.join(a.reports, 'modernize-skips.tsv'), 'w', encoding='utf-8'
+    ) as fh:
+        fh.write(''.join(f'{r["line"]}\t{r["total"]}\n' for r in SKIPS))
+    print(f'MODERNIZED={changed}')
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    ap.add_argument(
+        '--site', required=True, help='archive root for this path, e.g. WORK/2014'
+    )
+    ap.add_argument(
+        '--sub', required=True, help='URL path without trailing slash, e.g. /2014'
+    )
+    ap.add_argument('--url', required=True, help='site URL, e.g. https://host/2014/')
+    ap.add_argument('--reports', required=True)
+    ap.add_argument(
+        '--cache',
+        help='folder for copied web fonts, kept between builds',
+        default=os.path.join(
+            os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'),
+            'wp-static-archive',
+            'fonts',
+        ),
+    )
+    ap.add_argument(
+        '--themes',
+        help='folder of theme fixes, <theme-slug>.css',
+        default=os.path.join(
+            os.path.dirname(os.path.dirname(os.path.realpath(__file__))), 'themes'
+        ),
+    )
+    ap.add_argument(
+        '--fixes', help="the site's fix list; its skip: rules turn rules off"
+    )
+    args = ap.parse_args(argv)
+    site = common.Site(os.path.abspath(args.site), args.url, args.sub.rstrip('/'))
+    run(site, args)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

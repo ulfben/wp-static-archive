@@ -2,11 +2,10 @@
 
 import argparse, difflib, getpass, os, sys, tempfile
 
-import runpy
-
 import archives
 import report
 import sites as sitelist
+import submit
 
 LIB = os.path.dirname(os.path.realpath(__file__))
 VERSION = open(os.path.join(LIB, '..', 'VERSION'), encoding='utf-8').read().strip()
@@ -708,21 +707,9 @@ def do_import(a, known):
     print(f'\n{len(found)} sites in {sitelist.list_file()}')
 
 
-def submit(args):
+def do_submit(args):
     """lib/submit.py, which parses its own options."""
-    argv = sys.argv
-    sys.argv = ['wp-static-archive submit', *args]
-    try:
-        runpy.run_path(os.path.join(LIB, 'submit.py'), run_name='__main__')
-    except SystemExit as e:
-        return (
-            e.code
-            if isinstance(e.code, int) or e.code is None
-            else (print(e.code, file=sys.stderr) or 1)
-        )
-    finally:
-        sys.argv = argv
-    return 0
+    return submit.main(args)
 
 
 def main(argv=None):
@@ -740,13 +727,13 @@ def main(argv=None):
             + ' (wp-static-archive help lists them)'
         )
     if argv[0] == 'submit':
-        return submit(argv[1:])
+        return do_submit(argv[1:])
     a = p.parse_args(argv)
     if a.command == 'help':
         if not a.topic:
             print(OVERVIEW, end='')
         elif a.topic == 'submit':
-            return submit(['--help'])
+            return do_submit(['--help'])
         elif a.topic in names:
             sub.choices[a.topic].print_help()
         else:
