@@ -20,20 +20,12 @@ import unittest
 import urllib.error
 import urllib.request
 
-from tests.test_links import ROOT
+from tests.archive_fixture import ROOT, nginx_here, write_archive
 
 sys.path.insert(0, os.path.join(ROOT, 'lib'))
 import serve  # noqa: E402
 
 KEPT_AUTH = '/etc/nginx/htpasswd-example.org'
-
-
-def nginx_here():
-    try:
-        serve.find_nginx()
-        return os.name == 'posix'
-    except serve.Unservable:
-        return False
 
 
 NEED_NGINX = (
@@ -112,42 +104,6 @@ class Pieces(unittest.TestCase):
         for directive in ('ServerRoot', 'PidFile', 'ErrorLog', 'DocumentRoot'):
             line = next(l for l in conf.split('\n') if l.startswith(directive + ' '))
             self.assertIn('"/run/x', line)
-
-
-def write_archive(dest, path='/2010/', protected=('/2010/secret/',)):
-    files = {
-        'index.html': 'front page',
-        'index.html@page_id=5.html': 'page five',
-        'sub/index.html': 'sub page',
-        'secret/index.html': 'protected page',
-        'new/index.html': 'new page',
-        'style.css': 'body {}',
-        'x.php': '<?php echo 1;',
-        '.archive/report.json': json.dumps({'install': '/var/www/example.org/2010'}),
-        '.archive/routes.json': json.dumps(
-            {
-                'schema_version': 1,
-                'path': path,
-                'deny': ['dotfiles', 'php'],
-                'plain_permalinks': True,
-                'query_loop_pagination': False,
-                'flash_to_mp4': False,
-                'redirects': [
-                    {
-                        'from': path + 'old/',
-                        'to': 'https://example.org' + path + 'new/',
-                        'code': 301,
-                        'source': 'moved',
-                    }
-                ],
-                'protected': list(protected),
-            }
-        ),
-    }
-    for name, text in files.items():
-        p = Path(dest) / name
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text, encoding='utf-8')
 
 
 class NoRedirects(urllib.request.HTTPRedirectHandler):

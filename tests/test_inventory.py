@@ -2,7 +2,7 @@
 
 import os, subprocess, sys, tempfile, unittest
 
-from tests.test_links import ROOT
+from tests.archive_fixture import ROOT
 
 TOOL = os.path.join(ROOT, 'lib', 'inventory.py')
 

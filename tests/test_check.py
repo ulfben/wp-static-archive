@@ -20,8 +20,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tests.test_links import ROOT
-from tests.test_serve import nginx_here, write_archive
+from tests.archive_fixture import ROOT, nginx_here, write_archive
 
 sys.path.insert(0, os.path.join(ROOT, 'lib'))
 import archives  # noqa: E402

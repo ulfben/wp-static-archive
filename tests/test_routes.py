@@ -14,7 +14,7 @@ import sys
 import tempfile
 import unittest
 
-from tests.test_links import ROOT
+from tests.archive_fixture import ROOT
 
 ROUTES = Path(ROOT) / 'lib' / 'routes.py'
 FIXTURE = Path(ROOT) / 'tests' / 'fixtures' / 'routes'

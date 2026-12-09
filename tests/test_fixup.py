@@ -11,8 +11,7 @@ import shutil
 import subprocess
 from unittest.mock import patch
 
-from tests.archive_fixture import ArchiveFixture
-from tests.test_links import ROOT, slurp
+from tests.archive_fixture import ArchiveFixture, ROOT, slurp
 
 
 class Fixup(ArchiveFixture):
