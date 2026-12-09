@@ -17,7 +17,7 @@ What the tool needs is listed under
 On Debian or Ubuntu, the tools (most servers have the first few already):
 
 ```sh
-sudo apt install git wget rsync curl perl python3 ffmpeg
+sudo apt install git wget rsync curl python3 ffmpeg
 ```
 
 wp-cli, if `wp --info` doesn't work yet ([other ways](https://make.wordpress.org/cli/handbook/guides/installing/)):

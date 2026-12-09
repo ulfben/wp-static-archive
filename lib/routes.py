@@ -9,6 +9,8 @@ files, kept in one file that does not depend on the server.
   lib/routes.py apache --routes ROUTES.json [--htpasswd FILE]
   lib/routes.py block --archive DIR --root ROOT --htpasswd FILE [--from WP]
                 [--kept BLOCKFILE]
+  lib/routes.py protected-count --routes ROUTES.json
+                print how many paths are behind the archive's login
 
 `write` collects, from what wp-static-archive found:
   schema_version         1; bumped when a field changes meaning or goes away
@@ -164,6 +166,11 @@ def rules(r, htpasswd):
         for p in r['protected']
     ]
     return query, redirection, extra
+
+
+def protected_count(a):
+    with open(a.routes, encoding='utf-8') as fh:
+        print(len(json.load(fh)['protected']))
 
 
 def out(text):
@@ -785,9 +792,17 @@ def main(argv=None):
         metavar='BLOCKFILE',
         help='the block nginx has now: kept, with the root and missing rules put in',
     )
+    pc = sub.add_parser('protected-count')
+    pc.add_argument('--routes', required=True)
     a = ap.parse_args(argv)
     try:
-        {'write': write, 'nginx': nginx, 'apache': apache, 'block': block}[a.cmd](a)
+        {
+            'write': write,
+            'nginx': nginx,
+            'apache': apache,
+            'block': block,
+            'protected-count': protected_count,
+        }[a.cmd](a)
     except (common.UsageError, report.Unusable, KeptBlock) as e:
         print(e, file=sys.stderr)
         return 2

@@ -139,7 +139,7 @@ SITE_NAME=$HOST$SUB        # its name in the list of sites
 [[ $COPY_MODE =~ ^(copy|hardlink)$ ]] || die "COPY_MODE must be copy or hardlink (is: $COPY_MODE)"
 [[ $LINK_LOOKUP_MINUTES =~ ^[0-9]+([.][0-9]+)?$ ]] ||
   die "LINK_LOOKUP_MINUTES must be a number of minutes, 0 for no limit (is: $LINK_LOOKUP_MINUTES)"
-NEEDS=(wp wget rsync curl perl python3)
+NEEDS=(wp wget rsync curl python3)
 [[ $PROMOTE -eq 0 ]] || NEEDS=(curl python3) # nothing is built
 [[ $BUILD_ONLY -eq 1 || -n ${NGINX_TEST:-} ]] || NEEDS+=(nginx)
 MISSING_TOOLS=()
@@ -244,13 +244,17 @@ STATIC_ROOT=${OUT%"$SUB"}
 
 # Helpers (lib/ next to this script) and the site's fix list.
 LIB=$HERE
+CLEAN="$LIB/clean.py"
 FIXUP="$LIB/fixup.py"
+MEDIATOOL="$LIB/media.py"
+MIRRORTOOL="$LIB/mirror.py"
 MODERNIZE="$LIB/modernize.py"
+WPTOOL="$LIB/wp.py"
 HELPER="$LIB/wp-helper.php"
 LINKS="$LIB/links.py"
 ROUTES="$LIB/routes.py"
 INVENTORY="$LIB/inventory.py"
-for f in "$FIXUP" "$MODERNIZE" "$HELPER" "$LINKS" "$ROUTES" "$INVENTORY" "$LIB/viewer.js"; do
+for f in "$CLEAN" "$FIXUP" "$MEDIATOOL" "$MIRRORTOOL" "$MODERNIZE" "$WPTOOL" "$HELPER" "$LINKS" "$ROUTES" "$INVENTORY" "$LIB/viewer.js"; do
   [[ -f $f ]] || die "$f not found (keep lib/ as it is in the repository)"
 done
 if [[ -n $SUB ]]; then
@@ -482,10 +486,9 @@ prepare_publish() {
     echo "$GEN_ROOT exists already; publish again in a second" > "$BK/why"
     GEN=""; return 1
   fi
-  n=$(python3 -I -c 'import json, sys; print(len(json.load(open(sys.argv[1], encoding="utf-8"))["protected"]))' \
-    "$arch/.archive/routes.json" 2> "$BK/why") || {
-      GEN=""; return 1
-    }
+  n=$(python3 -I "$ROUTES" protected-count --routes "$arch/.archive/routes.json" 2> "$BK/why") || {
+    GEN=""; return 1
+  }
   if ((n)) && ! $SUDO test -s "$NGINX_DIR/htpasswd-$HOST"; then
     cat > "$BK/why" << EOF
 $n pages were password-protected in WordPress and need
@@ -893,16 +896,9 @@ fi
 #      page view ([gallery orderby="rand"], sliders). The mirror caught one
 #      order; every rebuild catches another. Listed in .archive/random-order.txt
 #      with the address to edit each, so it can be fixed at the source.
-{ (cd "$WP" && wp eval-file "$HELPER" random-order 2> /dev/null) ||
+RANDOM_ORDER=$({ (cd "$WP" && wp eval-file "$HELPER" random-order 2> /dev/null) ||
   (cd "$WP" && wp eval-file "$HELPER" random-order --skip-themes 2> /dev/null) || true; } |
-  python3 -I -c 'import json, sys
-for l in sys.stdin:
-    try:
-        r = json.loads(l)
-    except ValueError:
-        continue
-    print("%(where)s  %(url)s\n    edit: %(edit)s\n    %(shortcode)s" % r)' > "$WORK/random-order.txt"
-RANDOM_ORDER=$(grep -c '^    edit: ' "$WORK/random-order.txt" || true)
+  python3 -I "$WPTOOL" random-order --out "$WORK/random-order.txt")
 ((RANDOM_ORDER)) && echo "warning: $RANDOM_ORDER shortcodes show things in random order, so each build differs (see .archive/random-order.txt)" >&2
 
 # 3b2. Password-protected pages. The mirror only got WordPress's password box,
@@ -917,11 +913,8 @@ PFIELDS=url
 [[ $PROTECTED_CONTENT == archive ]] && PFIELDS=url,post_password
 (cd "$WP" && wp post list --post_type=any --post_status=publish --has_password=1 \
   --fields="$PFIELDS" --format=json --skip-themes 2> /dev/null) |
-  python3 -c 'import json, sys, urllib.parse
-for p in json.load(sys.stdin) or []:
-    pw = urllib.parse.urlencode({"post_password": p["post_password"]}) if "post_password" in p else "-"
-    print(p["url"] + "\t" + pw)' \
-    > "$WORK/protected.tsv" 2> /dev/null || : > "$WORK/protected.tsv"
+  python3 -I "$WPTOOL" protected-tsv > "$WORK/protected.tsv" 2> /dev/null ||
+  : > "$WORK/protected.tsv"
 PROTECTED=0
 PROTECT_FAILED=0
 PROTECT_SKIPPED=0
@@ -933,18 +926,7 @@ while IFS=$'\t' read -r purl pdata; do
   if [[ $PROTECTED_CONTENT == skip ]]; then
     PROTECT_SKIPPED=$((PROTECT_SKIPPED + 1))
     pfile="$MIRROR${ppath}index.html"
-    [[ -f $pfile ]] && python3 -I - "$pfile" << 'PY'
-import os, re, sys
-f = sys.argv[1]
-t = open(f, encoding='utf-8', errors='surrogateescape').read()
-note = ('<p class="static-archive-protected">This page was password-protected on the '
-        'original site and is not part of this archive.</p>')
-t = re.sub(r'<form\b[^>]*action=["\'][^"\']*action=postpass[^"\']*["\'][^>]*>.*?</form>',
-           note, t, flags=re.S | re.I)
-with open(f + '.tmp', 'w', encoding='utf-8', errors='surrogateescape') as fh:
-    fh.write(t)
-os.replace(f + '.tmp', f)                  # a new file, never written through
-PY
+    [[ -f $pfile ]] && python3 -I "$CLEAN" protected-note "$pfile"
     continue
   fi
   (
@@ -1032,20 +1014,16 @@ if [[ -s $WORK/soft404.txt ]]; then
   log "$(grep -c . "$WORK/soft404.txt") soft-404 pages (missing files the live site answered with HTML)"
   tr '\n' '\0' < "$WORK/soft404.txt" | xargs -0 rm -f
   sed -i "s#^$SITE/##" "$WORK/soft404.txt"
-  find "$SITE" -type f -name '*.html' -print0 |
-    xargs -0 -r perl -pi -e "s/\.($IMG)\.html([#\"'])/.\$1\$2/gi"
+  python3 -I "$CLEAN" image-links --site "$SITE" ||
+    die "lib/clean.py image-links failed (see above)"
 fi
 # 3c3. Pages from other sites. wget follows redirects anywhere, so a broken link
 #      that the live server redirects (an e-mail address without mailto:, a dead
 #      gallery page) was saved under this site's name with another site's page in
 #      it. Drop them; their links then show up as broken and get repaired or listed.
-HOSTRE=$(sed 's/^www\.//; s/\./\\./g' <<< "$HOST")
-perl -ne 'print "$2\n" if m{ URL:(\S+) \[[^\]]*\] -> "(.*)" \[\d+\]$} &&
-          $1 !~ m{^https?://(www\.)?'"$HOSTRE"'\Q'"$URLPATH"'\E}' "$WORK/wget.log" |
-  # only files inside this archive that are still there: soft 404s are already
-  # gone, and requisites from other paths on the host never move into the archive
-  (cd "$MIRROR" && while IFS= read -r f; do [[ (-z $SUB || $f == "${SUB#/}/"*) && -f $f ]] && echo "$f"; done) \
-    > "$WORK/offsite.txt" || true
+python3 -I "$MIRRORTOOL" offsite --mirror "$MIRROR" --log "$WORK/wget.log" \
+  --host "$HOST" --path "$URLPATH" --sub "$SUB" > "$WORK/offsite.txt" ||
+  die "lib/mirror.py offsite failed (see above)"
 OFFSITE=$(grep -c . "$WORK/offsite.txt" || true)
 if ((OFFSITE)); then
   log "$OFFSITE pages that redirected to another site"
@@ -1068,21 +1046,6 @@ if ((${#FLASHVIDS[@]})) && ! command -v ffmpeg > /dev/null; then
   FLASHVIDS=()
 fi
 CACHE_ROOT="$CACHE_DIR/video/$HOST$SUB"
-moov_first() { # true if the MP4/F4V index (moov) comes before the data (mdat)
-  python3 - "$1" << 'PY'
-import struct, sys
-with open(sys.argv[1], 'rb') as f:
-    while True:
-        h = f.read(8)
-        if len(h) < 8: sys.exit(1)
-        size, kind = struct.unpack('>I4s', h)
-        if kind == b'moov': sys.exit(0)
-        if kind == b'mdat': sys.exit(1)
-        if size == 1: size = struct.unpack('>Q', f.read(8))[0] - 8
-        if size < 8: sys.exit(1)
-        f.seek(size - 8, 1)
-PY
-}
 ((${#FLASHVIDS[@]})) && log "converting ${#FLASHVIDS[@]} Flash videos (.flv/.f4v) to .mp4"
 for src in "${FLASHVIDS[@]}"; do
   rel=${src#"$SITE"/}
@@ -1094,7 +1057,8 @@ for src in "${FLASHVIDS[@]}"; do
   codecs=$(ffprobe -v error -show_entries stream=codec_type,codec_name -of csv=p=0 "$src" 2> /dev/null || true)
   v=$(sed -n 's/^\([^,]*\),video$/\1/p' <<< "$codecs" | head -n1)
   au=$(sed -n 's/^\([^,]*\),audio$/\1/p' <<< "$codecs" | head -n1)
-  if [[ ${src,,} == *.f4v && $v == h264 && (-z $au || $au == aac) ]] && moov_first "$src"; then
+  if [[ ${src,,} == *.f4v && $v == h264 && (-z $au || $au == aac) ]] &&
+    python3 -I "$MEDIATOOL" moov-first "$src"; then
     mv "$src" "$out"
     echo "$rel: renamed (already H.264/AAC)" >> "$WORK/videos.txt"
     VIDEOS=$((VIDEOS + 1)); continue
@@ -1134,47 +1098,20 @@ done
 
 # 3d. Asset names like style.css@ver=6.9.12 -> style.css
 log "cleaning up"
-EXT='css|js|png|jpe?g|gif|svg|webp|ico|woff2?|ttf|eot|otf|map'
-find "$SITE" -type f -regextype posix-extended -iregex ".*\.($EXT)@.*" -print0 |
-  while IFS= read -r -d '' f; do
-    t=${f%%@*}
-    if [[ -e $t ]]; then rm -f "$f"; else mv "$f" "$t"; fi
-  done
-find "$SITE" -type f \( -name '*.html' -o -name '*.css' \) -print0 |
-  xargs -0 -r perl -pi -e "s/\.($EXT)\@[^\"'\s)>]*/.\$1/gi"
-# 3e. Head tags and scripts that only make sense with WordPress running.
-find "$SITE" -type f -name '*.html' -print0 | xargs -0 -r perl -0pi -e '
-  s{<link\b[^>]*\brel=["\x27](?:EditURI|https://api\.w\.org/|shortlink|pingback|wlwmanifest)["\x27][^>]*>\s*}{}gi;
-  s{<link\b[^>]*\brel=["\x27]alternate["\x27][^>]*\btype=["\x27](?:application|text)/(?:rss\+xml|atom\+xml|json|json\+oembed|xml\+oembed)["\x27][^>]*>\s*}{}gi;
-  s{<script\b(?:(?!</script>).)*?emoji(?:(?!</script>).)*</script>\s*}{}gis;
-  # Media-library templates (<script type="text/html" id="tmpl-…">) that themes
-  # pull onto public pages: 50 KB of admin UI per page, full of {{ data.url }}.
-  s{<script\b(?=[^>]*\bid=["\x27]tmpl-)[^>]*>.*?</script>\s*}{}gis;
-  # WordPress embeds of its own posts: a hidden iframe of /<post>/embed/ that
-  # wp-embed.js reveals. Without it the plain link beside it (the blockquote) shows.
-  s{<iframe\b(?=[^>]*\bclass=["\x27][^"\x27]*\bwp-embedded-content\b)[^>]*>\s*</iframe>\s*}{}gis;
-'
-# 3e1. Search needs WordPress (a static copy just reloads the page), so search
-#      forms go: any form with WordPress's search field (name="s"), the empty
-#      search widget around it, and Twenty Twenty's search buttons and dialog.
-SEARCH=$( (grep -rlE "name=[\"']s[\"']" --include='*.html' "$SITE" || true) | wc -l)
-find "$SITE" -type f -name '*.html' -print0 | xargs -0 -r perl -0pi -e '
-  s{<form\b(?:(?!</form>).)*?\bname=["\x27]s["\x27](?:(?!</form>).)*</form>\s*}{}gis;
-  s{<(div|aside|section)\b[^>]*\bwidget_search\b[^>]*>(?:(?!<(?:div|aside|section|form)\b).)*?</\1>\s*}{}gis;
-  s{<div class="toggle-wrapper search-toggle-wrapper">\s*<button\b(?:(?!</button>).)*</button><!-- \.search-toggle -->\s*</div>\s*}{}gis;
-  s{<button class="toggle search-toggle\b(?:(?!</button>).)*</button><!-- \.search-toggle -->\s*}{}gis;
-  s{<div class="search-modal\b(?:(?!<!-- \.search-modal-inner -->).)*<!-- \.search-modal-inner -->\s*</div><!-- \.menu-modal -->\s*}{}gis;
-'
-# 3e2. Links into the site's own feeds, API and login (a theme's RSS icon in every
-#      footer, a "Log in" widget) would 404: drop the href, so the element stays
-#      but stops being a link.
-export ARCH_HOST=$HOST ARCH_PATH=$URLPATH
-# Perl expands its own variables using the exported settings.
-# shellcheck disable=SC2016
-find "$SITE" -type f -name '*.html' -print0 | xargs -0 -r perl -0pi -e '
-  BEGIN { $h = quotemeta $ENV{ARCH_HOST}; $p = quotemeta $ENV{ARCH_PATH} }
-  s{\shref=(["\x27])(?:https?://$h)?$p(?:[^"\x27]*/)?(?:feed/?|wp-json/[^"\x27]*|xmlrpc\.php[^"\x27]*|wp-login\.php[^"\x27]*|wp-admin/[^"\x27]*)\1}{}gi;
-'
+python3 -I "$CLEAN" asset-names --site "$SITE" ||
+  die "lib/clean.py asset-names failed (see above)"
+# The references in HTML and CSS, now that the files have their real names.
+python3 -I "$CLEAN" asset-refs --site "$SITE" ||
+  die "lib/clean.py asset-refs failed (see above)"
+# 3e. Head tags and scripts that only make sense with WordPress running, then
+#     3e1: search forms (a static copy just reloads the page), then 3e2: links
+#     into the site's own feeds, API and login (a theme's RSS icon in every
+#     footer, a "Log in" widget) would 404, so the href goes and the element
+#     stays. lib/clean.py keeps the rules and their order; it counts the search
+#     forms before removing them for the report.
+CLEANOUT=$(python3 -I "$CLEAN" html --site "$SITE" --host "$HOST" --path "$URLPATH") ||
+  die "lib/clean.py html failed (see above)"
+eval "$(grep -E '^SEARCH=[0-9]+$' <<< "$CLEANOUT")"
 # 3e2b. With pretty permalinks, page@query.html files are copies of a page made
 #       by theme switches like ?color=dark-green. Drop them; lib/fixup.py points
 #       their links at the page itself. (Plain-permalink sites keep them: there
@@ -1254,17 +1191,13 @@ eval "$(grep -E '^INV_[A-Z_]+=[0-9]+$' <<< "$INVOUT")"
 STAMP=$(date +%Y-%m-%d)
 WPVER=$(sed -n "s/^\$wp_version = '\(.*\)';/\1/p" "$WP/wp-includes/version.php")
 TOOL="wp-static-archive $VERSION${TOOL_URL:+ ($TOOL_URL)}"
-export MARK="<!-- Static archive of $URL
+MARK="<!-- Static archive of $URL
      Archived${ARCHIVED_BY:+ by $ARCHIVED_BY} on $STAMP
      from WordPress $WPVER using $TOOL.
      Not served by WordPress. -->
 <meta name=\"generator\" content=\"static archive (wp-static-archive $VERSION, $STAMP; was WordPress $WPVER)\" />"
-# Perl reads the marker from its environment.
-# shellcheck disable=SC2016
-find "$SITE" -type f -name '*.html' -print0 | xargs -0 -r perl -0pi -e '
-  s{<meta\s+name=["\x27]generator["\x27][^>]*>\s*}{}gi;
-  s{(<head\b[^>]*>)}{$1\n$ENV{MARK}}i;
-'
+python3 -I "$CLEAN" mark --site "$SITE" --mark "$MARK" ||
+  die "lib/clean.py mark failed (see above)"
 
 # 3g. Verify: leftover WordPress endpoints, unmarked pages, broken local links.
 log "verifying"
@@ -1273,51 +1206,8 @@ HTML=$(find "$SITE" -name '*.html' | wc -l)
 # inert. And only a link into this site's own endpoints is a leftover: a link
 # to another site whose address happens to contain /feed/ is just an outside
 # link, and so is a Wayback snapshot of one.
-LEFT=$(
-  grep -rlE '(href|src|action)=["'"'"'][^"'"'"']*(wp-json|xmlrpc\.php|/feed/|wp-login\.php|wp-admin/)' "$SITE" --include='*.html' |
-    python3 -I -c '
-import re, sys
-from urllib.parse import urlsplit
-
-def norm(h):
-    h = h.lower().rpartition("@")[2]
-    name, sep, port = h.rpartition(":")
-    if not sep or not (port == "" or port.isdigit()):
-        name, port = h, ""
-    if name.endswith("."):
-        name = name[:-1]
-    if name.startswith("www."):
-        name = name[4:]
-    if port in ("80", "443"):
-        port = ""
-    return name + (":" + port if port else "")
-
-host, base = norm(sys.argv[1]), sys.argv[2]
-attr = re.compile(r"""(?:href|src|action)\s*=\s*["\x27]([^"\x27]*)["\x27]""", re.I)
-endpoint = re.compile(r"(?:^|/)(?:feed|wp-json|wp-login\.php|wp-admin|xmlrpc\.php)(?:/|$)", re.I)
-left = 0
-for name in sys.stdin:
-    name = name.rstrip("\n")
-    try:
-        text = open(name, encoding="utf-8", errors="surrogateescape").read()
-    except OSError:
-        continue
-    for url in attr.findall(text):
-        u = url.strip()
-        if u.startswith("#"):
-            continue
-        parts = urlsplit("http:" + u if u.startswith("//") else u)
-        if parts.scheme and parts.scheme.lower() not in ("http", "https"):
-            continue
-        if parts.netloc and norm(parts.netloc) != host:
-            continue
-        path = parts.path if parts.path.startswith("/") else "/" + parts.path
-        if path.startswith(base) and endpoint.search(path[len(base):]):
-            left += 1
-            break
-print(left)
-' "$HOST" "$URLPATH"
-) || LEFT=0
+LEFT=$(python3 -I "$MIRRORTOOL" endpoints-left --site "$SITE" --host "$HOST" --path "$URLPATH") ||
+  die "lib/mirror.py endpoints-left failed (see above)"
 # Any *.html file can lack the note: not only posts and pages, but whatever a
 # plugin uploaded under wp-content/ (it has no <head> to stamp, or is not a page
 # at all). Name them, relative to the archive root and sorted, as unmarked.txt.
@@ -1328,20 +1218,8 @@ print(left)
 UNMARKED=$(wc -l < "$WORK/unmarked.txt")
 # Every post and page WordPress lists as published must exist in the copy,
 # whatever the theme's menus, pagination or archives happen to link to.
-python3 -I - "$WORK/urls.txt" "$MIRROR" > "$WORK/unpublished.txt" << 'PY'
-import os, sys, urllib.parse
-urls, work = sys.argv[1:3]
-for u in open(urls).read().split():
-    s = urllib.parse.urlsplit(u)
-    p = urllib.parse.unquote(s.path).lstrip('/')
-    base = p + 'index.html' if p == '' or p.endswith('/') else p
-    if s.query:
-        cands = [base + '@' + s.query + '.html', base + '@' + s.query]
-    else:
-        cands = [base, base + '.html', p.rstrip('/') + '/index.html']
-    if not any(os.path.isfile(os.path.join(work, c)) for c in cands):
-        print(u)
-PY
+python3 -I "$MIRRORTOOL" unpublished --urls "$WORK/urls.txt" --mirror "$MIRROR" \
+  > "$WORK/unpublished.txt" || die "lib/mirror.py unpublished failed (see above)"
 UNPUBLISHED=$(grep -c . "$WORK/unpublished.txt" || true)
 SOFT404=$(grep -c . "$WORK/soft404.txt" 2> /dev/null || true)
 NOTFOUND=$(grep -c ' ERROR 404' "$WORK/wget.log" || true)

@@ -32,9 +32,9 @@ This file adds the rules for changing the tool itself.
 - **Never write through a hard link.** With `COPY_MODE=hardlink` the archive
   hard-links most files to the install (rsync `--link-dest`, step 3c), so writing to an archive file in
   place changes WordPress's copy too. Python code writes archive files only
-  through `put()` (lib/fixup.py) or `save()` (lib/modernize.py), which unlink
-  a linked file first. Shell steps use tools that replace the file (`sed -i`,
-  `perl -pi`, `mv`), never `>` onto an existing archive file.
+  through `common.write_text()` (lib/common.py), which unlinks a linked file
+  first. Shell steps use tools that replace the file (`sed -i`, `mv`), never
+  `>` onto an existing archive file.
 - **Never edit the output by hand.** The next build throws it away. A fix goes
   in a fix list, a theme CSS file or the code (see below).
 - **Keep secrets out.** Password-protected pages are left out by default
@@ -57,6 +57,9 @@ This file adds the rules for changing the tool itself.
 | `VERSION` | The tool's version. |
 | `lib/fixup.py` | `--stage restore`: re-renders content whose plugin is gone (via `lib/wp-helper.php`). Default stage: the fix list, then general link repair and the link check; writes most reports. |
 | `lib/modernize.py` | Removes scripts that need WordPress or outside services and replaces them with native HTML/CSS; copies Google Fonts in; adds the photo viewer; adds theme CSS. Runs before link repair. Each transformation is a named rule in `RULES`, which a fix list can turn off (`skip:`). |
+| `lib/clean.py` | The clean-up after the mirror, in named and tested rules: soft-404 image links, `@version` asset names and references, WordPress-only head tags and scripts, search forms, links into the site's own endpoints, the archive note, and the protected-page note. `build.sh` calls it for each rule. |
+| `lib/mirror.py` | Checks on the finished mirror, returning counts and lists: pages that redirected to another site, links into this site's own endpoints, and published pages missing from the copy. |
+| `lib/media.py` | `moov_first()`: whether an MP4's index (`moov`) comes before its data (`mdat`), for the Flash-video fast-start check. |
 | `lib/viewer.js` | The `<dialog>` photo viewer, saved in each archive as `archive-lightbox.js`. No dependencies. |
 | `lib/links.py` | Checks links to other sites, looks up Wayback Machine snapshots, and keeps, annotates or rewrites the links per `EXTERNAL_LINKS` and the per-host rules. Runs after link repair; writes `external.txt`. |
 | `lib/report.py` | `.archive/report.json`, and the one deploy verdict: `report.py check` decides whether an archive may be published, for `deploy` (before anything is replaced) and `submit`. A missing or unknown report is never a pass. |
@@ -64,6 +67,7 @@ This file adds the rules for changing the tool itself.
 | `lib/inventory.py` | Classifies every archived file by name (left out: dumps, keys, credentials; held for review: archives, documents, "backup" names); `allow:`/`remove:` in the fix list decide. `deploy` and submit refuse while anything awaits review. |
 | `lib/routes.py` | Writes `.archive/routes.json` (redirects, basic-auth paths, plain-permalink and pagination mapping, Flash links), which does not depend on the server, and generates the path's nginx block from an archive's `routes.json` (`block`; with `--kept`, the hand-edited block with the new root and the rules it lacks), so publishing needs only the archive. Each block answers `<path>.wp-static-archive-generation` with its build folder's name, for the live check. `exposed()` refuses a block that could serve a protected page without the login; it accepts only what it can tell is safe, and is not to grow into an nginx parser. |
 | `lib/wp-helper.php` | Run with `wp eval-file`: public URLs, legacy shortcode renders, data for verify. Read-only. |
+| `lib/wp.py` | WordPress's own output (`wp-cli` JSON) turned into the files `build.sh` reads: the random-order report and the protected pages' TSV. |
 | `themes/<slug>.css` | CSS added to every page that loads `themes/<slug>/`. For what modern WordPress styles break in old themes. |
 | `lib/serve.py` | Serves an archive (a candidate, a built one) with a private nginx: no root, a loopback port, the block a deploy would publish (`--kept` merges the hand-edited one), protected pages behind a login made for the run, everything it writes in a temporary folder removed afterwards. Read-only. For `check` (phase 5), and for a person: `lib/serve.py ARCHIVE` prints the address and serves until interrupted. |
 | `lib/check.py` | What a browser sees (phase 5, becoming `check`): every page at desktop width (the front page, or the `--page`s given, also at phone width with screenshots), a few at a time, each in a fresh context; console errors, failed and outside requests, mixed content, images that didn't load, a screenshot. An archive is served with `lib/serve.py`, requests for the site's own address are answered by it, and outside requests are recorded but not sent; `--public` loads the pages from the public address instead. Outside requests are sorted: frames (embeds) are information, the rest for review. Reports in `~/.local/state/wp-static-archive/check/` (0700). The one script that needs Playwright: nothing else may import it. Read-only. |

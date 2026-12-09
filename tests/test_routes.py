@@ -603,3 +603,35 @@ class Block(unittest.TestCase):
             ['no ^~ location with the login for /2015/members/'],
             routes.exposed(b, ['/2015/protected/', '/2015/members/']),
         )
+
+
+class ProtectedCount(unittest.TestCase):
+    def test_counts_the_paths_behind_the_login(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            routes_file = Path(tmp) / 'routes.json'
+            routes_file.write_text(
+                json.dumps({'protected': ['/a/', '/b/']}), encoding='utf-8'
+            )
+            p = run('protected-count', '--routes', routes_file)
+            self.assertEqual(b'2\n', p.stdout)
+
+    def test_an_empty_list_is_zero(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            routes_file = Path(tmp) / 'routes.json'
+            routes_file.write_text(json.dumps({'protected': []}), encoding='utf-8')
+            p = run('protected-count', '--routes', routes_file)
+            self.assertEqual(b'0\n', p.stdout)
+
+    def test_a_missing_file_fails(self):
+        p = subprocess.run(
+            [
+                sys.executable,
+                '-I',
+                str(ROUTES),
+                'protected-count',
+                '--routes',
+                os.path.join(ROOT, 'tests', 'no-such-routes.json'),
+            ],
+            capture_output=True,
+        )
+        self.assertNotEqual(0, p.returncode)
