@@ -120,6 +120,8 @@ class Common(unittest.TestCase):
             'example.org:8080': 'example.org:8080',
             'WWW.Example.ORG.:443': 'example.org',
             'www.example.org:8080': 'example.org:8080',
+            'user@example.org': 'example.org',
+            'user:secret@WWW.example.org:443': 'example.org',
         }
         for host, want in table.items():
             with self.subTest(host=host):

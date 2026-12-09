@@ -46,13 +46,15 @@ class Fixup(ArchiveFixture):
         page.parent.mkdir()
         page.write_text(
             '<a href="https://WWW.Example.ORG.:443/2010/links/index.html">own</a>'
-            '<a href="https://example.org:8080/2010/links/index.html">elsewhere</a>',
+            '<a href="https://example.org:8080/2010/links/index.html">elsewhere</a>'
+            '<a href="ftp://example.org/2010/links/index.html">not the web site</a>',
             encoding='utf-8',
         )
         self.fixup(url='https://WWW.Example.ORG.:443/2010/')
         text = page.read_text(encoding='utf-8')
         self.assertIn('href="../links/index.html"', text)
         self.assertIn('href="https://example.org:8080/2010/links/index.html"', text)
+        self.assertIn('href="ftp://example.org/2010/links/index.html"', text)
 
     def test_a_moved_page_keeps_its_relative_urls_without_a_fix(self):
         # wget saved a page under an old address; the move puts it at the real
