@@ -50,7 +50,7 @@ Sites in the list (SITE: its URL, host/path, or just the path, like 2015):
                                  text, comments, files (read-only). --candidate:
                                  the candidate instead of the archive
   check [SITE...] [--candidate [--dir DIR]] [--pages N|all]
-        [--against live|wordpress|none] [--public]
+        [--against live|wordpress|none] [--public] [--server nginx|apache]
                                  what a browser sees on each archive's pages:
                                  console errors, failed requests, outside
                                  hosts, broken images, a sample's screenshots
@@ -281,7 +281,9 @@ def parser():
         'checks only the pages given. The archive is served by a private nginx\n'
         'as the user running it (no sudo), with the block a deploy would publish:\n'
         "the site's hand-edited one when there is one, merged as a deploy merges\n"
-        'it. --candidate checks the candidate next to each site; it is compared\n'
+        'it. --server apache serves it with a private Apache and the .htaccess\n'
+        'made from routes.json instead. --candidate checks the candidate next to\n'
+        'each site; it is compared\n'
         'with the live archive by default, unless --against none. --against\n'
         'wordpress compares with the install while it still answers (a first\n'
         "build). --public loads the site's public address instead (no private\n"
@@ -311,6 +313,12 @@ def parser():
         '--public',
         action='store_true',
         help="load each site's public address, not a private server",
+    )
+    c.add_argument(
+        '--server',
+        choices=('nginx', 'apache'),
+        default='nginx',
+        help='the private server to check through (default nginx)',
     )
     c.add_argument(
         '--page',
@@ -628,7 +636,7 @@ def do_check(a, known):
     status = 0
     for s in selected:
         kept = None
-        if not a.public:
+        if not a.public and a.server == 'nginx':
             try:
                 kept = archives.kept_block(s)
             except OSError as e:
@@ -647,6 +655,7 @@ def do_check(a, known):
             out=a.out,
             tag='.candidate' if a.candidate else '',
             page=a.page,
+            server=a.server,
             **jobs,
         )
         if code == 130:

@@ -2,7 +2,8 @@
 """lib/check.py: what a browser sees on an archive's pages.
 
   lib/check.py ARCHIVE [--public | --against live|wordpress] [--page PATH ...]
-               [--pages N|all] [--jobs N] [--kept BLOCKFILE] [--out DIR] [--tag TAG]
+               [--pages N|all] [--jobs N] [--server nginx|apache]
+               [--kept BLOCKFILE] [--out DIR] [--tag TAG]
 
 `verify` checks that the content survived; this checks what it can't see.
 Every page of the archive (every .html file outside .archive/) is loaded at
@@ -38,7 +39,9 @@ looks, and the second source's errors never change the exit status.
 The archive is served by a private nginx (lib/serve.py): it may be a
 candidate or a built archive, content that isn't public yet, so requests to
 other hosts are recorded but not sent, and an old script can't send private
-pages anywhere. Requests for the site's own public address (an absolute link,
+pages anywhere. --server apache serves it with a private Apache instead, as
+the .htaccess lib/routes.py makes from routes.json will publish it; --kept
+is an nginx block and applies only to the default server. Requests for the site's own public address (an absolute link,
 a redirect) are answered by the private server, so the check never leaves
 the archive. --public loads the same pages from the site's public address
 (report.json's url) as visitors get them, outside requests included; it
@@ -1938,10 +1941,13 @@ def check_archive(
     out=None,
     tag='',
     page=(),
+    server='nginx',
 ):
     """Check ARCHIVE; see main() for the options. lib/cli.py calls this with
     the site's kept nginx block, so both sides are served as a deploy would
-    serve them. Returns 0 clean, 1 errors, 2 if it can't run."""
+    serve them. SERVER is the private server to use: nginx (the default,
+    with KEPT) or apache (from routes.json; KEPT is an nginx block and is
+    not used). Returns 0 clean, 1 errors, 2 if it can't run."""
     if public and against:
         print(
             '--against serves the archive privately to compare the two; '
@@ -2047,16 +2053,18 @@ def check_archive(
                 chosen,
             )
         else:
-            with serve.serve(archive, kept=kept) as s:
+            serve_archive = serve.serve_apache if server == 'apache' else serve.serve
+            serve_args = {} if server == 'apache' else {'kept': kept}
+            with serve_archive(archive, **serve_args) as s:
                 target = Target(
                     site,
                     s.url,
                     True,
                     (s.user, s.password),
-                    source=f'{os.path.abspath(archive)}, served privately',
+                    source=f'{os.path.abspath(archive)}, served privately by {server}',
                 )
                 if against == 'live':
-                    with serve.serve(listed.archive, kept=kept) as live:
+                    with serve_archive(listed.archive, **serve_args) as live:
                         second = Target(
                             listed.url,
                             live.url,
@@ -2150,6 +2158,12 @@ def main(argv=None):
         help="the block nginx has now for the archive's path",
     )
     ap.add_argument(
+        '--server',
+        choices=('nginx', 'apache'),
+        default='nginx',
+        help='the private server to check through (default nginx)',
+    )
+    ap.add_argument(
         '--out', default=None, help=f'where the reports go (default: {state_dir()})'
     )
     ap.add_argument(
@@ -2163,6 +2177,8 @@ def main(argv=None):
             '--against serves the archive privately to compare the two; '
             'it cannot be used with --public'
         )
+    if a.kept and a.server == 'apache':
+        ap.error('--kept is an nginx block; Apache is served from .archive/routes.json')
     kept = (
         open(a.kept, encoding='utf-8', errors='surrogateescape').read()
         if a.kept
@@ -2178,6 +2194,7 @@ def main(argv=None):
         out=a.out,
         tag=a.tag,
         page=a.page,
+        server=a.server,
     )
 
 

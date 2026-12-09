@@ -158,7 +158,11 @@ fail on how a page looks. `--pages N|all` sets the sample's size, and
 
 The archive is served by a private nginx as you, with the block a deploy
 would publish (hand edits included), so it needs no sudo and shows the pages
-as production will. On a machine that cannot do that, `wp-static-archive
+as production will. On a machine with Apache 2.4, `--server apache` serves
+it with a private Apache and the `.htaccess` `lib/routes.py` makes from
+`routes.json` instead (see "Serving an archive with Apache" under
+rebuilding); `--kept` is an nginx block and is not used with it. Everything
+the check records is the same; only the server under it changes. On a machine that cannot do that, `wp-static-archive
 check 2015 --public` loads the site's public address instead, outside
 requests included; it cannot be combined with `--against`. Exit status is 0
 when clean, 1 for errors in any archive checked, and 2 for a usage error or
