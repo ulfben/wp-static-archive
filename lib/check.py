@@ -474,6 +474,17 @@ def timeout(e):
     return 'Timeout' in type(e).__name__ or 'timeout' in str(e).lower()
 
 
+async def page_operation(operation, failure):
+    """Await OPERATION, a call to the page. When the page fails it, return
+    FAILURE(exception): the caller records the failure or supplies the value
+    to carry on with. A page that navigates or closes under a call is a
+    finding, not a crash."""
+    try:
+        return await operation()
+    except Exception as e:
+        return failure(e)
+
+
 def media_abort(request):
     """True for an aborted media request. Chromium aborts a range request and
     retries it when it starts or seeks a video, so such an abort is held until
@@ -904,10 +915,10 @@ async def move_mouse_off_fades(page):
 
 
 async def behaviour_navigated(page):
-    try:
-        return await page.evaluate('() => !!window.__archiveBehaviourNavigated')
-    except Exception:  # noqa: BLE001, the page or context went away
-        return True
+    return await page_operation(
+        lambda: page.evaluate('() => !!window.__archiveBehaviourNavigated'),
+        lambda _e: True,
+    )
 
 
 async def behaviour_lightbox(page, tests, wait_ms):
@@ -924,11 +935,12 @@ async def behaviour_lightbox(page, tests, wait_ms):
 
     # The photo viewer: a photo link opens the dialog, the image loads, next
     # and previous move through its group, and close closes it.
-    try:
-        found = await page.evaluate(LIGHTBOX_LINK)
-    except Exception as e:  # noqa: BLE001
-        found = None
-        tests.append({'component': 'lightbox', 'ok': False, 'why': first_line(e)})
+    found = await page_operation(
+        lambda: page.evaluate(LIGHTBOX_LINK),
+        lambda e: tests.append(
+            {'component': 'lightbox', 'ok': False, 'why': first_line(e)}
+        ),
+    )
     if found is not None:
         if not found['href']:
             tests.append(
@@ -997,7 +1009,7 @@ async def behaviour_lightbox(page, tests, wait_ms):
                     timeout=timeout,
                 )
                 tests.append({'component': 'lightbox', 'ok': True})
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 away = await behaviour_navigated(page)
                 why = first_line(e)
                 if away:
@@ -1008,17 +1020,18 @@ async def behaviour_lightbox(page, tests, wait_ms):
 async def behaviour_slideshow(page, target, seen, tests):
     # A CSS crossfade is running before its interval is waited out: its N
     # children each have the archive-fade-N animation, and their images load.
-    try:
-        slides = await page.evaluate(SLIDESHOWS)
-    except Exception as e:  # noqa: BLE001
-        slides = []
-        tests.append({'component': 'slideshow', 'ok': False, 'why': first_line(e)})
+    slides = await page_operation(
+        lambda: page.evaluate(SLIDESHOWS),
+        lambda e: (
+            tests.append({'component': 'slideshow', 'ok': False, 'why': first_line(e)})
+            or []
+        ),
+    )
     if slides:
         await move_mouse_off_fades(page)
-        try:
-            slides = await page.evaluate(SLIDESHOWS)
-        except Exception:  # noqa: BLE001
-            pass
+        slides = await page_operation(
+            lambda: page.evaluate(SLIDESHOWS), lambda _e: slides
+        )
         for slide in slides:
             why = ''
             if not slide['keyframes']:
@@ -1051,17 +1064,19 @@ async def behaviour_videos(page, target, tests, wait_ms):
     # Native <video> elements the tool added: their metadata loads. Element
     # handles, not an index: asking for the metadata sets `preload`, which
     # would change what the selector matches.
-    try:
-        videos = await page.query_selector_all(VIDEO_SELECTOR)
-    except Exception as e:  # noqa: BLE001
-        videos = []
-        tests.append({'component': 'video', 'ok': False, 'why': first_line(e)})
+    videos = await page_operation(
+        lambda: page.query_selector_all(VIDEO_SELECTOR),
+        lambda e: (
+            tests.append({'component': 'video', 'ok': False, 'why': first_line(e)})
+            or []
+        ),
+    )
     for video in videos:
         timeout = await wait_ms()
-        try:
-            result = await video.evaluate(VIDEO_METADATA, timeout)
-        except Exception as e:  # noqa: BLE001
-            result = {'ok': False, 'why': first_line(e)}
+        result = await page_operation(
+            lambda: video.evaluate(VIDEO_METADATA, timeout),
+            lambda e: {'ok': False, 'why': first_line(e)},
+        )
         tests.append(
             {
                 'component': 'video',
@@ -1075,11 +1090,12 @@ async def behaviour_videos(page, target, tests, wait_ms):
 async def behaviour_video_dialog(page, target, tests, wait_ms):
     # The video link makes a dialog with a <video>; a link that navigates to
     # the file is the usual breakage (the script did not run).
-    try:
-        link = await page.evaluate(VIDEO_LINK)
-    except Exception as e:  # noqa: BLE001
-        link = None
-        tests.append({'component': 'video dialog', 'ok': False, 'why': first_line(e)})
+    link = await page_operation(
+        lambda: page.evaluate(VIDEO_LINK),
+        lambda e: tests.append(
+            {'component': 'video dialog', 'ok': False, 'why': first_line(e)}
+        ),
+    )
     if link is not None:
         if not link['href']:
             tests.append(
@@ -1127,7 +1143,7 @@ async def behaviour_video_dialog(page, target, tests, wait_ms):
                     "() => !document.querySelector('dialog.archive-video-dialog[open]')",
                     timeout=timeout,
                 )
-            except Exception as e:  # noqa: BLE001
+            except Exception as e:
                 away = await behaviour_navigated(page)
                 why = first_line(e)
                 if away:
@@ -1239,10 +1255,13 @@ def route_requests(target, seen, blocked):
         if k == 'own':
             return await r.continue_()
         if k == 'site':  # the site's own address: the private server answers it
-            try:
-                resp = await r.fetch(url=target.address(url), max_redirects=0)
-            except Exception as e:  # noqa: BLE001 (Playwright's own errors)
-                seen['failed'].append({'url': url, 'kind': 'own', 'why': first_line(e)})
+            resp = await page_operation(
+                lambda: r.fetch(url=target.address(url), max_redirects=0),
+                lambda e: seen['failed'].append(
+                    {'url': url, 'kind': 'own', 'why': first_line(e)}
+                ),
+            )
+            if resp is None:
                 return await r.abort()
             return await r.fulfill(response=resp)
         record_outside(target, seen, url, req.resource_type)
@@ -1362,7 +1381,7 @@ async def check_width(
             )
             seen['status'] = resp.status if resp else None
             await page.wait_for_load_state('load', timeout=left() * 1000)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             if not timeout(e):
                 seen['failed'].append(
                     {
@@ -1392,7 +1411,7 @@ async def check_width(
             if layout:
                 try:
                     seen['layout'] = await ask(LAYOUT_JS)
-                except Exception as e:  # noqa: BLE001
+                except Exception as e:
                     if timeout(e):
                         seen['timed_out'] = True
                     else:  # don't lose the screenshot over a measurement
@@ -1422,7 +1441,7 @@ async def check_width(
                 seen['screenshot'] = os.path.basename(shot)
             if behaviour:
                 await run_behaviour(page, target, seen, left)
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             if timeout(e):
                 seen['timed_out'] = True
             else:  # the page closed itself, navigated away for good, ...
@@ -1588,6 +1607,70 @@ def layout_summary(diff):
     return ', '.join(parts) if parts else 'no changes'
 
 
+def pair_issues(where, errors, warnings):
+    if not errors and not warnings:
+        return ''
+    items = ''.join(f'<li>error: {html.escape(x)}</li>' for x in errors)
+    items += ''.join(f'<li>warning: {html.escape(x)}</li>' for x in warnings)
+    return (
+        f'<details><summary>{html.escape(where)}: {len(errors)} errors, '
+        f'{len(warnings)} warnings</summary><ul>{items}</ul></details>'
+    )
+
+
+def pair_figure(name, title, filename, status, seconds):
+    if filename:
+        src = html.escape(f'{name}/{filename}', quote=True)
+        picture = f'<a href="{src}"><img src="{src}" alt=""></a>'
+    else:
+        picture = '<div class="missing">no screenshot</div>'
+    when = 'no response' if status is None else f'HTTP {status}'
+    return (
+        f'<figure>{picture}<figcaption>{html.escape(title)}: {when}, '
+        f'{seconds} s</figcaption></figure>'
+    )
+
+
+def pair_section(pair, second, name):
+    diff = pair['layout']
+    if diff['different']:
+        items = ''.join(
+            f'<li>{html.escape(layout_text(x, second))}</li>' for x in diff['items']
+        )
+        if diff['more']:
+            items += f'<li>and {diff["more"]} more</li>'
+        layout = (
+            f'<p>{diff["different"]} of {diff["compared"]} elements differ '
+            f'({html.escape(layout_summary(diff))}).</p>'
+            f'<ul class="diff">{items}</ul>'
+        )
+    else:
+        layout = (
+            f'<p class="none">No layout differences among '
+            f'{diff["compared"]} elements.</p>'
+        )
+    return (
+        '<section class="pair">'
+        f'<h2>{html.escape(pair["url"])} <small>{html.escape(pair["width"])}</small></h2>'
+        '<div class="shots">'
+        + pair_figure(
+            name, 'archive', pair['screenshot'], pair['status'], pair['seconds']
+        )
+        + pair_figure(
+            name,
+            second,
+            pair['against_screenshot'],
+            pair['against_status'],
+            pair['against_seconds'],
+        )
+        + '</div>'
+        + pair_issues('archive', pair['errors'], pair['warnings'])
+        + pair_issues(second, pair['against_errors'], pair['against_warnings'])
+        + layout
+        + '</section>'
+    )
+
+
 def write_pairs(out, name, pairs, kind, site):
     """An index of the screenshot pairs, side by side, with the layout
     differences under each. Returns its file name, or None with no pairs."""
@@ -1595,65 +1678,7 @@ def write_pairs(out, name, pairs, kind, site):
         return None
     filename = name + '.pairs.html'
     second = against_name(kind)
-
-    def issues(where, errors, warnings):
-        if not errors and not warnings:
-            return ''
-        items = ''.join(f'<li>error: {html.escape(x)}</li>' for x in errors)
-        items += ''.join(f'<li>warning: {html.escape(x)}</li>' for x in warnings)
-        return (
-            f'<details><summary>{html.escape(where)}: {len(errors)} errors, '
-            f'{len(warnings)} warnings</summary><ul>{items}</ul></details>'
-        )
-
-    def figure(title, filename, status, seconds):
-        if filename:
-            src = html.escape(f'{name}/{filename}', quote=True)
-            picture = f'<a href="{src}"><img src="{src}" alt=""></a>'
-        else:
-            picture = '<div class="missing">no screenshot</div>'
-        when = 'no response' if status is None else f'HTTP {status}'
-        return (
-            f'<figure>{picture}<figcaption>{html.escape(title)}: {when}, '
-            f'{seconds} s</figcaption></figure>'
-        )
-
-    rows = []
-    for pair in pairs:
-        diff = pair['layout']
-        if diff['different']:
-            items = ''.join(
-                f'<li>{html.escape(layout_text(x, second))}</li>' for x in diff['items']
-            )
-            if diff['more']:
-                items += f'<li>and {diff["more"]} more</li>'
-            layout = (
-                f'<p>{diff["different"]} of {diff["compared"]} elements differ '
-                f'({html.escape(layout_summary(diff))}).</p>'
-                f'<ul class="diff">{items}</ul>'
-            )
-        else:
-            layout = (
-                f'<p class="none">No layout differences among '
-                f'{diff["compared"]} elements.</p>'
-            )
-        rows.append(
-            '<section class="pair">'
-            f'<h2>{html.escape(pair["url"])} <small>{html.escape(pair["width"])}</small></h2>'
-            '<div class="shots">'
-            + figure('archive', pair['screenshot'], pair['status'], pair['seconds'])
-            + figure(
-                second,
-                pair['against_screenshot'],
-                pair['against_status'],
-                pair['against_seconds'],
-            )
-            + '</div>'
-            + issues('archive', pair['errors'], pair['warnings'])
-            + issues(second, pair['against_errors'], pair['against_warnings'])
-            + layout
-            + '</section>'
-        )
+    rows = ''.join(pair_section(pair, second, name) for pair in pairs)
     document = f"""<!doctype html>
 <html lang="en"><meta charset="utf-8">
 <title>Screenshot pairs: {html.escape(site)}</title>
@@ -1675,15 +1700,15 @@ details {{ margin: .4rem 0; }} summary {{ cursor: pointer; }}
 <p>Layout differences are information for a person to judge; the check does
 not pass or fail on how a page looks. <a href="{html.escape(name + '.txt')}">Text
 report</a> · <a href="{html.escape(name + '.json')}">JSON</a></p>
-{''.join(rows)}
+{rows}
 </html>
 """
     common.write_text(os.path.join(out, filename), document, errors='strict')
     return filename
 
 
-def write_reports(target, results, out, name, started, chosen=None, against=None):
-    data = {
+def report_data(target, results, name, started):
+    return {
         'schema_version': SCHEMA_VERSION,
         'tool': report.TOOL,
         'site': target.site,
@@ -1694,106 +1719,90 @@ def write_reports(target, results, out, name, started, chosen=None, against=None
         'screenshots': name,
         'pages': results,
     }
-    if chosen is not None:
-        data['sample'] = [
-            {
-                'url': target.public(urllib.parse.urljoin(target.site, item['page'])),
-                'page': item['page'],
-                'reasons': item['reasons'],
-            }
-            for item in chosen
-        ]
+
+
+def against_pairs(results, against):
+    """The report's pairs against the second source, already marked on each
+    seen width, and the summary that goes under `against`."""
     pairs = []
-    if against is not None:
-        second_results = against['results']
-        second_target = against['target']
-        kind = against['kind']
-        by_url = {pg['url']: pg for pg in second_results}
-        second_errors = second_warnings = 0
-        elements = elements_different = pairs_different = 0
-        for pg in results:
-            match = by_url.get(pg['url'])
-            if match is None:
+    second_results = against['results']
+    second_target = against['target']
+    kind = against['kind']
+    by_url = {pg['url']: pg for pg in second_results}
+    second_errors = second_warnings = 0
+    elements = elements_different = pairs_different = 0
+    for pg in results:
+        match = by_url.get(pg['url'])
+        if match is None:
+            continue
+        second_widths = {w['width']: w for w in match['widths']}
+        for seen in pg['widths']:
+            other = second_widths.get(seen['width'])
+            if other is None:
                 continue
-            second_widths = {w['width']: w for w in match['widths']}
-            for seen in pg['widths']:
-                other = second_widths.get(seen['width'])
-                if other is None:
-                    continue
-                if not (
-                    seen.get('screenshot')
-                    or seen.get('layout')
-                    or other.get('screenshot')
-                    or other.get('layout')
-                ):
-                    continue
-                archive_errors, archive_warnings = findings(seen)
-                other_errors, other_warnings = findings(other)
-                diff = layout_differences(
-                    seen.get('layout') or [], other.get('layout') or []
-                )
-                seen['against'] = {
-                    'status': other['status'],
-                    'final_url': other['final_url'],
-                    'timed_out': other['timed_out'],
-                    'seconds': other['seconds'],
-                    'screenshot': other['screenshot'],
-                    'errors': other_errors,
-                    'warnings': other_warnings,
+            if not (
+                seen.get('screenshot')
+                or seen.get('layout')
+                or other.get('screenshot')
+                or other.get('layout')
+            ):
+                continue
+            archive_errors, archive_warnings = findings(seen)
+            other_errors, other_warnings = findings(other)
+            diff = layout_differences(
+                seen.get('layout') or [], other.get('layout') or []
+            )
+            seen['against'] = {
+                'status': other['status'],
+                'final_url': other['final_url'],
+                'timed_out': other['timed_out'],
+                'seconds': other['seconds'],
+                'screenshot': other['screenshot'],
+                'errors': other_errors,
+                'warnings': other_warnings,
+                'layout': diff,
+            }
+            pairs.append(
+                {
+                    'url': pg['url'],
+                    'width': seen['width'],
+                    'status': seen['status'],
+                    'seconds': seen['seconds'],
+                    'screenshot': seen['screenshot'],
+                    'errors': archive_errors,
+                    'warnings': archive_warnings,
+                    'against_status': other['status'],
+                    'against_seconds': other['seconds'],
+                    'against_screenshot': other['screenshot'],
+                    'against_errors': other_errors,
+                    'against_warnings': other_warnings,
                     'layout': diff,
                 }
-                pairs.append(
-                    {
-                        'url': pg['url'],
-                        'width': seen['width'],
-                        'status': seen['status'],
-                        'seconds': seen['seconds'],
-                        'screenshot': seen['screenshot'],
-                        'errors': archive_errors,
-                        'warnings': archive_warnings,
-                        'against_status': other['status'],
-                        'against_seconds': other['seconds'],
-                        'against_screenshot': other['screenshot'],
-                        'against_errors': other_errors,
-                        'against_warnings': other_warnings,
-                        'layout': diff,
-                    }
-                )
-                second_errors += len(other_errors)
-                second_warnings += len(other_warnings)
-                elements += diff['compared']
-                elements_different += diff['different']
-                pairs_different += bool(diff['different'])
-        pairs_file = write_pairs(out, name, pairs, kind, target.site)
-        data['against'] = {
-            'kind': kind,
-            'site': second_target.site,
-            'source': second_target.source,
-            'private': second_target.private,
-            'blocked_outside': second_target.block_outside,
-            'errors': second_errors,
-            'warnings': second_warnings,
-            'pairs': len(pairs),
-            'pairs_different': pairs_different,
-            'elements_compared': elements,
-            'elements_different': elements_different,
-        }
-        if pairs_file:
-            data['against']['pairs_file'] = pairs_file
-    for pg in results:
-        for seen in pg['widths']:
-            seen.pop('layout', None)
-    if against is not None:
-        for pg in against['results']:
-            for seen in pg['widths']:
-                seen.pop('layout', None)
+            )
+            second_errors += len(other_errors)
+            second_warnings += len(other_warnings)
+            elements += diff['compared']
+            elements_different += diff['different']
+            pairs_different += bool(diff['different'])
+    return pairs, {
+        'kind': kind,
+        'site': second_target.site,
+        'source': second_target.source,
+        'private': second_target.private,
+        'blocked_outside': second_target.block_outside,
+        'errors': second_errors,
+        'warnings': second_warnings,
+        'pairs': len(pairs),
+        'pairs_different': pairs_different,
+        'elements_compared': elements,
+        'elements_different': elements_different,
+    }
+
+
+def page_lines(results):
+    """The per-page part of the text report, and its error and warning counts."""
     errors = warnings = 0
     body = []
-    if chosen:
-        body += ['', 'Sample for screenshots (desktop and phone):']
-        body += [
-            f'  {item["url"]}  {", ".join(item["reasons"])}' for item in data['sample']
-        ]
     for pg in results:
         for seen in pg['widths']:
             e, w = findings(seen)
@@ -1814,55 +1823,64 @@ def write_reports(target, results, out, name, started, chosen=None, against=None
                         f'  behaviour  {behaviour_summary(tests)}  '
                         f'{seen["behaviour"]["seconds"]} s'
                     )
-    if against is not None:
-        second = against_name(against['kind'])
+    return body, errors, warnings
+
+
+def layout_lines(against, pairs, summary, out):
+    second = against_name(against['kind'])
+    body = [
+        '',
+        f'Layout against {second} (for a person to judge; not a pass or fail):',
+    ]
+    if summary.get('pairs_file'):
+        body.append(f'  screenshot pairs: {os.path.join(out, summary["pairs_file"])}')
+    if pairs:
+        body.append(
+            f'  {summary["pairs_different"]} of {len(pairs)} pairs have layout differences; '
+            f'{summary["elements_compared"]} elements compared, '
+            f'{summary["elements_different"]} differences'
+        )
+    else:
+        body.append('  no page was loaded at both widths to compare')
+    for pair in pairs:
+        if not (
+            pair['layout']['different']
+            or pair['against_errors']
+            or pair['against_warnings']
+        ):
+            continue
+        body.append(
+            f'  {pair["url"]}  {pair["width"]}  '
+            f'{pair["screenshot"] or "no screenshot"} | '
+            f'{pair["against_screenshot"] or "no screenshot"}'
+        )
+        diff = pair['layout']
+        if diff['different']:
+            body.append(
+                f'    layout  {diff["different"]} of {diff["compared"]} elements '
+                f'differ ({layout_summary(diff)})'
+            )
+            body += [f'    layout  {layout_text(x, second)}' for x in diff['items']]
+            if diff['more']:
+                body.append(f'    layout  and {diff["more"]} more')
+        body += [f'    {against["kind"]} error  {x}' for x in pair['against_errors']]
         body += [
-            '',
-            f'Layout against {second} (for a person to judge; not a pass or fail):',
+            f'    {against["kind"]} warning  {x}' for x in pair['against_warnings']
         ]
-        if data['against'].get('pairs_file'):
-            body.append(
-                f'  screenshot pairs: {os.path.join(out, data["against"]["pairs_file"])}'
-            )
-        if pairs:
-            body.append(
-                f'  {pairs_different} of {len(pairs)} pairs have layout differences; '
-                f'{elements} elements compared, {elements_different} differences'
-            )
-        else:
-            body.append('  no page was loaded at both widths to compare')
-        for pair in pairs:
-            if not (
-                pair['layout']['different']
-                or pair['against_errors']
-                or pair['against_warnings']
-            ):
-                continue
-            body.append(
-                f'  {pair["url"]}  {pair["width"]}  '
-                f'{pair["screenshot"] or "no screenshot"} | '
-                f'{pair["against_screenshot"] or "no screenshot"}'
-            )
-            diff = pair['layout']
-            if diff['different']:
-                body.append(
-                    f'    layout  {diff["different"]} of {diff["compared"]} elements '
-                    f'differ ({layout_summary(diff)})'
-                )
-                body += [f'    layout  {layout_text(x, second)}' for x in diff['items']]
-                if diff['more']:
-                    body.append(f'    layout  and {diff["more"]} more')
-            body += [
-                f'    {against["kind"]} error  {x}' for x in pair['against_errors']
-            ]
-            body += [
-                f'    {against["kind"]} warning  {x}' for x in pair['against_warnings']
-            ]
-        if pairs and not pairs_different and not second_errors and not second_warnings:
-            body.append(f'  no layout differences in {len(pairs)} pairs')
+    if (
+        pairs
+        and not summary['pairs_different']
+        and not summary['errors']
+        and not summary['warnings']
+    ):
+        body.append(f'  no layout differences in {len(pairs)} pairs')
+    return body
+
+
+def outside_lines(target, results):
     hosts = outside_hosts(results)
-    data.update(errors=errors, warnings=warnings, outside=hosts)
     sent = '' if not target.block_outside else ', not sent'
+    body = []
     for review, title in (
         (
             True,
@@ -1882,14 +1900,59 @@ def write_reports(target, results, out, name, started, chosen=None, against=None
                 f'on {hosts[h]["pages"]} pages  e.g. {hosts[h]["example"]}'
                 for h in listed
             ]
+    return body, hosts
+
+
+def report_head(target, results, data, errors, warnings, hosts, out, name):
     timed = sum(s['timed_out'] for pg in results for s in pg['widths'])
-    head = [
+    return [
         f'check of {target.site} ({target.source}), {data["checked"]}',
         f'{len(results)} pages in {data["seconds"]} s: {errors} errors, {warnings} warnings'
         f'{f", {timed} timed out" if timed else ""}; '
         f'{sum(h["review"] for h in hosts.values())} outside hosts for review, '
         f'{sum(not h["review"] for h in hosts.values())} embedded; screenshots in {os.path.join(out, name)}',
     ]
+
+
+def write_reports(target, results, out, name, started, chosen=None, against=None):
+    data = report_data(target, results, name, started)
+    if chosen is not None:
+        data['sample'] = [
+            {
+                'url': target.public(urllib.parse.urljoin(target.site, item['page'])),
+                'page': item['page'],
+                'reasons': item['reasons'],
+            }
+            for item in chosen
+        ]
+    pairs = []
+    if against is not None:
+        pairs, summary = against_pairs(results, against)
+        pairs_file = write_pairs(out, name, pairs, against['kind'], target.site)
+        if pairs_file:
+            summary['pairs_file'] = pairs_file
+        data['against'] = summary
+    for pg in results:
+        for seen in pg['widths']:
+            seen.pop('layout', None)
+    if against is not None:
+        for pg in against['results']:
+            for seen in pg['widths']:
+                seen.pop('layout', None)
+    body = []
+    if chosen:
+        body += ['', 'Sample for screenshots (desktop and phone):']
+        body += [
+            f'  {item["url"]}  {", ".join(item["reasons"])}' for item in data['sample']
+        ]
+    page_body, errors, warnings = page_lines(results)
+    body += page_body
+    if against is not None:
+        body += layout_lines(against, pairs, data['against'], out)
+    outside, hosts = outside_lines(target, results)
+    body += outside
+    data.update(errors=errors, warnings=warnings, outside=hosts)
+    head = report_head(target, results, data, errors, warnings, hosts, out, name)
     if not body:
         body = ['', 'Nothing to report.']
     text = '\n'.join(head + ([''] if body[0] else []) + body) + '\n'
@@ -1900,6 +1963,47 @@ def write_reports(target, results, out, name, started, chosen=None, against=None
     )
     common.write_text(os.path.join(out, name + '.txt'), text, errors='strict')
     return data, text
+
+
+def run_sources(target, pages, full, shots, jobs, count, against):
+    """Check TARGET's pages and, when AGAINST is given, the sample from the
+    second source. Returns the first results and the second source's report
+    dict, or None."""
+    results = asyncio.run(
+        check_all(
+            target,
+            pages,
+            set(full),
+            shots,
+            jobs,
+            count,
+            '.candidate' if against else '',
+            against is not None,
+            True,
+        )
+    )
+    if against is None:
+        return results, None
+    kind, second_target = against
+    paired = [p for p in pages if p in set(full)]
+    second = {
+        'kind': kind,
+        'target': second_target,
+        'results': asyncio.run(
+            check_all(
+                second_target,
+                paired,
+                set(full),
+                shots,
+                jobs,
+                count,
+                f'.{kind}',
+                True,
+                False,
+            )
+        ),
+    }
+    return results, second
 
 
 def run(
@@ -1926,8 +2030,7 @@ def run(
     started = time.monotonic()
     # Only the sample is compared, so only the sample is loaded from the
     # second source (and nothing more is asked of a WordPress that answers).
-    paired = [p for p in pages if p in set(full)] if against else []
-    total = len(pages) + len(paired)
+    total = len(pages) + (len([p for p in pages if p in set(full)]) if against else 0)
     done = 0
 
     def count(_done, _total):
@@ -1935,39 +2038,7 @@ def run(
         done += 1
         progress(done, total)
 
-    results = asyncio.run(
-        check_all(
-            target,
-            pages,
-            set(full),
-            shots,
-            jobs,
-            count,
-            '.candidate' if against else '',
-            against is not None,
-            True,
-        )
-    )
-    second = None
-    if against is not None:
-        kind, second_target = against
-        second = {
-            'kind': kind,
-            'target': second_target,
-            'results': asyncio.run(
-                check_all(
-                    second_target,
-                    paired,
-                    set(full),
-                    shots,
-                    jobs,
-                    count,
-                    f'.{kind}',
-                    True,
-                    False,
-                )
-            ),
-        }
+    results, second = run_sources(target, pages, full, shots, jobs, count, against)
     return write_reports(target, results, out, name, started, chosen, second)
 
 
@@ -1982,6 +2053,88 @@ def sample_size(value):
     if number < 1:
         raise argparse.ArgumentTypeError('must be at least 1')
     return number
+
+
+def select_pages(archive, site, size, page):
+    """The pages to check, the sample loaded from the second source, and the
+    sample's reasons; PAGE (when given) is checked whole."""
+    if page:
+        return list(page), list(page), None
+    pages = pages_of(archive)
+    chosen = sample(archive, site, size, pages)
+    return pages, [item['page'] for item in chosen], chosen
+
+
+def live_listing(site, archive):
+    """The site's listed live archive to compare with, or None with the
+    reason printed."""
+    try:
+        listed = sites.find(sites.load(), site)
+    except sites.Unknown as e:
+        print(
+            f'--against live needs the site in the list: {e}',
+            file=sys.stderr,
+        )
+        return None
+    if not listed.archive or not os.path.isdir(listed.archive):
+        print(
+            '--against live: there is no archive to compare with at '
+            + (listed.archive or '(none)'),
+            file=sys.stderr,
+        )
+        return None
+    if os.path.realpath(listed.archive) == os.path.realpath(archive):
+        print(
+            '--against live: this is the live archive itself; '
+            'check the candidate next to it',
+            file=sys.stderr,
+        )
+        return None
+    return listed
+
+
+def wordpress_install(site, archive):
+    """The WordPress install to compare with, or None with the reason
+    printed."""
+    try:
+        install = install_of(archive)
+    except report.Unusable as e:
+        print(f'--against wordpress: {e}', file=sys.stderr)
+        return None
+    if not os.path.isdir(install):
+        print(
+            '--against wordpress: there is no WordPress install to compare '
+            f'with at {install}',
+            file=sys.stderr,
+        )
+        return None
+    try:
+        served = sites.find(sites.load(), site)
+    except sites.Unknown:
+        served = None
+    if served is not None and served.status == 'live':
+        print(
+            f'--against wordpress: {site} is served by its archive now, so '
+            'WordPress no longer answers it there; use --against live',
+            file=sys.stderr,
+        )
+        return None
+    return install
+
+
+def page_progress(tty):
+    """Progress on stderr: every tenth page, and the last one."""
+
+    def progress(done, total):
+        if tty and (done == total or done % 10 == 0):
+            print(
+                f'\rchecked {done} of {total} pages',
+                end='\n' if done == total else '',
+                file=sys.stderr,
+                flush=True,
+            )
+
+    return progress
 
 
 def check_archive(
@@ -2019,72 +2172,18 @@ def check_archive(
     except report.Unusable as e:
         print(f'{archive} is not an archive this tool can read: {e}', file=sys.stderr)
         return 2
-    if page:
-        pages, full, chosen = list(page), list(page), None
-    else:
-        size = pages
-        pages = pages_of(archive)
-        chosen = sample(archive, site, size, pages)
-        full = [item['page'] for item in chosen]
+    pages, full, chosen = select_pages(archive, site, pages, page)
     out, name = out or state_dir(), report_name(site, tag)
     listed = install = None
     if against == 'live':
-        try:
-            listed = sites.find(sites.load(), site)
-        except sites.Unknown as e:
-            print(
-                f'--against live needs the site in the list: {e}',
-                file=sys.stderr,
-            )
-            return 2
-        if not listed.archive or not os.path.isdir(listed.archive):
-            print(
-                '--against live: there is no archive to compare with at '
-                + (listed.archive or '(none)'),
-                file=sys.stderr,
-            )
-            return 2
-        if os.path.realpath(listed.archive) == os.path.realpath(archive):
-            print(
-                '--against live: this is the live archive itself; '
-                'check the candidate next to it',
-                file=sys.stderr,
-            )
+        listed = live_listing(site, archive)
+        if listed is None:
             return 2
     elif against == 'wordpress':
-        try:
-            install = install_of(archive)
-        except report.Unusable as e:
-            print(f'--against wordpress: {e}', file=sys.stderr)
+        install = wordpress_install(site, archive)
+        if install is None:
             return 2
-        if not os.path.isdir(install):
-            print(
-                '--against wordpress: there is no WordPress install to compare '
-                f'with at {install}',
-                file=sys.stderr,
-            )
-            return 2
-        try:
-            served = sites.find(sites.load(), site)
-        except sites.Unknown:
-            served = None
-        if served is not None and served.status == 'live':
-            print(
-                f'--against wordpress: {site} is served by its archive now, so '
-                'WordPress no longer answers it there; use --against live',
-                file=sys.stderr,
-            )
-            return 2
-    tty = sys.stderr.isatty()
-
-    def progress(done, total):
-        if tty and (done == total or done % 10 == 0):
-            print(
-                f'\rchecked {done} of {total} pages',
-                end='\n' if done == total else '',
-                file=sys.stderr,
-                flush=True,
-            )
+    progress = page_progress(sys.stderr.isatty())
 
     def stop(signum, frame):
         raise KeyboardInterrupt
@@ -2168,7 +2267,7 @@ def check_archive(
     return 1 if data['errors'] else 0
 
 
-def main(argv=None):
+def parser():
     ap = argparse.ArgumentParser(
         description="What a browser sees on an archive's pages."
     )
@@ -2223,6 +2322,11 @@ def main(argv=None):
     ap.add_argument(
         '--tag', default='', help='added to the report name, e.g. .candidate'
     )
+    return ap
+
+
+def main(argv=None):
+    ap = parser()
     a = ap.parse_args(argv)
     if a.jobs < 1:
         ap.error('--jobs must be at least 1')
