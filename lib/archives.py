@@ -582,7 +582,7 @@ class _Restore:
             return False
         return True
 
-    def verify(self):
+    def record(self):
         """Record the restored folder, or say how to record it by hand."""
         import sites as sitelist
 
@@ -640,6 +640,6 @@ def restore(base, site):
         code = step()
         if code is not None:
             return code
-    if not r.reload() or not r.verify():
+    if not r.reload() or not r.record():
         return 1
     r.finish()
