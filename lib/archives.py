@@ -43,6 +43,7 @@ REPORTS = [
     'php-links.txt',
     'soft404.txt',
     'offsite.txt',
+    'unmarked.txt',
     'fixes.txt',
     'modernize.txt',
     'videos.txt',

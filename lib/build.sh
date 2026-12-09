@@ -1308,7 +1308,12 @@ for name in sys.stdin:
 print(left)
 ' "$HOST" "$URLPATH"
 ) || LEFT=0
-UNMARKED=$(grep -rL 'Static archive of' "$SITE" --include='*.html' | wc -l || true)
+# Any *.html file can lack the note: not only posts and pages, but whatever a
+# plugin uploaded under wp-content/ (it has no <head> to stamp, or is not a page
+# at all). Name them, relative to the archive root and sorted, as unmarked.txt.
+grep -rL 'Static archive of' "$SITE" --include='*.html' |
+  sed "s#^$SITE/##" | LC_ALL=C sort > "$WORK/unmarked.txt" || true
+UNMARKED=$(grep -c . "$WORK/unmarked.txt" || true)
 # Every post and page WordPress lists as published must exist in the copy,
 # whatever the theme's menus, pagination or archives happen to link to.
 python3 -I - "$WORK/urls.txt" "$MIRROR" > "$WORK/unpublished.txt" << 'PY'
@@ -1391,7 +1396,7 @@ report() {
   echo "  symbolic links:       ${INV_LINKS_COPIED:-0} copied as files, ${INV_LINKS_LEFT_OUT:-0} left out   (.archive/links.txt)"
   echo "  random order:         $RANDOM_ORDER shortcodes   (a new order on every build; .archive/random-order.txt says where to edit)"
   echo "  pages still naming wp-json/xmlrpc/feed: $LEFT"
-  echo "  pages without the static-archive marker: $UNMARKED"
+  echo "  HTML files without the static-archive marker: $UNMARKED   (any .html file, not only pages; .archive/unmarked.txt)"
 }
 
 # A deploy refused at step 3h: the build never goes where nginx serves. It is
@@ -1418,7 +1423,7 @@ refuse() {
 #     folder: a deploy that is refused never reaches $OUT, which nginx may be
 #     serving (a rebuild), so nothing it holds is public even for a moment.
 mkdir -p "$SITE/.archive"
-cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected.txt,redirects.tsv,routes.json,videos.txt,restored.txt,fixes.txt,sitefixes.txt,rotation.txt,modernize.txt,external.txt,unpublished.txt,urls.txt,random-order.txt,inventory.txt,inventory-pending.txt,inventory-excluded.txt,links.txt,links-left-out.txt} "$SITE/.archive/" 2> /dev/null || true
+cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected.txt,redirects.tsv,routes.json,videos.txt,restored.txt,fixes.txt,sitefixes.txt,rotation.txt,modernize.txt,external.txt,unpublished.txt,urls.txt,random-order.txt,unmarked.txt,inventory.txt,inventory-pending.txt,inventory-excluded.txt,links.txt,links-left-out.txt} "$SITE/.archive/" 2> /dev/null || true
 [[ -f $FIXES_FILE ]] && cp "$FIXES_FILE" "$SITE/.archive/fix-list.txt"
 # Hard-linked files share permissions with the live install, so leave those alone.
 find "$SITE" -type d -exec chmod u=rwx,g=rx,o=rx {} +
