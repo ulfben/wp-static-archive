@@ -45,7 +45,9 @@ one off, everywhere or for some files, when it breaks something there:
 
 import argparse, fnmatch, hashlib, html, os, posixpath, re, shutil, sys, urllib.parse, urllib.request
 
-import common
+# lib/ itself, which `python3 -I` leaves off the path: common.py is next to this.
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import common  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument(
