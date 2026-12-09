@@ -73,11 +73,17 @@ fixes_log, missing, php = [], set(), set()
 
 
 def site_rest(url):
-    """The part of URL below this archive's path, or None if URL is elsewhere."""
+    """The part of URL below this archive's path, or None if URL is elsewhere.
+
+    An http(s) or scheme-relative link on this site's host; the archive's
+    path is matched without regard to case, as WordPress does."""
     u = urllib.parse.urlsplit(url)
-    if not u.netloc or common.host_key(u.netloc) != HOST:
+    if u.scheme not in ('', 'http', 'https') or not u.netloc:
         return None
-    if not (u.path == SUB or u.path.startswith(SUB + '/')):
+    if common.host_key(u.netloc) != HOST:
+        return None
+    path = u.path.lower()
+    if not (path == SUB.lower() or path.startswith(SUB.lower() + '/')):
         return None
     rest = u.path[len(SUB) :].lstrip('/')
     if u.query:
