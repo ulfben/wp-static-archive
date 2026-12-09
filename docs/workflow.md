@@ -111,7 +111,7 @@ look at first:
 | `protected.txt` | Pages that were password-protected in WordPress: left out with a note (`PROTECTED_CONTENT=skip`, the default) or kept behind basic auth (`archive`), plus pages a fix list protects. |
 | `links.txt` | Symbolic links in the install. None is kept (a web server follows them anywhere): a link to an ordinary file the archive has becomes a copy of it; one to a folder, outside the install, or to a file the archive leaves out or holds back (`notes.txt` → `wp-config.php`) is left out. If a page needs one, copy the file into place under that name. |
 | `soft404.txt`, `offsite.txt` | Files and pages dropped because the live site answered them with an error page or a redirect elsewhere. |
-| `redirects.tsv` | Old addresses that need an nginx redirect to the page's real address. |
+| `redirects.tsv` | Old addresses that need an nginx redirect to the page's real address, including a post's trackback address (WordPress sends it to the post). |
 | `routes.json` | Everything the web server must do beyond serving files: redirects (from the Redirection plugin and from `redirects.tsv`), basic-auth paths, plain-permalink and pagination mapping, Flash links to the `.mp4`. The nginx block is generated from it; another server's configuration could be too. |
 | `external.txt` | Links to other sites, grouped by host: what each does today and its Wayback snapshot. Hosts marked `DECIDE` need a rule ([external-links.md](external-links.md)). |
 | `wget.log` | The raw mirror log, for when something above makes no sense. |

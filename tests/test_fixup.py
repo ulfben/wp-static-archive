@@ -72,6 +72,25 @@ class Fixup(ArchiveFixture):
         )
         self.assertNotIn('speaker/jane-doe/index.html:', fixes)
 
+    def test_a_trackback_link_is_a_redirect_not_a_missing_page(self):
+        # WordPress answers a post's trackback address with a redirect to the
+        # post. The mirror rejects the address (it also takes a POST), so the
+        # link has no file; it must become a redirect, not a broken link.
+        page = self.site / 'trackback-links/index.html'
+        page.parent.mkdir()
+        page.write_text(
+            '<a href="../post/trackback/">trackbacks</a> '
+            '<a href="../post/trackback">trackbacks, no slash</a>',
+            encoding='utf-8',
+        )
+        out = self.fixup()
+        self.assertEqual('0', out['MISSING'])
+        redirects = slurp(self.reports / 'redirects.tsv')
+        self.assertIn('/2010/post/trackback/\t/2010/post/', redirects)
+        self.assertIn('/2010/post/trackback\t/2010/post/', redirects)
+        # The link stays as it was: the server's redirect answers it.
+        self.assertIn('href="../post/trackback/"', page.read_text(encoding='utf-8'))
+
     def test_a_generated_stylesheet_linked_with_its_query(self):
         # wget saved style.php?ver=1.2 as style.php@ver=1.2.css and converted the
         # links it rewrote; a page it did not convert still has the original.

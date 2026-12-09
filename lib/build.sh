@@ -864,6 +864,10 @@ rm -f "$WORK/probe.html"
 #     a path segment starting with "www." is never a page of the site, and
 #     WordPress redirected one to an unrelated page, saved under that path.
 #     fixup.py adds the missing http:// after the mirror.
+#     Trackback addresses (/(post)/trackback/) are rejected too: they also take
+#     a POST, and a GET can answer trackback XML instead of the post. WordPress
+#     redirects a linked GET to the post, so fixup.py records that redirect;
+#     without it the link would be reported missing.
 #     No cookies: every page is saved as a first-time visitor saw it. With
 #     wget's default cookie jar, a theme's style switcher (?color=light sets
 #     a cookie that styles every later page) gave each page whichever style
