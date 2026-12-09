@@ -148,26 +148,28 @@ printf '<p>An uploaded file, not a WordPress page.</p>\n' \
   > "$install/wp-content/uploads/plugin-upload.html"
 # A build reads WordPress over HTTP: no matching nginx config, and an output dir
 # that does not end in the URL path (the README's first example).
+# A '#' in the output path used to corrupt the relative paths in unmarked.txt.
+anywhere_out='/tmp/out#archive'
 mkdir -p /tmp/no-nginx
-NGINX_DIR=/tmp/no-nginx only_build /tmp/out > /tmp/anywhere.log 2>&1 ||
+NGINX_DIR=/tmp/no-nginx only_build "$anywhere_out" > /tmp/anywhere.log 2>&1 ||
   {
     cat /tmp/anywhere.log
-    fail 'a build without nginx config into /tmp/out failed'
+    fail "a build without nginx config into $anywhere_out failed"
   }
-grep -Fq 'Original page content.' /tmp/out/about/index.html || fail '/tmp/out lacks the About page'
+grep -Fq 'Original page content.' "$anywhere_out/about/index.html" || fail "$anywhere_out lacks the About page"
 if ! grep -Fq 'routes.json says what a server must do' /tmp/anywhere.log ||
   grep -Fq 'location ^~' /tmp/anywhere.log; then
   cat /tmp/anywhere.log
-  fail 'a build into /tmp/out printed an nginx block'
+  fail "a build into $anywhere_out printed an nginx block"
 fi
 python3 -c 'import json, sys; r = json.load(open(sys.argv[1]))
 assert r["status"] == "built" and r["protected_content"] == "skip", r
 assert r["counts"]["protected_skipped"] == 1 and r["counts"]["protected_paths"] == 0, r["counts"]
 assert r["counts"]["random_order"] == 1, r["counts"]' \
-  /tmp/out/.archive/report.json || fail '/tmp/out report.json is wrong'
-grep -Fxq 'wp-content/uploads/plugin-upload.html' /tmp/out/.archive/unmarked.txt ||
+  "$anywhere_out/.archive/report.json" || fail "$anywhere_out report.json is wrong"
+grep -Fxq 'wp-content/uploads/plugin-upload.html' "$anywhere_out/.archive/unmarked.txt" ||
   {
-    cat /tmp/out/.archive/unmarked.txt
+    cat "$anywhere_out/.archive/unmarked.txt"
     fail 'unmarked.txt does not name the uploaded HTML file'
   }
 grep -Fq 'HTML files without the static-archive marker: 1' /tmp/anywhere.log ||
@@ -177,18 +179,18 @@ python3 -c 'import json, sys; r = json.load(open(sys.argv[1]))
 assert r["counts"]["unmarked_pages"] == 1, r["counts"]
 assert r["deploy"]["ready"] and not r["deploy"]["errors"], r["deploy"]
 assert any("unmarked.txt" in w for w in r["deploy"]["warnings"]), r["deploy"]' \
-  /tmp/out/.archive/report.json || fail 'report.json does not warn about the unmarked file'
+  "$anywhere_out/.archive/report.json" || fail 'report.json does not warn about the unmarked file'
 rm -f "$install/wp-content/uploads/plugin-upload.html"
-if ! grep -Fq "[gallery ids=\"$red\" orderby=\"rand\" link=\"file\"]" /tmp/out/.archive/random-order.txt ||
-  ! grep -Fq 'wp-admin/post.php?post=' /tmp/out/.archive/random-order.txt; then
-  cat /tmp/out/.archive/random-order.txt
+if ! grep -Fq "[gallery ids=\"$red\" orderby=\"rand\" link=\"file\"]" "$anywhere_out/.archive/random-order.txt" ||
+  ! grep -Fq 'wp-admin/post.php?post=' "$anywhere_out/.archive/random-order.txt"; then
+  cat "$anywhere_out/.archive/random-order.txt"
   fail 'random-order.txt does not list the shuffled gallery'
 fi
 # Protected content is opt-in: by default the page keeps a note, not its text.
-! grep -Fq 'Protected archive text.' /tmp/out/protected/index.html ||
+! grep -Fq 'Protected archive text.' "$anywhere_out/protected/index.html" ||
   fail 'a default build archived the protected text'
-if ! grep -Fq 'not part of this archive' /tmp/out/protected/index.html ||
-  grep -Fq 'action=postpass' /tmp/out/protected/index.html; then
+if ! grep -Fq 'not part of this archive' "$anywhere_out/protected/index.html" ||
+  grep -Fq 'action=postpass' "$anywhere_out/protected/index.html"; then
   fail 'the protected page did not get the note in place of the password box'
 fi
 # Refused before anything is written: inside the install (by a relative path
@@ -211,12 +213,14 @@ grep -Fq 'inside it' /tmp/refused.log || {
   fail 'symlinked output refused for another reason'
 }
 # A second build replaces its own earlier archive.
-NGINX_DIR=/tmp/no-nginx only_build /tmp/out > /tmp/anywhere.log 2>&1 ||
+NGINX_DIR=/tmp/no-nginx only_build "$anywhere_out" > /tmp/anywhere.log 2>&1 ||
   {
     cat /tmp/anywhere.log
-    fail 'rebuilding /tmp/out failed'
+    fail "rebuilding $anywhere_out failed"
   }
-rm -rf /tmp/out /tmp/precious /tmp/install-link
+[[ -f $anywhere_out/.archive/unmarked.txt && ! -s $anywhere_out/.archive/unmarked.txt ]] ||
+  fail 'the rebuilt archive should have an empty unmarked.txt'
+rm -rf "$anywhere_out" /tmp/precious /tmp/install-link
 
 echo '=== Symbolic links in the install: copies or left out, never followed ==='
 # nginx follows a link wherever it points: notes.txt -> wp-config.php would serve

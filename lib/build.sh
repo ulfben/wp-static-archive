@@ -1315,9 +1315,11 @@ print(left)
 # Any *.html file can lack the note: not only posts and pages, but whatever a
 # plugin uploaded under wp-content/ (it has no <head> to stamp, or is not a page
 # at all). Name them, relative to the archive root and sorted, as unmarked.txt.
-grep -rL 'Static archive of' "$SITE" --include='*.html' |
-  sed "s#^$SITE/##" | LC_ALL=C sort > "$WORK/unmarked.txt" || true
-UNMARKED=$(grep -c . "$WORK/unmarked.txt" || true)
+(
+  cd -- "$SITE" || exit
+  grep -rL --include='*.html' 'Static archive of' . || [[ $? -eq 1 ]]
+) | sed 's#^\./##' | LC_ALL=C sort > "$WORK/unmarked.txt"
+UNMARKED=$(wc -l < "$WORK/unmarked.txt")
 # Every post and page WordPress lists as published must exist in the copy,
 # whatever the theme's menus, pagination or archives happen to link to.
 python3 -I - "$WORK/urls.txt" "$MIRROR" > "$WORK/unpublished.txt" << 'PY'
