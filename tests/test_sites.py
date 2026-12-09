@@ -93,8 +93,13 @@ class List(unittest.TestCase):
                 'https://conf.example/2015/', '/srv/wp/2015', '/srv/static/2015', 'live'
             ),
         )
-        text = open(os.path.join(self.config, 'sites'), encoding='utf-8').read()
+        path = os.path.join(self.config, 'sites')
+        text = open(path, encoding='utf-8').read()
         self.assertTrue(text.startswith('# Sites archived by wp-static-archive'))
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        self.assertEqual(
+            [n for n in os.listdir(self.config) if n.startswith('.sites.')], []
+        )
 
     def test_a_hand_edited_list_is_read_and_a_broken_line_named(self):
         path = os.path.join(self.config, 'sites')

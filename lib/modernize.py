@@ -927,12 +927,8 @@ def fetch(url):
     key = os.path.join(a.cache, hashlib.sha1(url.encode()).hexdigest())
     if not os.path.isfile(key):
         req = urllib.request.Request(url, headers={'User-Agent': FONT_UA})
-        with (
-            urllib.request.urlopen(req, timeout=30) as r,
-            open(key + '.tmp', 'wb') as fh,
-        ):
-            shutil.copyfileobj(r, fh)
-        os.replace(key + '.tmp', key)
+        with urllib.request.urlopen(req, timeout=30) as r:
+            common.write_atomic(key, r.read())
     return key
 
 

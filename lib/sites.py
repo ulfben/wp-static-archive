@@ -23,9 +23,13 @@ host when that matches exactly one site.
                         or is inside it)
 """
 
-import argparse, difflib, glob, os, re, sys, tempfile
+import argparse, difflib, glob, os, re, sys
 from collections.abc import Callable, Iterable, Sequence
 from typing import Literal, NamedTuple, TypeGuard
+
+# lib/ itself, which `python3 -I` leaves off the path: common.py is next to this.
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import common  # noqa: E402
 
 Status = Literal['built', 'live']
 STATUSES: tuple[Status, ...] = ('built', 'live')
@@ -137,12 +141,10 @@ def load(config: str | os.PathLike[str] | None = None) -> list[Site]:
 def save(sites: Iterable[Site], config: str | os.PathLike[str] | None = None) -> None:
     path = list_file(config)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.sites.')
-    with os.fdopen(fd, 'w', encoding='utf-8') as fh:
-        fh.write(HEADER)
-        for s in sorted(sites, key=lambda s: s.name):
-            fh.write('\t'.join(s) + '\n')
-    os.replace(tmp, path)
+    text = HEADER + ''.join(
+        '\t'.join(s) + '\n' for s in sorted(sites, key=lambda s: s.name)
+    )
+    common.write_atomic(path, text, errors='strict', mode=0o600)
 
 
 def record(

@@ -44,6 +44,7 @@ https://archive.org/account/s3.php. They are never printed.
 import argparse, configparser, html, http.client, json, os, re, sys, time
 import urllib.error, urllib.parse, urllib.request
 
+import common
 import report as reports
 import sites as sitelist
 
@@ -414,10 +415,7 @@ def call_patiently(url, data=None):
 
 def save_state():
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
-    tmp = STATE + '.tmp'
-    with open(tmp, 'w', encoding='utf-8') as fh:
-        json.dump(state, fh, indent=0)
-    os.replace(tmp, STATE)
+    common.write_atomic(STATE, json.dumps(state, indent=0), errors='strict')
 
 
 GAVE_UP = (
