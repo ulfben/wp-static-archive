@@ -1,6 +1,11 @@
 """wp-static-archive: the command line. Every call starts with a command."""
 
-import argparse, difflib, getpass, os, sys, tempfile
+import argparse
+import difflib
+import getpass
+import os
+import sys
+import tempfile
 from typing import Callable, NamedTuple
 
 import archives

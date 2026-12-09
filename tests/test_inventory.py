@@ -1,6 +1,10 @@
 """lib/inventory.py: which files an archive publishes and which need a decision."""
 
-import os, subprocess, sys, tempfile, unittest
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
 
 from tests.archive_fixture import ROOT
 

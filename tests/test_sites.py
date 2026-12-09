@@ -1,6 +1,9 @@
 """lib/sites.py: the list of sites, short names, and the one-time import from nginx."""
 
-import os, sys, tempfile, unittest
+import os
+import sys
+import tempfile
+import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'lib'))

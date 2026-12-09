@@ -1,7 +1,17 @@
 """lib/archives.py: compare --strict, candidates and restore, on made-up archives
 and a made-up nginx dir (for restore's block)."""
 
-import contextlib, io, json, os, re, shutil, subprocess, sys, tempfile, time, unittest
+import contextlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
 from unittest.mock import Mock, patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

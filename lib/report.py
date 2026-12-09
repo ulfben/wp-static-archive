@@ -21,7 +21,10 @@ the rules can say "ready" where a deploy would refuse. A missing, unreadable or
 unknown report is never a pass.
 """
 
-import argparse, json, os, sys
+import argparse
+import json
+import os
+import sys
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TypedDict, cast
 

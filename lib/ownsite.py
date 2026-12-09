@@ -7,7 +7,9 @@ While a static path is rebuilt, WordPress answers only requests with the token
 the Python steps use open_url().
 """
 
-import os, urllib.parse, urllib.request
+import os
+import urllib.parse
+import urllib.request
 
 HEADER = 'X-WP-Static-Archive'
 

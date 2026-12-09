@@ -1,6 +1,15 @@
 """Every script at least parses: bash, Python and PHP."""
 
-import ast, glob, os, py_compile, re, shutil, subprocess, sys, tempfile, unittest
+import ast
+import glob
+import os
+import py_compile
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PYTHON = [os.path.join(ROOT, 'wp-static-archive')] + glob.glob(

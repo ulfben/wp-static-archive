@@ -41,13 +41,22 @@ private: chmod 600), or from the internetarchive tool's ia.ini. Get them at
 https://archive.org/account/s3.php. They are never printed.
 """
 
-import argparse, configparser, html, http.client, json, os, re, sys, time
-import urllib.error, urllib.parse, urllib.request
+import argparse
+import configparser
+import html
+import http.client
+import json
+import os
+import re
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 import common
 import report as reports
 import sites as sitelist
-
 
 CONFIG = os.environ.get('WP_STATIC_ARCHIVE_CONFIG') or os.path.join(
     os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'),

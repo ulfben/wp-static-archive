@@ -8,16 +8,17 @@ import inspect
 import io
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import common  # noqa: E402
-from tests.archive_fixture import ArchiveFixture, ROOT, slurp
+
+from tests.archive_fixture import ROOT, ArchiveFixture, slurp
 
 
 class Fixup(ArchiveFixture):

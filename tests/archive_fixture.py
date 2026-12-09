@@ -4,16 +4,15 @@ import contextlib
 import io
 import json
 import os
-from pathlib import Path
 import runpy
 import shutil
+import sys
 import tempfile
 import unittest
-from unittest.mock import patch
-import warnings
-
-import sys
 import urllib.request
+import warnings
+from pathlib import Path
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

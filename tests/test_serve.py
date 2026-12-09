@@ -8,7 +8,6 @@ import base64
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import signal
 import subprocess
@@ -19,6 +18,7 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 from tests.archive_fixture import ROOT, nginx_here, write_archive
 

@@ -2,7 +2,8 @@
 """wp-static-archive: retire WordPress installs as static HTML archives.
 Run `wp-static-archive help`. The code is in lib/ (cli.py first)."""
 
-import os, sys
+import os
+import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), 'lib'))
 from cli import main  # noqa: E402

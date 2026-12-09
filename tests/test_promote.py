@@ -6,7 +6,15 @@ candidate whose files changed after it was built.
 nginx, pgrep and curl are stand-ins (scripts on PATH): the test is of what
 build.sh does with their answers. The real thing is in the end-to-end tests."""
 
-import json, os, re, shutil, stat, subprocess, tempfile, time, unittest
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+import time
+import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(ROOT, 'lib', 'build.sh')

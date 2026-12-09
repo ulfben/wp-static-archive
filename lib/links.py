@@ -44,8 +44,22 @@ live archive, with no budget, to prepare a rebuild of many sites. Running it
 twice changes nothing the second time.
 """
 
-import argparse, calendar, concurrent.futures, csv, datetime, html, json, os, re, socket, ssl, sys, time
-import urllib.error, urllib.parse, urllib.request
+import argparse
+import calendar
+import concurrent.futures
+import csv
+import datetime
+import html
+import json
+import os
+import re
+import socket
+import ssl
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
 
 # lib/ itself, which `python3 -I` leaves off the path: common.py is next to this.
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))

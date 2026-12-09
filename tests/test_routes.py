@@ -8,11 +8,11 @@ UPDATE_EXPECTED=1 python3 -m unittest tests.test_routes, then review the diff.
 import json
 import os
 import re
-from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 
 from tests.archive_fixture import ROOT
 

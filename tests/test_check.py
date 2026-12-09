@@ -10,15 +10,15 @@ import contextlib
 import io
 import json
 import os
-from pathlib import Path
 import signal
 import stat
 import subprocess
 import sys
 import tempfile
 import time
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from tests.archive_fixture import ROOT, nginx_here, write_archive
@@ -26,8 +26,8 @@ from tests.archive_fixture import ROOT, nginx_here, write_archive
 sys.path.insert(0, os.path.join(ROOT, 'lib'))
 import archives  # noqa: E402
 import check  # noqa: E402
-import common  # noqa: E402
 import cli  # noqa: E402
+import common  # noqa: E402
 import sites  # noqa: E402
 
 SITE = 'https://example.org/2010/'
