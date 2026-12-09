@@ -14,6 +14,7 @@ every call site.
 import os
 import secrets
 import stat
+import urllib.parse
 from collections.abc import Iterator, Sequence
 from typing import NamedTuple
 
@@ -24,6 +25,29 @@ class Site(NamedTuple):
     root: str
     url: str
     sub: str
+
+    @property
+    def host(self) -> str:
+        return host_key(urllib.parse.urlsplit(self.url).netloc)
+
+
+def host_key(host: str) -> str:
+    """The canonical key for "is this the site's own host?".
+
+    Lowercase; strip one trailing dot; strip a leading www.; drop :80 and
+    :443; keep any other port. A URL is still built and printed from the
+    original host string.
+    """
+    host = (host or '').strip().lower()
+    name, sep, port = host.rpartition(':')
+    if not sep or not (port == '' or port.isdigit()):
+        name, port = host, ''
+    if name.endswith('.'):
+        name = name[:-1]
+    name = name.removeprefix('www.')
+    if port in ('80', '443'):
+        port = ''
+    return name + (':' + port if port else '')
 
 
 def _prepare(path: str | os.PathLike[str]) -> str:

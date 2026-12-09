@@ -43,6 +43,10 @@ import urllib.parse
 import urllib.request
 from html.parser import HTMLParser
 
+# lib/ itself, which `python3 -I` leaves off the path: common.py is next to this.
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import common  # noqa: E402
+
 HELPER = os.path.join(os.path.dirname(os.path.realpath(__file__)), 'wp-helper.php')
 REPORTS = os.path.join(
     os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'),
@@ -304,7 +308,7 @@ class Site:
             root,
             others,
         )
-        self.ours = {h.lower().removeprefix('www.') for h, *_ in others}
+        self.ours = {common.host_key(h) for h, *_ in others}
         self.name = host + path.rstrip('/')
         self.url = f'https://{host}{path}'
         self.lines, self.problems, self.counts = [], 0, {}
@@ -373,10 +377,7 @@ class Site:
     def rel_of(self, url):
         """(path inside this site, query) for a URL on this site, else None."""
         s = urllib.parse.urlsplit(url)
-        host = (s.hostname or '').lower()
-        if host.startswith('www.'):
-            host = host[4:]
-        if host != self.host.lower().removeprefix('www.'):
+        if common.host_key(s.netloc) != common.host_key(self.host):
             return None
         if not (s.path + '/').startswith(self.path) and s.path != self.path.rstrip('/'):
             return None
@@ -573,7 +574,7 @@ class Site:
         if r is None:
             if BARE_DOMAIN.match(ref):
                 return
-            host = (s.hostname or '').lower().removeprefix('www.')
+            host = common.host_key(s.netloc)
             if host in self.ours:
                 cross.setdefault(
                     urllib.parse.urlunsplit(('https', s.netloc, s.path, s.query, '')),
@@ -628,9 +629,9 @@ class Site:
         """Whether the archived site a URL points into has the file in its install
         (so the archive lost it) rather than never having had it."""
         s = urllib.parse.urlsplit(url)
-        host = (s.hostname or '').lower().removeprefix('www.')
+        host = common.host_key(s.netloc)
         for h, path, wp, _ in self.others:
-            if h.lower().removeprefix('www.') == host and s.path.startswith(path):
+            if common.host_key(h) == host and s.path.startswith(path):
                 return bool(find_file(wp, urllib.parse.unquote(s.path[len(path) :]))[0])
         return True  # not an archived site: cannot tell, so report it
 
