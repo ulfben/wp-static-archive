@@ -184,9 +184,14 @@ class Archive(unittest.TestCase):
         data['extra'] = {'kept': True}
         self.put('report.json', json.dumps(data))
         self.assertEqual(self.check('--url', URL).returncode, 0)
+        os.chmod(path, 0o640)
         report.set_status(self.dir, 'live')
         with open(path, encoding='utf-8') as fh:
             self.assertEqual(json.load(fh), data | {'status': 'live'})
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o640)
+        self.assertEqual(
+            [n for n in os.listdir(os.path.dirname(path)) if n.endswith('.tmp')], []
+        )
 
     def test_owner_is_the_reports_site(self):
         self.write(pages=3)

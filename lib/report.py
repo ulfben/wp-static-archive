@@ -25,6 +25,10 @@ import argparse, json, os, sys
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TypedDict, cast
 
+# lib/ itself, which `python3 -I` leaves off the path: common.py is next to this.
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import common  # noqa: E402
+
 SCHEMA = 1  # bump when a field changes meaning or goes away; adding one is fine
 TOOL = 'wp-static-archive'
 
@@ -204,10 +208,9 @@ def set_status(archive: str | os.PathLike[str], status: str) -> None:
     r = load(archive)
     r['status'] = status
     path = os.path.join(archive, '.archive', 'report.json')
-    with open(path + '.new', 'w', encoding='utf-8') as fh:
-        json.dump(r, fh, indent=2, ensure_ascii=False)
-        fh.write('\n')
-    os.replace(path + '.new', path)
+    common.write_atomic(
+        path, json.dumps(r, indent=2, ensure_ascii=False) + '\n', errors='strict'
+    )
 
 
 def write(archive: str | os.PathLike[str]) -> None:

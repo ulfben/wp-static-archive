@@ -269,9 +269,7 @@ def load_cache(name):
 
 
 def save_cache(name, data):
-    tmp = os.path.join(a.cache, name + '.tmp')
-    json.dump(data, open(tmp, 'w', encoding='utf-8'))
-    os.replace(tmp, os.path.join(a.cache, name))
+    common.write_atomic(os.path.join(a.cache, name), json.dumps(data), errors='strict')
 
 
 LIVE = load_cache('live.json')
