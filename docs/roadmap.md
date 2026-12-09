@@ -279,6 +279,16 @@ After phase 5, no new features until this is done:
   candidate, verify, check, promote, restore. Run on a copy of a production
   server, where restore put the site back as it was; then candidate,
   verify and promote on every site of the production server itself.
+- [ ] **The code cleaned up** ([#115](https://github.com/ulfben/wp-static-archive/issues/115)).
+  Shared helpers in `lib/common.py` instead of copies, modules that can be
+  imported and tested, library code that raises instead of exiting, shorter
+  functions, consistent style, and a `build.sh` that runs the steps while
+  Python does the HTML work. Every step is one PR that changes no
+  behaviour: CI, and real sites built before and after with byte-identical
+  output. Two steps change behaviour on purpose, each in its own PR with a
+  release-note line: one rule for "the same host" in every stage, and exit
+  status 2 for every usage error. The steps and their order are in the
+  issue.
 - [ ] **Someone new.** Someone who has never seen the tool archives a site of
   their own from the README and docs/workflow.md alone, with us watching
   where they get stuck. Both test sites so far were made by people who know
