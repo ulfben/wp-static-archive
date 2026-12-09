@@ -142,6 +142,10 @@ fi
 
 echo '=== Build anywhere, without nginx config, and refuse unsafe output dirs ==='
 only_build() { timeout --kill-after=5s 90s ./wp-static-archive build "$url" --install "$install" --output "$1"; }
+# An HTML file a plugin uploaded: no <head> to stamp and not a post or page, but
+# it is copied to the archive and must be named in unmarked.txt.
+printf '<p>An uploaded file, not a WordPress page.</p>\n' \
+  > "$install/wp-content/uploads/plugin-upload.html"
 # A build reads WordPress over HTTP: no matching nginx config, and an output dir
 # that does not end in the URL path (the README's first example).
 mkdir -p /tmp/no-nginx
@@ -161,6 +165,20 @@ assert r["status"] == "built" and r["protected_content"] == "skip", r
 assert r["counts"]["protected_skipped"] == 1 and r["counts"]["protected_paths"] == 0, r["counts"]
 assert r["counts"]["random_order"] == 1, r["counts"]' \
   /tmp/out/.archive/report.json || fail '/tmp/out report.json is wrong'
+grep -Fxq 'wp-content/uploads/plugin-upload.html' /tmp/out/.archive/unmarked.txt ||
+  {
+    cat /tmp/out/.archive/unmarked.txt
+    fail 'unmarked.txt does not name the uploaded HTML file'
+  }
+grep -Fq 'HTML files without the static-archive marker: 1' /tmp/anywhere.log ||
+  fail 'the summary does not count the unmarked HTML file'
+# The list is a warning, not a refusal: a deploy of this build would go ahead.
+python3 -c 'import json, sys; r = json.load(open(sys.argv[1]))
+assert r["counts"]["unmarked_pages"] == 1, r["counts"]
+assert r["deploy"]["ready"] and not r["deploy"]["errors"], r["deploy"]
+assert any("unmarked.txt" in w for w in r["deploy"]["warnings"]), r["deploy"]' \
+  /tmp/out/.archive/report.json || fail 'report.json does not warn about the unmarked file'
+rm -f "$install/wp-content/uploads/plugin-upload.html"
 if ! grep -Fq "[gallery ids=\"$red\" orderby=\"rand\" link=\"file\"]" /tmp/out/.archive/random-order.txt ||
   ! grep -Fq 'wp-admin/post.php?post=' /tmp/out/.archive/random-order.txt; then
   cat /tmp/out/.archive/random-order.txt

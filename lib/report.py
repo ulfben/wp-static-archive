@@ -33,7 +33,7 @@ WARN = (
     ('missing', 'broken local links (missing.txt)'),
     ('php_links', 'links to PHP scripts (php-links.txt)'),
     ('wordpress_links_left', 'pages still naming wp-json, xmlrpc or feed'),
-    ('unmarked_pages', 'pages without the archive note'),
+    ('unmarked_pages', 'HTML files without the archive note (unmarked.txt)'),
     ('protected_not_unlocked', 'protected pages not unlocked (protected.txt)'),
     ('flash_videos_failed', 'Flash videos not converted (videos.txt)'),
     ('shortcodes_failed', 'lost shortcodes not restored'),

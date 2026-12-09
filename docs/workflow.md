@@ -86,7 +86,7 @@ The run ends with a summary like:
   scripts modernized:   38 files
   site fix rules:       2 (0 matched nothing)
   ...
-  pages without the static-archive marker: 0
+  HTML files without the static-archive marker: 0   (any .html file, not only pages; .archive/unmarked.txt)
 ```
 
 ## 2. Read the reports
@@ -102,6 +102,7 @@ look at first:
 | `unpublished.txt` | Published posts and pages the copy lacks. Must be empty before going live; the tool refuses otherwise. |
 | `missing.txt` | Links to files or pages that do not exist in the archive. Each one is either lost (restore it), a typo (fix list), or dead on the live site too (decide: fix or leave). |
 | `php-links.txt` | Links to PHP scripts, which cannot run in a static copy (forms, search, old download counters). |
+| `unmarked.txt` | HTML files that did not get the archive note, one path per line. Any `.html` file counts, not only WordPress posts and pages: a plugin can upload one under `wp-content/`, and a file without a `<head>` cannot be stamped. Decide whether it belongs: a plugin's upload usually goes (`remove: <path>` in the fix list); one you keep can stay with the warning. |
 | `sitefixes.txt` | How often each fix-list rule matched. A rule that matched nothing usually means a typo or a changed page. |
 | `fixes.txt` | Every automatic link repair. Skim it for repairs that look wrong. |
 | `modernize.txt` | Every script that was removed or replaced, per page. If one of these changes breaks a page, turn that rule off for it in the fix list (`skip:`, [fix-lists.md](fix-lists.md)). |
