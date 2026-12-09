@@ -2,6 +2,8 @@
 with UPDATE_EXPECTED=1 python3 -m unittest tests.test_fixup, then review the diff.
 """
 
+import contextlib
+import importlib.util
 import inspect
 import io
 import json
@@ -9,6 +11,9 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
+import unittest
+import warnings
 from unittest.mock import patch
 
 from tests.archive_fixture import ArchiveFixture, ROOT, slurp
@@ -385,3 +390,68 @@ class Fixup(ArchiveFixture):
                 self.fixup('--stage', 'restore', wp=no_shortcodes)
                 self.assertEqual(b'video', restored.read_bytes())
                 self.assertEqual(links, source.stat().st_nlink)
+
+
+class Importable(unittest.TestCase):
+    def test_import_parses_nothing_and_does_no_work(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                '-c',
+                f'import sys; sys.path.insert(0, {str(Path(ROOT) / "lib")!r}); '
+                'import fixup',
+            ],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+        )
+        self.assertEqual('', result.stdout)
+        self.assertEqual('', result.stderr)
+        self.assertEqual(0, result.returncode)
+
+    def test_main_twice_starts_clean(self):
+        spec = importlib.util.spec_from_file_location(
+            'fixup_under_test', str(Path(ROOT) / 'lib' / 'fixup.py')
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        fixture = Fixup(methodName='runTest')
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        argv = [
+            '--site',
+            str(fixture.site),
+            '--sub',
+            '/2010',
+            '--url',
+            'https://example.org/2010/',
+            '--wp',
+            str(fixture.install),
+            '--idmap',
+            str(fixture.fixture / 'idmap.tsv'),
+            '--fixes',
+            str(fixture.fixes),
+            '--reports',
+            str(fixture.reports),
+        ]
+
+        def build():
+            out, err = io.StringIO(), io.StringIO()
+            with (
+                contextlib.redirect_stdout(out),
+                contextlib.redirect_stderr(err),
+                warnings.catch_warnings(),
+            ):
+                warnings.simplefilter('ignore', ResourceWarning)
+                self.assertEqual(0, module.main(argv))
+            self.assertEqual('', err.getvalue())
+            return dict(line.split('=', 1) for line in out.getvalue().splitlines())
+
+        first = build()
+        self.assertNotEqual('0', first['FIXES'])
+        self.assertEqual(int(first['FIXES']), len(module.fixes_log))
+        second = build()
+        self.assertEqual('0', second['FIXES'])
+        self.assertEqual([], module.fixes_log)
+        self.assertEqual(int(second['MISSING']), len(module.missing))
+        self.assertEqual(int(second['PHPLINKS']), len(module.php))
