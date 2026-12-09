@@ -618,14 +618,15 @@ def main(argv=None):
             else serve(a.archive, kept=kept, nginx=a.nginx)
         )
         with served as s:
+            server = 'Apache' if a.apache else 'nginx'
             print(
                 f'{s.url}\nprotected pages: user {s.user}, password {s.password}\n'
-                f'logs and configuration: {s.work}\nServing until interrupted (Ctrl-C).',
+                f'{server.lower()} logs: {s.work}\nServing until interrupted (Ctrl-C).',
                 flush=True,
             )
             try:
                 s.process.wait()
-                print('the server stopped:\n' + s.log(), file=sys.stderr)
+                print(f'{server} stopped:\n' + s.log(), file=sys.stderr)
                 return 1
             except KeyboardInterrupt:
                 return 0
