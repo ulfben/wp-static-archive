@@ -30,8 +30,11 @@ The tool has two halves:
    files can't do on their own (redirects, password-protected pages, old
    query-string addresses).
 2. **Deploying** it, the automated swap from WordPress to the archive, is
-   currently implemented for nginx only. With another web server you deploy
-   by hand; see [Serving it with another web server](#serving-it-with-another-web-server).
+   implemented for nginx. For Apache, the tool writes an `.htaccess` with
+   every rule from `routes.json`, and `check --server apache` tests the
+   archive under a private Apache; you put the files in place yourself
+   ([docs/workflow.md](docs/workflow.md#serving-an-archive-with-apache)).
+   For other servers, see [Serving it with another web server](#serving-it-with-another-web-server).
 
 ## What it does
 
@@ -76,6 +79,8 @@ The tool has two halves:
 - [wp-cli](https://wp-cli.org/), the `wp` command
 - ffmpeg, only for sites with Flash video (`.flv`, `.f4v`)
 - To deploy: nginx serving the site, and sudo
+- To serve with Apache instead: Apache 2.4 with `mod_rewrite`, `mod_alias`
+  and the basic-auth modules, and `AllowOverride All` for the archive's folder
 - For `check` only: [Playwright](https://playwright.dev/python/) for Python,
   with its Chromium (no other command needs them)
 
@@ -97,6 +102,10 @@ explains one. The full walkthrough, from first build to going live, is
 [docs/workflow.md](docs/workflow.md): how to read the reports, check the pages
 and fix what you find. Archive one site at a time, and build a few times
 before you deploy.
+
+Every command exits with status 0 when it succeeded, 1 when it failed or
+found a problem, and 2 when it was used wrongly or the archive can't be
+served (a missing folder, a broken sites list, an unreadable report).
 
 ### First build
 
