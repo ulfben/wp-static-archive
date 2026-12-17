@@ -18,7 +18,13 @@ from unittest.mock import patch
 
 import common  # noqa: E402
 
-from tests.archive_fixture import ROOT, ArchiveFixture, slurp
+from tests.archive_fixture import (
+    CASE_SENSITIVE,
+    NOT_CASE_SENSITIVE,
+    ROOT,
+    ArchiveFixture,
+    slurp,
+)
 
 
 class Fixup(ArchiveFixture):
@@ -43,6 +49,7 @@ class Fixup(ArchiveFixture):
             **stubs,
         )
 
+    @unittest.skipUnless(CASE_SENSITIVE, NOT_CASE_SENSITIVE)  # Photo.jpg vs photo.JPG
     def test_link_repairs(self):
         out = self.fixup()
         self.assert_expected('links/index.html', 'styles/main.css', 'styles/copied.css')
@@ -112,6 +119,7 @@ class Fixup(ArchiveFixture):
         # The link stays as it was: the server's redirect answers it.
         self.assertIn('href="../post/trackback/"', page.read_text(encoding='utf-8'))
 
+    @unittest.skipUnless(CASE_SENSITIVE, NOT_CASE_SENSITIVE)  # Photo.jpg vs photo.JPG
     def test_each_repair_kind_and_the_order_between_them(self):
         # One page, one reference per kind, plus the cases where two kinds
         # could both match: the resolver order must pick the same one as the
@@ -366,6 +374,7 @@ class Fixup(ArchiveFixture):
         )
         self.assertEqual('0', self.fixup()['ROTATED'])  # a rebuild finds nothing more
 
+    @unittest.skipUnless(CASE_SENSITIVE, NOT_CASE_SENSITIVE)  # Photo.jpg vs photo.JPG
     def test_archive_writes_use_common_and_leave_hard_links_intact(self):
         # The files the run changes. How many times each is written is the
         # code's business; what matters is that every write goes through the

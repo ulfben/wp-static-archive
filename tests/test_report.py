@@ -16,6 +16,8 @@ sys.path.insert(0, os.path.join(ROOT, 'lib'))
 import ownsite  # noqa: E402
 import report  # noqa: E402
 
+from tests.archive_fixture import NO_UNIX_MODES  # noqa: E402
+
 URL = 'https://example.org/2015/'
 
 
@@ -196,7 +198,8 @@ class Archive(unittest.TestCase):
         report.set_status(self.dir, 'live')
         with open(path, encoding='utf-8') as fh:
             self.assertEqual(json.load(fh), data | {'status': 'live'})
-        self.assertEqual(os.stat(path).st_mode & 0o777, 0o640)
+        if not NO_UNIX_MODES:
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o640)
         self.assertEqual(
             [n for n in os.listdir(os.path.dirname(path)) if n.endswith('.tmp')], []
         )

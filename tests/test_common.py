@@ -11,6 +11,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, 'lib'))
 import common  # noqa: E402
 
+from tests.archive_fixture import CASE_SENSITIVE, NO_UNIX_MODES, NOT_CASE_SENSITIVE  # noqa: E402
+
 
 class Common(unittest.TestCase):
     def setUp(self):
@@ -58,7 +60,8 @@ class Common(unittest.TestCase):
         os.chmod(path, 0o640)
         common.write_atomic(path, 'new')
         self.assertEqual(path.read_text(encoding='utf-8'), 'new')
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
+        if not NO_UNIX_MODES:
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o640)
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ['report.json'])
 
     def test_atomic_write_does_not_write_through_a_hard_link(self):
@@ -90,6 +93,7 @@ class Common(unittest.TestCase):
         self.file('two/page.htm')
         self.assertEqual(list(common.walk_pages(self.root)), [str(page)])
 
+    @unittest.skipUnless(CASE_SENSITIVE, NOT_CASE_SENSITIVE)
     def test_file_walk_can_ignore_suffix_case(self):
         upper = self.file('PAGE.HTML')
         lower = self.file('page.html')

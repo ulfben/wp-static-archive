@@ -616,14 +616,14 @@ class ProtectedCount(unittest.TestCase):
                 json.dumps({'protected': ['/a/', '/b/']}), encoding='utf-8'
             )
             p = run('protected-count', '--routes', routes_file)
-            self.assertEqual(b'2\n', p.stdout)
+            self.assertEqual([b'2'], p.stdout.splitlines())
 
     def test_an_empty_list_is_zero(self):
         with tempfile.TemporaryDirectory() as tmp:
             routes_file = Path(tmp) / 'routes.json'
             routes_file.write_text(json.dumps({'protected': []}), encoding='utf-8')
             p = run('protected-count', '--routes', routes_file)
-            self.assertEqual(b'0\n', p.stdout)
+            self.assertEqual([b'0'], p.stdout.splitlines())
 
     def test_a_missing_file_fails(self):
         p = subprocess.run(
