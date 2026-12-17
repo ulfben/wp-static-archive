@@ -17,6 +17,19 @@ from unittest.mock import patch
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def _case_sensitive():
+    """Whether files can differ only by letter case (not on Windows or, by
+    default, macOS). Tests of letter-case repairs need it."""
+    with tempfile.TemporaryDirectory() as d:
+        open(os.path.join(d, 'a'), 'w').close()
+        return not os.path.exists(os.path.join(d, 'A'))
+
+
+CASE_SENSITIVE = _case_sensitive()
+NOT_CASE_SENSITIVE = 'needs a file system where names can differ only by letter case'
+NO_UNIX_MODES = os.name != 'posix'  # Windows has no Unix permission bits
+
+
 def slurp(f):
     with open(f, encoding='utf-8') as fh:
         return fh.read()

@@ -92,6 +92,9 @@ class Pieces(unittest.TestCase):
             self.assertIn('"/run/x', line)
         self.assertNotIn('user ', conf)
 
+    @unittest.skipIf(
+        os.name != 'posix', 'the Apache config names the Unix user and group'
+    )
     def test_apache_config_listens_on_loopback_and_writes_only_in_its_folder(self):
         conf = serve.apache_config(
             '/run/x',

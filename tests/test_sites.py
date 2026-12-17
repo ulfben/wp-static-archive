@@ -11,6 +11,8 @@ import common  # noqa: E402
 import sites  # noqa: E402
 from sites import Site  # noqa: E402
 
+from tests.archive_fixture import NO_UNIX_MODES  # noqa: E402
+
 
 def site(url, status='live'):
     return Site(url, '/srv/wp', '/srv/static', status)
@@ -100,7 +102,8 @@ class List(unittest.TestCase):
         path = os.path.join(self.config, 'sites')
         text = open(path, encoding='utf-8').read()
         self.assertTrue(text.startswith('# Sites archived by wp-static-archive'))
-        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        if not NO_UNIX_MODES:
+            self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
         self.assertEqual(
             [n for n in os.listdir(self.config) if n.startswith('.sites.')], []
         )

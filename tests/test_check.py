@@ -653,7 +653,7 @@ class Pieces(unittest.TestCase):
             text,
             f"""\
 check of https://example.org/2010/ (example.org_2010, served privately), 2026-12-09T12:00:00+00:00
-2 pages in 5 s: 2 errors, 2 warnings, 1 timed out; 1 outside hosts for review, 0 embedded; screenshots in {out}/example.org_2010
+2 pages in 5 s: 2 errors, 2 warnings, 1 timed out; 1 outside hosts for review, 0 embedded; screenshots in {out / 'example.org_2010'}
 
 Sample for screenshots (desktop and phone):
   https://example.org/2010/index.html  front page
@@ -666,7 +666,7 @@ https://example.org/2010/sub/index.html  phone  HTTP 200  2.0 s  sub.desktop.can
   warning  timed out after 2.0 s; what was seen so far is listed
 
 Layout against the live archive (for a person to judge; not a pass or fail):
-  screenshot pairs: {out}/example.org_2010.pairs.html
+  screenshot pairs: {out / 'example.org_2010.pairs.html'}
   1 of 1 pairs have layout differences; 1 elements compared, 1 differences
   https://example.org/2010/index.html  desktop  index.desktop.candidate.png | index.desktop.live.png
     layout  1 of 1 elements differ (1 added)
