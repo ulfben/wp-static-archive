@@ -165,6 +165,19 @@ class Annotate(unittest.TestCase):
     def test_image_link_not_annotated(self):
         self.assertIn('<img src="logo.png" alt=""></a>,', self.index)
 
+    def test_button_not_annotated(self):
+        # an "(archived)" after a button would break the row of buttons
+        self.assertIn(
+            '<a class="wp-block-button__link wp-element-button" href="http://studio.example/">'
+            'Visit the studio</a></div>',
+            self.index,
+        )
+        self.assertIn(
+            '<a class="wp-element-button" href="http://studio.example/">Again</a></div>',
+            self.index,
+        )
+        self.assertIn('left as it was (button)', self.r.report())
+
     def test_script_and_comment_untouched(self):
         self.assertIn(
             """document.write('<a href="http://studio.example/">in a script</a>');""",
