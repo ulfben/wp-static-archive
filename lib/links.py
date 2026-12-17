@@ -168,6 +168,13 @@ def epoch(ts):
 A_TAG = re.compile(r'<a\b([^>]*)>(.*?)</a>', re.I | re.S)
 HREF = re.compile(r"""(\bhref\s*=\s*)(["'])(.*?)\2""", re.I | re.S)
 SNAP_CLASS = 'archive-snapshot'
+# WordPress's button links (the Buttons block, and theme.json's element
+# button). An "(archived)" after a button lands in the row of buttons and
+# breaks it, so buttons are left as they are, like image links.
+BUTTON = re.compile(
+    r"""\bclass\s*=\s*(["'])[^"']*?\b(?:wp-block-button__link|wp-element-button)\b""",
+    re.I,
+)
 WAS = 'data-archive-was'  # on links this step changed: the original address
 SNAP_LINK = re.compile(r'\s?<a class="' + SNAP_CLASS + r'"[^>]*>.*?</a>', re.S)
 SCRIPT = re.compile(r'<script\b.*?</script>|<!--.*?-->', re.I | re.S)
@@ -644,6 +651,9 @@ class Run:
                 return f'<a{attrs} {WAS}="{html.escape(u, quote=True)}">{inner}</a>'
             if not is_text:
                 self.done_by_link[f, u] = 'left as it was (image link)'
+                return m.group(0)
+            if BUTTON.search(attrs):
+                self.done_by_link[f, u] = 'left as it was (button)'
                 return m.group(0)
             self.done_by_link[f, u] = 'archived copy added'
             self.counts['annotated'] += 1

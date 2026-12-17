@@ -82,6 +82,9 @@ across them.
   The page's CSS shows it as a small icon in the link colour; the text is
   hidden but still read by screen readers, and the title gives the date on
   hover. `wp-static-archive verify` ignores these when it compares text.
+  Links that are an image or a WordPress button get none: next to a button
+  it would land in the row of buttons and break it. A dead one is still
+  pointed at its snapshot.
 - A link that was changed keeps its original address in `data-archive-was`,
   so nothing is lost and a later build or a person can undo it.
 
