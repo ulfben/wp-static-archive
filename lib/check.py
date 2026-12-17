@@ -70,7 +70,8 @@ the page may need it to work or look right. Exit 2 if the check can't run
 SIGTERM, SIGHUP), it cleans up and exits 130.
 
 Needs Playwright (Python) with its Chromium, which nothing else in the tool
-does; run this with the Python they are installed for.
+does. Run without it, the check starts again with the Python of
+~/.local/share/wp-static-archive/venv when that is there (docs/workflow.md).
 """
 
 import argparse
@@ -120,12 +121,40 @@ INSTALL = (
     '  python3 -m venv ~/.local/share/wp-static-archive/venv\n'
     '  ~/.local/share/wp-static-archive/venv/bin/pip install playwright\n'
     '  ~/.local/share/wp-static-archive/venv/bin/playwright install chromium\n'
-    'and run the check with ~/.local/share/wp-static-archive/venv/bin/python. If Chromium '
+    'and run the check again: it uses that Python when it is there. If Chromium '
     "won't start, it lacks system libraries: sudo ~/.local/share/wp-static-archive/venv/bin/"
     'playwright install-deps chromium'
 )
+VENV = '~/.local/share/wp-static-archive/venv/bin/python'  # where INSTALL puts it
+VENV_MARK = 'WP_STATIC_ARCHIVE_VENV'  # set on the restart, so it happens once
 BODY = re.compile(r'<body\b[^>]*>', re.IGNORECASE | re.DOTALL)
 BODY_CLASS = re.compile(r'\bclass\s*=\s*["\']([^"\']*)', re.IGNORECASE | re.DOTALL)
+
+
+def run_in_venv():
+    """Without Playwright: start this command again with VENV's Python, so
+    `wp-static-archive check` works without naming it. Only for this tool's
+    own scripts, once, and only if that Python is there and isn't this one.
+    Returns if it can't; on success it doesn't return."""
+    python = os.path.expanduser(VENV)
+    root = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+    script = os.path.realpath(sys.argv[0]) if sys.argv and sys.argv[0] else ''
+    if (
+        os.environ.get(VENV_MARK)
+        or script
+        not in (os.path.join(root, 'wp-static-archive'), os.path.realpath(__file__))
+        or os.path.abspath(sys.executable) == python
+        or not os.access(python, os.X_OK)
+    ):
+        return
+    flags = ['-I'] if sys.flags.isolated else []
+    os.environ[VENV_MARK] = '1'
+    sys.stdout.flush()
+    sys.stderr.flush()
+    try:
+        os.execv(python, [python, *flags, script, *sys.argv[1:]])
+    except OSError:
+        del os.environ[VENV_MARK]
 
 
 def state_dir():
@@ -2165,6 +2194,7 @@ def check_archive(
     try:
         import playwright.async_api  # noqa: F401
     except ImportError:
+        run_in_venv()
         print(INSTALL.format(python=sys.executable), file=sys.stderr)
         return 2
     try:

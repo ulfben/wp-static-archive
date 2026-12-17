@@ -459,10 +459,55 @@ class Pieces(unittest.TestCase):
         err = io.StringIO()
         with (
             patch.dict(sys.modules, {'playwright': None, 'playwright.async_api': None}),
+            patch.object(check, 'VENV', '/nowhere/venv/bin/python'),
             contextlib.redirect_stderr(err),
         ):
             self.assertEqual(check.main(['/nowhere']), 2)
         self.assertIn('pip install playwright', err.getvalue())
+
+    def without_playwright(self, script, env=None):
+        """Run check.main as SCRIPT would, with no Playwright and a venv
+        Python in place; the os.execv calls it made, and stderr."""
+        with tempfile.TemporaryDirectory() as tmp:
+            python = os.path.join(tmp, 'python')
+            Path(python).write_text('')
+            os.chmod(python, 0o755)
+            err = io.StringIO()
+            with (
+                patch.dict(
+                    sys.modules, {'playwright': None, 'playwright.async_api': None}
+                ),
+                patch.dict(os.environ),
+                patch.object(check, 'VENV', python),
+                patch.object(sys, 'argv', [script, 'check', '/nowhere']),
+                patch.object(check.os, 'execv') as execv,
+                contextlib.redirect_stderr(err),
+            ):
+                os.environ.pop(check.VENV_MARK, None)
+                os.environ.update(env or {})
+                code = check.main(['/nowhere'])
+                marked = os.environ.get(check.VENV_MARK)
+            return python, execv, code, marked, err.getvalue()
+
+    def test_without_playwright_it_starts_again_with_the_venv_python(self):
+        script = os.path.join(ROOT, 'wp-static-archive')
+        python, execv, _, marked, _ = self.without_playwright(script)
+        execv.assert_called_once_with(python, [python, script, 'check', '/nowhere'])
+        self.assertEqual(marked, '1')
+
+    def test_it_starts_again_only_once(self):
+        script = os.path.join(ROOT, 'wp-static-archive')
+        _, execv, code, _, err = self.without_playwright(script, {check.VENV_MARK: '1'})
+        execv.assert_not_called()
+        self.assertEqual(code, 2)
+        self.assertIn('pip install playwright', err)
+
+    def test_it_starts_again_only_as_its_own_scripts(self):
+        _, execv, code, _, _ = self.without_playwright(
+            os.path.join(ROOT, 'tests', 'test_check.py')
+        )
+        execv.assert_not_called()
+        self.assertEqual(code, 2)
 
     def test_a_usage_error_maps_to_status_2_with_the_usual_message(self):
         err = io.StringIO()
