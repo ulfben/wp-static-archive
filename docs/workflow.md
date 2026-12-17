@@ -51,12 +51,9 @@ python3 -m venv ~/.local/share/wp-static-archive/venv
 sudo ~/.local/share/wp-static-archive/venv/bin/playwright install-deps chromium
 ```
 
-The last line installs the system libraries Chromium needs. Then run `check`
-with that environment's Python:
-
-```sh
-~/.local/share/wp-static-archive/venv/bin/python ~/bin/wp-static-archive check 2015
-```
+The last line installs the system libraries Chromium needs. `check` finds
+that environment on its own: when the Python it runs with has no Playwright,
+it starts again with `~/.local/share/wp-static-archive/venv/bin/python`.
 
 A server without them can run `check --public` from another machine instead.
 
