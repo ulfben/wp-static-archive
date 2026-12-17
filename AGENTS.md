@@ -13,8 +13,8 @@ This file adds the rules for changing the tool itself.
   leave it to the person, or ask first. So is `restore`. `candidate` (a
   rebuild of a live site into a folder next to it) changes nothing the public
   sees, but it needs sudo for a temporary nginx route: ask first too.
-  `list`, `compare`, `snapshot`, `inventory` and `verify` only read (a snapshot writes
-  hard links into a new folder).
+  `list`, `compare`, `snapshot`, `inventory`, `verify` and `links` only read (a snapshot writes
+  hard links into a new folder; `links` writes only the link cache and its report).
 - **Never move, replace or edit a folder nginx serves.** A live archive is in
   `<archive>.builds/<time>/<path>`, the folder its block's `root` names (the
   list of sites records it). Publishing goes through a new folder and the

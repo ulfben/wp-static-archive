@@ -1,9 +1,13 @@
 """wp-static-archive: the command line. Every call starts with a command."""
 
 import argparse
+import contextlib
 import difflib
 import getpass
+import io
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 from typing import Callable, NamedTuple
@@ -386,6 +390,34 @@ COMMANDS = (
         exit_code=2,
     ),
     Command(
+        'links',
+        'Look up Wayback Machine snapshots for links to other sites, with no time limit.',
+        which_archive,
+        (
+            (
+                '  links [SITE...] [--candidate [--dir DIR]]',
+                '                                 look up every Wayback Machine snapshot the next',
+                '                                 build of each site will want, with no time',
+                '                                 limit, so the build waits for none (no sudo;',
+                '                                 changes no page; can run beside a build)',
+            ),
+        ),
+        detail=(
+            'Checks the links each archive makes to other sites and looks up the\n'
+            'Wayback Machine snapshots that EXTERNAL_LINKS and the host rules call for,\n'
+            'as a build does, but with no time limit (LINK_LOOKUP_MINUTES). The answers\n'
+            "go to the build's cache (CACHE_DIR/links), so the next build or deploy\n"
+            'only applies them. Pages are never changed. Run it after a build whose\n'
+            'summary said lookups did not fit, while you read the reports, in the\n'
+            'background if you like (nohup wp-static-archive links 2015 &): it takes\n'
+            'no lock, and a build running at the same time keeps its answers too.\n'
+            "Needs the site's WordPress install for the pages' dates (a snapshot is\n"
+            'looked up for when the page was written). A site named may be built or\n'
+            'live; with no SITE, every live site. Report, as a build would write it:\n'
+            '~/.local/state/wp-static-archive/links/<host>_<path>.txt.'
+        ),
+    ),
+    Command(
         'submit',
         'Submit live archives to the Wayback Machine.',
         lambda c: None,
@@ -451,6 +483,7 @@ _OVERVIEW_PARTS = (
     ('inventory', 0),
     ('verify', 0),
     ('check', 0),
+    ('links', 0),
     ('submit', 0),
     ('list', 0),
     ('import-nginx', 0),
@@ -822,6 +855,114 @@ def do_check(a, known):
     return status
 
 
+def page_dates(install):
+    """post_date,post_type,url of every published post and page, as the build
+    reads them (lib/build.sh, step 3a), or None when WordPress can't say."""
+    try:
+        p = subprocess.run(
+            [
+                'wp',
+                'post',
+                'list',
+                '--post_type=any',
+                '--post_status=publish',
+                '--fields=post_date,post_type,url',
+                '--format=csv',
+                '--skip-themes',
+            ],
+            cwd=install,
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+        )
+    except OSError:
+        return None
+    if p.returncode:
+        return None
+    return ''.join(p.stdout.splitlines(keepends=True)[1:])
+
+
+def do_links(a, known):
+    """Fill the link cache for each archive's next build: the build's own
+    lib/links.py, report only and with no time limit."""
+    os.environ['USER_AGENT'] = f'wp-static-archive/{VERSION}'  # as lib/build.sh sets it
+    import links
+
+    mode = submit.config_value('EXTERNAL_LINKS', 'keep')
+    if mode == 'off':
+        print(
+            'EXTERNAL_LINKS is off: builds check no links, so there is nothing to look up'
+        )
+        return 0
+    hosts = submit.config_value(
+        'LINK_HOSTS', os.path.join(sitelist.config_dir(), 'link-hosts.txt')
+    )
+    cache = os.path.join(
+        submit.config_value(
+            'CACHE_DIR',
+            os.path.join(
+                os.environ.get('XDG_CACHE_HOME') or os.path.expanduser('~/.cache'),
+                'wp-static-archive',
+            ),
+        ),
+        'links',
+    )
+    reports = archives.state_dir('links')
+    status = 0
+    for s in archives_for(known, a):
+        dates = page_dates(s.install) if os.path.isdir(s.install) else None
+        if dates is None:
+            print(
+                f'error: {s.name}: WordPress at {s.install} did not list its pages, whose'
+                " dates the lookups need (wp post list); a site's WordPress must still answer",
+                file=sys.stderr,
+            )
+            status = 1
+            continue
+        with tempfile.TemporaryDirectory(prefix='wsa-links-') as work:
+            common.write_text(
+                os.path.join(work, 'dates.csv'), dates, errors='surrogateescape'
+            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                links.main(
+                    [
+                        '--site',
+                        s.archive,
+                        '--sub',
+                        '/' + s.sub if s.sub else '',
+                        '--url',
+                        s.url,
+                        '--reports',
+                        work,
+                        '--dates',
+                        os.path.join(work, 'dates.csv'),
+                        '--mode',
+                        mode,
+                        '--hosts',
+                        hosts,
+                        '--cache',
+                        cache,
+                        '--budget',
+                        '0',
+                        '--report-only',
+                    ]
+                )
+            counts = dict(
+                line.split('=', 1) for line in out.getvalue().split() if '=' in line
+            )
+            report_file = os.path.join(
+                reports, f'{s.host}_{s.sub.replace("/", "_")}'.rstrip('_') + '.txt'
+            )
+            shutil.copyfile(os.path.join(work, 'external.txt'), report_file)
+        print(
+            f'{s.name}: {counts.get("EXT_LINKS", "0")} links to other sites checked,'
+            f' {counts.get("EXT_UNDECIDED", "0")} hosts need a decision; report: {report_file}'
+        )
+    return status
+
+
 def do_inventory(a, known):
     archives.inventory(
         archives_for(known, a),
@@ -916,6 +1057,7 @@ def main(argv=None):
         'inventory': do_inventory,
         'verify': do_verify,
         'check': do_check,
+        'links': do_links,
     }
     try:
         known = sitelist.load()

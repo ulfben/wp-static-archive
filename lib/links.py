@@ -39,14 +39,16 @@ most --budget minutes (default 5; 0 for no limit) on lookups, dead links
 first. Links still waiting are left as they were and the next run continues.
 Live checks are cached for a week and snapshots for good (--cache), so
 rebuilds are fast and polite to other sites. --report-only fills the cache and
-writes the report without changing any page: run it on a hard-link copy of a
-live archive, with no budget, to prepare a rebuild of many sites. Running it
-twice changes nothing the second time.
+writes the report without changing any page; `wp-static-archive links` runs it
+with no budget, so a build that follows has nothing left to wait for. Runs
+share the cache: each save keeps what another run saved in the meantime.
+Running it twice changes nothing the second time.
 """
 
 import argparse
 import calendar
 import concurrent.futures
+import contextlib
 import csv
 import datetime
 import html
@@ -204,10 +206,39 @@ def load_cache(run, name):
         return {}
 
 
+@contextlib.contextmanager
+def cache_lock(folder):
+    """Hold the cache folder's lock while a save reads and writes it."""
+    try:
+        import fcntl
+    except ImportError:  # not a POSIX system: nothing to lock against
+        yield
+        return
+    path = os.path.join(folder, '.lock')
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    except PermissionError:
+        fd = os.open(path, os.O_RDONLY)  # another user's lock file: flock still works
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def save_cache(run, name, data):
-    common.write_atomic(
-        os.path.join(run.args.cache, name), json.dumps(data), errors='strict'
-    )
+    """Write data to the cache, keeping what another run (a build, or `links`
+    in the background) saved since this one read it: of two answers for one
+    address the newer wins. data gets the other run's answers too."""
+    with cache_lock(run.args.cache):
+        merged = load_cache(run, name)
+        for k, v in data.items():
+            if k not in merged or v.get('t', 0) >= merged[k].get('t', 0):
+                merged[k] = v
+        common.write_atomic(
+            os.path.join(run.args.cache, name), json.dumps(merged), errors='strict'
+        )
+    data.update(merged)
 
 
 PARKED = re.compile(
@@ -587,8 +618,9 @@ class Run:
                     if res is not None:
                         self.snaps[k] = res
                     done += 1
-                    if done % 50 == 0:
+                    if done % 50 == 0 and done < len(todo):
                         save_cache(self, 'wayback.json', self.snaps)
+                        print(f'  {done} of {len(todo)} looked up', file=sys.stderr)
             save_cache(self, 'wayback.json', self.snaps)
 
     # ------------------------------------------------------------------ apply

@@ -585,3 +585,45 @@ class SnapshotNote(unittest.TestCase):
         for label, snapshots, pending, needed, did, want in cases:
             with self.subTest(label):
                 self.assertEqual(want, self.note(snapshots, pending, needed, did))
+
+
+class SharedCache(unittest.TestCase):
+    """Two runs on one cache (a build, and `links` in the background) keep
+    each other's answers: a save merges with what is on disk."""
+
+    def module(self):
+        spec = importlib.util.spec_from_file_location('links_cache_under_test', LINKS)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_a_save_keeps_what_another_run_saved(self):
+        links = self.module()
+        with tempfile.TemporaryDirectory() as cache:
+            run = types.SimpleNamespace(args=types.SimpleNamespace(cache=cache))
+            with open(os.path.join(cache, 'wayback.json'), 'w', encoding='utf-8') as fh:
+                json.dump(
+                    {
+                        'other': {'ts': '20100101000000', 't': 100},
+                        'both': {'ts': '20120101000000', 't': 300},
+                    },
+                    fh,
+                )
+            mine = {
+                'mine': {'t': 200},
+                'both': {'ts': '20110101000000', 't': 200},
+            }
+            links.save_cache(run, 'wayback.json', mine)
+            saved = json.loads(slurp(os.path.join(cache, 'wayback.json')))
+            self.assertEqual({'other', 'mine', 'both'}, set(saved))
+            self.assertEqual('20120101000000', saved['both']['ts'])  # the newer answer
+            self.assertEqual(saved, mine)  # this run sees the other's answers too
+
+    def test_a_newer_answer_replaces_an_older_one(self):
+        links = self.module()
+        with tempfile.TemporaryDirectory() as cache:
+            run = types.SimpleNamespace(args=types.SimpleNamespace(cache=cache))
+            links.save_cache(run, 'live.json', {'u': {'status': 404, 't': 1}})
+            links.save_cache(run, 'live.json', {'u': {'status': 200, 't': 2}})
+            saved = json.loads(slurp(os.path.join(cache, 'live.json')))
+            self.assertEqual({'u': {'status': 200, 't': 2}}, saved)
