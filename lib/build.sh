@@ -1173,7 +1173,7 @@ if [[ $EXTERNAL_LINKS != off ]]; then
   ((${EXT_UNDECIDED:-0})) &&
     echo "warning: $EXT_UNDECIDED hosts have dead, parked or moved links and no decision (see .archive/external.txt)" >&2
   ((${EXT_PENDING:-0})) &&
-    echo "note: $EXT_PENDING Wayback lookups did not fit in $LINK_LOOKUP_MINUTES minutes; the next build continues them" >&2
+    echo "note: $EXT_PENDING Wayback lookups did not fit in $LINK_LOOKUP_MINUTES minutes; the next build continues them, or run wp-static-archive links $URL to finish them now, with no time limit" >&2
 fi
 # 3e5. File inventory (lib/inventory.py): database dumps, keys and credentials
 #      leave the archive; archives, office documents and names like "backup"

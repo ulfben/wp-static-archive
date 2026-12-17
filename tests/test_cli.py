@@ -272,6 +272,105 @@ class Cli(unittest.TestCase):
         self.assertEqual(p.stdout.strip(), f'wp-static-archive {version}')
 
 
+class Links(unittest.TestCase):
+    """links: the build's lib/links.py on each archive, report only and with
+    no time limit, with the pages' dates from WordPress. No network: links.main
+    is replaced by a recorder."""
+
+    setUp = Cli.setUp
+    let_go = Cli.let_go
+    run_cli = Cli.run_cli
+
+    def env(self, **values):
+        for name, value in values.items():
+            old = os.environ.get(name)
+            os.environ[name] = value
+            self.addCleanup(
+                lambda n=name, o=old: (
+                    os.environ.pop(n) if o is None else os.environ.__setitem__(n, o)
+                )
+            )
+
+    def links_run(
+        self, *argv, dates='2017-06-01 10:00:00,post,https://example.org/2017/a/\n'
+    ):
+        import links
+
+        calls = []
+
+        def fake_main(args):
+            a = dict(zip(args[::2], args[1::2]))
+            with open(a['--dates'], encoding='utf-8') as fh:
+                calls.append((args, fh.read()))
+            with open(
+                os.path.join(a['--reports'], 'external.txt'), 'w', encoding='utf-8'
+            ) as fh:
+                fh.write('# Links to other sites\n')
+            print('EXT_LINKS=7')
+            print('EXT_UNDECIDED=1')
+            print('EXT_PENDING=0')
+            return 0
+
+        with (
+            patch.object(links, 'main', fake_main),
+            patch.object(cli, 'page_dates', lambda install: dates),
+        ):
+            code, out, err = self.run_cli('links', *argv)
+        return code, out, err, calls
+
+    def setup_site(self):
+        self.install = os.path.join(self.tmp, 'wp', '2017')
+        self.archive = os.path.join(self.tmp, 'static', '2017')
+        os.makedirs(self.install)
+        os.makedirs(self.archive)
+        sites.record('https://example.org/2017/', self.install, self.archive, 'built')
+        self.env(
+            XDG_STATE_HOME=os.path.join(self.tmp, 'state'),
+            EXTERNAL_LINKS='annotate',
+            CACHE_DIR=os.path.join(self.tmp, 'cache'),
+        )
+
+    def test_the_build_lookups_with_no_time_limit_and_no_page_changed(self):
+        self.setup_site()
+        code, out, err, calls = self.links_run('2017')
+        self.assertEqual(0, code, err)
+        self.assertEqual(1, len(calls))
+        args, dates = calls[0]
+        a = dict(zip(args[::2], args[1::2]))
+        self.assertEqual(self.archive, a['--site'])
+        self.assertEqual('/2017', a['--sub'])
+        self.assertEqual('https://example.org/2017/', a['--url'])
+        self.assertEqual('annotate', a['--mode'])
+        self.assertEqual('0', a['--budget'])
+        self.assertEqual(os.path.join(self.tmp, 'cache', 'links'), a['--cache'])
+        self.assertEqual(os.path.join(self.tmp, 'link-hosts.txt'), a['--hosts'])
+        self.assertIn('--report-only', args)
+        self.assertIn('https://example.org/2017/a/', dates)
+        report = os.path.join(
+            self.tmp, 'state', 'wp-static-archive', 'links', 'example.org_2017.txt'
+        )
+        self.assertTrue(os.path.isfile(report))
+        self.assertIn('example.org/2017: 7 links to other sites checked, 1 hosts', out)
+
+    def test_without_wordpress_there_are_no_dates_to_look_up_for(self):
+        self.setup_site()
+        code, _, err, calls = self.links_run('2017', dates=None)
+        self.assertEqual(1, code)
+        self.assertEqual([], calls)
+        self.assertIn('did not list its pages', err)
+
+    def test_off_means_nothing_to_look_up(self):
+        self.setup_site()
+        self.env(EXTERNAL_LINKS='off')
+        code, out, _, calls = self.links_run('2017')
+        self.assertEqual(0, code)
+        self.assertEqual([], calls)
+        self.assertIn('nothing to look up', out)
+
+    def test_it_runs_beside_a_build(self):
+        self.assertNotIn('links', cli.CHANGES)  # no lock: the cache merges instead
+
+
 class Check(unittest.TestCase):
     """check in the CLI: which archive each site's check reads, the kept block
     it serves both sides with, and the exit status. No browser runs here;

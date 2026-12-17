@@ -100,20 +100,26 @@ few seconds each, and archive.org limits how many run at once), so:
   a week, snapshots for good), so a rebuild only looks up what is new. A
   lookup that fails is retried on the next build.
 
-### Preparing many sites at once
+### Looking them up without waiting
 
-Before switching a batch of live archives to `annotate`, you can fill the
-cache in the background, without sudo and without touching the live sites:
-run `lib/links.py` with `--report-only` and no budget on a hard-link copy of
-each archive. It writes the report and changes no page, so you can make your
-host decisions before the real rebuilds, which then take minutes.
+`wp-static-archive links SITE` does a build's lookups with no time limit and
+changes no page: it reads the archive's links, asks the Wayback Machine for
+every snapshot the next build will want, and keeps the answers in the cache.
+The next build or `deploy` then only applies them. It needs no sudo, takes no
+lock and needs the site's WordPress install (for the pages' dates), so it
+can run in the background while you read a build's reports:
 
 ```sh
-cp -al /srv/example.org/static/2015.builds/20261206-101500/2015 /tmp/links-2015   # the archive folder, as list shows it
-(cd /srv/example.org/public_html/2015 && wp post list --post_type=any --post_status=publish \
-   --fields=post_date,post_type,url --format=csv) | tail -n +2 > /tmp/dates-2015.csv
-lib/links.py --site /tmp/links-2015 --sub /2015 --url https://example.org/2015/ \
-   --reports /tmp/report-2015 --dates /tmp/dates-2015.csv --mode annotate \
-   --hosts ~/.config/wp-static-archive/link-hosts.txt --budget 0 --report-only
-rm -rf /tmp/links-2015
+wp-static-archive build 2015            # "note: 23 Wayback lookups did not fit in 5 minutes"
+nohup wp-static-archive links 2015 > ~/links-2015.log 2>&1 &
+# ...read the reports, check the pages...
+wp-static-archive deploy 2015           # finds every snapshot in the cache
 ```
+
+A build running at the same time keeps its answers too: each run merges what
+the other saved. With no SITE it fills the cache for every live site, which
+prepares a batch of rebuilds; to prepare them for a switch to `annotate`, run
+it as `EXTERNAL_LINKS=annotate wp-static-archive links`. The
+report a build would write goes to
+`~/.local/state/wp-static-archive/links/<host>_<path>.txt`, so you can make
+your host decisions before the real rebuilds.

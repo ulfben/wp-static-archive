@@ -225,7 +225,7 @@ installs for yourself.
 | `CACHE_DIR` | `~/.cache/wp-static-archive` | Converted videos, fonts and link checks |
 | `EXTERNAL_LINKS` | `keep` | Links to other sites: `keep` (report only), `annotate`, `wayback` or `off`; see [docs/external-links.md](docs/external-links.md) |
 | `LINK_HOSTS` | `~/.config/wp-static-archive/link-hosts.txt` | Per-host decisions for those links |
-| `LINK_LOOKUP_MINUTES` | `5` | Time per build for Wayback Machine lookups; `0` for no limit. The next build continues the rest. |
+| `LINK_LOOKUP_MINUTES` | `5` | Time per build for Wayback Machine lookups; `0` for no limit. The next build continues the rest, or `wp-static-archive links SITE` finishes them first, with no time limit. |
 | `PROTECTED_CONTENT` | `skip` | Password-protected pages: `skip` (a note in place of the password box; the passwords are never read) or `archive` (unlocked with their WordPress passwords and kept behind basic auth; only serve such an archive with `deploy` or a server set up for `routes.json`'s `protected` paths) |
 | `COPY_MODE` | `copy` | `copy`: the archive's files are its own. `hardlink`: uploads, converted videos and fix-list restores are hard links into the install or cache (no extra disk; nothing may write through them, and a candidate or snapshot shares those files with the install, so it isn't isolated from it) |
 | `NGINX_DIR` | `/etc/nginx` | Where `deploy` writes nginx blocks |
