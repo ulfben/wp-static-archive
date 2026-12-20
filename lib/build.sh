@@ -1186,6 +1186,13 @@ eval "$(grep -E '^INV_[A-Z_]+=[0-9]+$' <<< "$INVOUT")"
 ((INV_EXCLUDED)) && echo "warning: $INV_EXCLUDED files look like database dumps, keys or credentials and were left out (see .archive/inventory.txt)" >&2
 ((INV_PENDING)) && echo "warning: $INV_PENDING files need a decision before deploy publishes this (allow: or remove: in the fix list; .archive/inventory.txt suggests the lines)" >&2
 
+# 3e6. Canonical links (lib/clean.py): wget turned each <link rel="canonical">
+#      into a path to the saved file (index.html), an address search engines
+#      take for a different page. Give it the page's public address back.
+CANONOUT=$(python3 -I "$CLEAN" canonical --site "$SITE" --url "$URL" --report "$WORK/canonical.txt") ||
+  die "lib/clean.py canonical failed (see above)"
+eval "$(grep -E '^CANONICAL=[0-9]+$' <<< "$CANONOUT")"
+
 # 3f. Mark every page: an HTML comment plus a generator meta tag that replaces
 #     WordPress's own. Check with: curl -s <url> | grep generator
 STAMP=$(date +%Y-%m-%d)
@@ -1280,6 +1287,7 @@ report() {
   fi
   echo "  behind basic auth:    ${#PROTECT_PATHS[@]} pages   (.archive/protected.txt)"
   echo "  search forms removed: $SEARCH pages"
+  echo "  canonical links made absolute: ${CANONICAL:-0} pages   (.archive/canonical.txt)"
   echo "  Flash videos -> .mp4: $VIDEOS ($VIDEO_FAILED failed)   (.archive/videos.txt)"
   echo "  Flash players replaced: ${FLASH:-0}, lost shortcodes restored on ${RESTORED:-0} pages (${RESTORE_FAILED:-0} failed)"
   echo "  files:                $INV_FILES ($INV_UNREFERENCED linked from no page; $INV_EXCLUDED left out as dumps/keys; $INV_ALLOWED allowed, $INV_PENDING awaiting review)   (.archive/inventory.txt)"
@@ -1313,7 +1321,7 @@ refuse() {
 #     folder: a deploy that is refused never reaches $OUT, which nginx may be
 #     serving (a rebuild), so nothing it holds is public even for a moment.
 mkdir -p "$SITE/.archive"
-cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected.txt,redirects.tsv,routes.json,videos.txt,restored.txt,fixes.txt,sitefixes.txt,rotation.txt,modernize.txt,external.txt,unpublished.txt,urls.txt,random-order.txt,unmarked.txt,inventory.txt,inventory-pending.txt,inventory-excluded.txt,links.txt,links-left-out.txt} "$SITE/.archive/" 2> /dev/null || true
+cp "$WORK"/{wget.log,missing.txt,php-links.txt,soft404.txt,offsite.txt,protected.txt,redirects.tsv,routes.json,videos.txt,restored.txt,fixes.txt,sitefixes.txt,rotation.txt,modernize.txt,canonical.txt,external.txt,unpublished.txt,urls.txt,random-order.txt,unmarked.txt,inventory.txt,inventory-pending.txt,inventory-excluded.txt,links.txt,links-left-out.txt} "$SITE/.archive/" 2> /dev/null || true
 [[ -f $FIXES_FILE ]] && cp "$FIXES_FILE" "$SITE/.archive/fix-list.txt"
 # Hard-linked files share permissions with the live install, so leave those alone.
 find "$SITE" -type d -exec chmod u=rwx,g=rx,o=rx {} +

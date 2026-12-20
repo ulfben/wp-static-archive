@@ -103,6 +103,7 @@ look at first:
 | `sitefixes.txt` | How often each fix-list rule matched. A rule that matched nothing usually means a typo or a changed page. |
 | `fixes.txt` | Every automatic link repair. Skim it for repairs that look wrong. |
 | `modernize.txt` | Every script that was removed or replaced, per page. If one of these changes breaks a page, turn that rule off for it in the fix list (`skip:`, [fix-lists.md](fix-lists.md)). |
+| `canonical.txt` | Canonical links given the page's full public address: the mirror leaves them pointing at the saved file (`index.html`), which search engines read as a different address. |
 | `videos.txt` | Flash video conversions; look for `FAILED`. |
 | `inventory.txt` | Every file the archive publishes, by class. Database dumps, keys and credentials are left out. Archives, office documents, CSV and names with "backup", "private" and the like are kept but held for review: `deploy` and the Wayback submission refuse the archive until the fix list says `allow:` or `remove:` for each. The file ends with suggested fix-list lines. Until then, keep the build to yourself (`python3 -m http.server --bind 127.0.0.1`). |
 | `random-order.txt` | Shortcodes that show their items in a new random order on every page view (`[gallery orderby="rand"]`, sliders), with the post and the wp-admin address to edit each. Each build catches a different order, so rebuilds differ. Fix them at the source: remove `orderby="rand"`. |
