@@ -12,6 +12,7 @@ every call site.
 """
 
 import os
+import re
 import secrets
 import stat
 import urllib.parse
@@ -57,6 +58,18 @@ def host_key(host: str) -> str:
     if port in ('80', '443'):
         port = ''
     return name + (':' + port if port else '')
+
+
+def page_url(base: str, rel: str) -> str:
+    """The public address of a saved page, from the archive's base URL.
+
+    news/index.html -> base + news/ ; index.html@p=12.html -> base + ?p=12
+    """
+    m = re.match(r'(.*?)index\.html(?:@(.*)\.html)?$', rel)
+    if not m:
+        return base + rel
+    query = '?' + m.group(2) if m.group(2) else ''
+    return base + urllib.parse.quote(m.group(1)) + query
 
 
 def _prepare(path: str | os.PathLike[str]) -> str:

@@ -4,8 +4,9 @@
 Called by wp-static-archive after the mirror, in the order the old edits ran:
 soft-404 image links (3c2), asset names (3d), head links and scripts (3e),
 search forms (3e1), links into the site's own feeds, API and login (3e2). Later
-the generator meta is replaced by the archive note (3f), and a
-password-protected page's form by a note (3b2).
+canonical links get the page's public address back (3e6), the generator meta
+is replaced by the archive note (3f), and a password-protected page's form by
+a note (3b2).
 
 The patterns are the Perl ones, with Perl's meaning kept: the scripts ran
 without /u, so case folding, \\b and \\s are ASCII, and the dot-all rules use
@@ -18,9 +19,12 @@ environment; the CLI's last line is KEY=VALUE for the calling script.
 """
 
 import argparse
+import html
 import os
+import posixpath
 import re
 import sys
+import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import common  # noqa: E402
@@ -103,6 +107,13 @@ SEARCH_FIELD = re.compile(r'name=["\']s["\']')
 GENERATOR = re.compile(r'<meta\s+name=["\']generator["\'][^>]*>\s*', ASCII)
 HEAD_TAG = re.compile(r'(<head\b[^>]*>)', ASCII)
 
+# 3e6. <link rel="canonical">, whichever attribute comes first.
+CANONICAL = re.compile(
+    r'(<link\b(?=[^>]*\brel=["\']?canonical["\'\s/>])[^>]*?\bhref=)(["\'])([^"\']*)\2',
+    ASCII,
+)
+ABSOLUTE = re.compile(r'^(?:[a-z][a-z0-9+.-]*:|//)', ASCII)
+
 # 3b2. The password box of a page that stays out of the archive.
 PROTECTED_FORM = re.compile(
     r'<form\b[^>]*action=["\'][^"\']*action=postpass[^"\']*["\'][^>]*>.*?</form>',
@@ -121,6 +132,47 @@ def head_tags(text):
     text = EMOJI_SCRIPT.sub('', text)
     text = TMPL_SCRIPT.sub('', text)
     return EMBED_IFRAME.sub('', text)
+
+
+def canonical_url(href, page, base):
+    """The public address a canonical HREF on PAGE (a path below the archive
+    root) means, or None to leave it. wget's --convert-links turns the link
+    into a path to the saved file (index.html), which search engines read as
+    a different address from the page's own (/2015/ against /2015/index.html).
+    An absolute address is kept as WordPress wrote it, and so is a path that
+    leaves the archive or carries a query."""
+    href = html.unescape(href).split('#', 1)[0]
+    if not href or ABSOLUTE.match(href) or '?' in href:
+        return None
+    if href.startswith('/'):
+        parts = urllib.parse.urlsplit(base)
+        return f'{parts.scheme}://{parts.netloc}{href}'
+    target = posixpath.normpath(
+        posixpath.join(posixpath.dirname(page), urllib.parse.unquote(href))
+    )
+    if target == '..' or target.startswith('../'):
+        return None
+    if href.endswith('/') or target == '.':
+        target = posixpath.normpath(target + '/index.html')
+    return common.page_url(base, target)
+
+
+def canonical(text, page, base):
+    """Make each canonical link on PAGE absolute; return the text and a list
+    of (old, new) hrefs."""
+    changed = []
+
+    def sub(m):
+        url = canonical_url(m.group(3), page, base)
+        if url is None:
+            return m.group(0)
+        new = html.escape(url, quote=True)
+        if new == m.group(3):
+            return m.group(0)
+        changed.append((m.group(3), new))
+        return m.group(1) + m.group(2) + new + m.group(2)
+
+    return CANONICAL.sub(sub, text), changed
 
 
 def image_links(text):
@@ -185,6 +237,22 @@ def clean_site(site, host, path):
     return search
 
 
+def canonical_site(site, base, report):
+    """Apply canonical to every page; write REPORT (one line per change) and
+    return how many pages changed."""
+    lines = []
+    for name in common.walk_pages(site):
+        page = os.path.relpath(name, site).replace(os.sep, '/')
+        text = common.read_text(name, errors='surrogateescape')
+        fixed, changed = canonical(text, page, base)
+        if fixed != text:
+            common.write_text(name, fixed)
+            lines += [f'{page}: {old} -> {new}' for old, new in changed]
+    with open(report, 'w', encoding='utf-8', errors='surrogateescape') as fh:
+        fh.writelines(line + '\n' for line in lines)
+    return len({line.split(': ', 1)[0] for line in lines})
+
+
 def image_links_site(site):
     """Apply image_links to every page."""
     for name in common.walk_pages(site):
@@ -239,6 +307,7 @@ def main(argv=None):
         choices=(
             'asset-names',
             'asset-refs',
+            'canonical',
             'html',
             'image-links',
             'mark',
@@ -249,6 +318,8 @@ def main(argv=None):
     ap.add_argument('--host', default='', help="the site's host, as in its URL")
     ap.add_argument('--path', default='', help="the site's path, e.g. /2015/")
     ap.add_argument('--mark', default='', help='the archive note and meta tag')
+    ap.add_argument('--url', default='', help="the site's URL, for canonical")
+    ap.add_argument('--report', help='where canonical lists its changes')
     ap.add_argument('file', nargs='?', help='one page, for protected-note')
     args = ap.parse_args(argv)
     try:
@@ -265,6 +336,10 @@ def main(argv=None):
                 asset_refs_site(args.site)
             else:
                 image_links_site(args.site)
+        elif args.command == 'canonical':
+            if not args.site or not args.url or not args.report:
+                raise common.UsageError('canonical needs --site, --url and --report')
+            print(f'CANONICAL={canonical_site(args.site, args.url, args.report)}')
         elif args.command == 'mark':
             if not args.site or not args.mark:
                 raise common.UsageError('mark needs --site and --mark')

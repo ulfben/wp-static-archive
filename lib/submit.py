@@ -141,16 +141,6 @@ def archives(sites):
         )
 
 
-def page_url(base, rel):
-    """news/index.html -> base + news/ ; index.html@p=12.html -> base + ?p=12"""
-    m = re.match(r'(.*?)index\.html(?:@(.*)\.html)?$', rel)
-    if not m:
-        return base + rel
-    return (
-        base + urllib.parse.quote(m.group(1)) + ('?' + m.group(2) if m.group(2) else '')
-    )
-
-
 HREF = re.compile(r"""<a\b[^>]*?\bhref\s*=\s*(["'])(.*?)\1""", re.I | re.S)
 
 
@@ -180,7 +170,7 @@ def targets(args, host, path, root, locked):
             rel = os.path.relpath(f, root).replace(os.sep, '/')
             if not re.search(r'(^|/)index\.html(@.*\.html)?$', rel):
                 continue  # not a page of its own (wget's leftovers)
-            u = page_url(base, rel)
+            u = common.page_url(base, rel)
             if is_locked(u):
                 continue
             pages.append(u)

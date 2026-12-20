@@ -296,3 +296,108 @@ class Cli(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class Canonical(unittest.TestCase):
+    BASE = 'https://example.org/2015/'
+
+    def url(self, href, page='index.html'):
+        return clean.canonical_url(href, page, self.BASE)
+
+    def test_saved_file_becomes_the_public_address(self):
+        self.assertEqual(self.url('index.html'), 'https://example.org/2015/')
+        self.assertEqual(
+            self.url('index.html', 'news/old-post/index.html'),
+            'https://example.org/2015/news/old-post/',
+        )
+        self.assertEqual(
+            self.url('../index.html', 'news/page/2/index.html'),
+            'https://example.org/2015/news/page/',
+        )
+        self.assertEqual(
+            self.url('./', 'about/index.html'), 'https://example.org/2015/about/'
+        )
+
+    def test_plain_permalinks_get_their_query_back(self):
+        self.assertEqual(
+            self.url('index.html@p=12.html'), 'https://example.org/2015/?p=12'
+        )
+        self.assertEqual(
+            self.url('index.html@page_id=5&amp;lang=sv.html'),
+            'https://example.org/2015/?page_id=5&lang=sv',
+        )
+
+    def test_escaped_names_are_quoted_once(self):
+        self.assertEqual(
+            self.url('caf%C3%A9/index.html'), 'https://example.org/2015/caf%C3%A9/'
+        )
+
+    def test_root_relative_gets_the_origin(self):
+        self.assertEqual(self.url('/2015/about/'), 'https://example.org/2015/about/')
+
+    def test_left_alone(self):
+        for href in (
+            'https://example.org/2015/',
+            'http://example.org/2015/',
+            '//example.org/2015/',
+            '',
+            '../index.html',
+            'index.html?x=1',
+        ):
+            with self.subTest(href=href):
+                self.assertIsNone(self.url(href))
+
+    def test_page_rewrite_is_idempotent_and_keeps_other_links(self):
+        page = (
+            '<head><link rel="stylesheet" href="style.css">\n'
+            '<link href="index.html@p=3&amp;cat=1.html" rel=\'canonical\' />\n'
+            '<link rel="canonical-ish" href="index.html">\n'
+            '<a rel="canonical" href="index.html">not a link tag</a></head>'
+        )
+        fixed, changed = clean.canonical(page, 'index.html', self.BASE)
+        self.assertIn(
+            '<link href="https://example.org/2015/?p=3&amp;cat=1" rel=\'canonical\' />',
+            fixed,
+        )
+        self.assertIn('<link rel="stylesheet" href="style.css">', fixed)
+        self.assertIn('<link rel="canonical-ish" href="index.html">', fixed)
+        self.assertIn('<a rel="canonical" href="index.html">', fixed)
+        self.assertEqual(len(changed), 1)
+        again, changed = clean.canonical(fixed, 'index.html', self.BASE)
+        self.assertEqual(again, fixed)
+        self.assertEqual(changed, [])
+
+    def test_site_writes_the_report(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp, 'site')
+            (site / 'about').mkdir(parents=True)
+            (site / 'index.html').write_text(
+                '<link rel="canonical" href="index.html" />', encoding='utf-8'
+            )
+            (site / 'about' / 'index.html').write_text(
+                '<link rel="canonical" href="https://example.org/2015/about/" />',
+                encoding='utf-8',
+            )
+            report = Path(tmp, 'canonical.txt')
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                status = clean.main(
+                    [
+                        'canonical',
+                        '--site',
+                        str(site),
+                        '--url',
+                        self.BASE,
+                        '--report',
+                        str(report),
+                    ]
+                )
+            self.assertEqual(status, 0)
+            self.assertEqual(out.getvalue().strip(), 'CANONICAL=1')
+            self.assertEqual(
+                report.read_text(encoding='utf-8'),
+                'index.html: index.html -> https://example.org/2015/\n',
+            )
+            self.assertIn(
+                'href="https://example.org/2015/"',
+                (site / 'index.html').read_text(encoding='utf-8'),
+            )
